@@ -7,13 +7,13 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="ModelConvert.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="IndexOptimizePostTransform.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ModelAssimp.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="ModelConvert.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="ModelOptimize.cpp">
@@ -21,7 +21,13 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="packages.config" />
+  </ItemGroup>
+  <ItemGroup>
     <ClInclude Include="IndexOptimizePostTransform.h">
+      <Filter>Source Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ModelAssimp.h">
       <Filter>Source Files</Filter>
     </ClInclude>
   </ItemGroup>
