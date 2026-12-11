@@ -80,7 +80,7 @@
       <Project>{5d3aeefb-8789-48e5-9bd9-09c667052d09}</Project>
     </ProjectReference>
   </ItemGroup>
-  <ItemGroup>
+  <ItemGroup Condition="Exists('Sponza\sponza.h3d')">
     <CopyFileToFolders Include="Sponza\default.DDS">
       <DeploymentContent>true</DeploymentContent>
       <DestinationFileName>%(RelativeDir)%(Filename)%(Extension)</DestinationFileName>
@@ -305,6 +305,8 @@
       <DeploymentContent>true</DeploymentContent>
       <DestinationFileName>%(RelativeDir)%(Filename)%(Extension)</DestinationFileName>
     </CopyFileToFolders>
+  </ItemGroup>
+  <ItemGroup>
     <CopyFileToFolders Include="Textures\Atrium_diffuseIBL.dds">
       <DeploymentContent>true</DeploymentContent>
       <DestinationFileName>%(RelativeDir)%(Filename)%(Extension)</DestinationFileName>
@@ -353,6 +355,8 @@
       <DeploymentContent>true</DeploymentContent>
       <DestinationFileName>%(RelativeDir)%(Filename)%(Extension)</DestinationFileName>
     </CopyFileToFolders>
+  </ItemGroup>
+  <ItemGroup Condition="Exists('Sponza\sponza.h3d')">
     <CopyFileToFolders Include="Sponza\sponza.h3d">
       <DeploymentContent>true</DeploymentContent>
       <DestinationFileName>%(RelativeDir)%(Filename)%(Extension)</DestinationFileName>

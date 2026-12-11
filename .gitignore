@@ -2,9 +2,8 @@
 # This .gitignore file is manually maintained
 ################################################################################
 
-/Samples/Desktop/D3D12Raytracing/src/D3D12RaytracingMiniEngineSample/dxcompiler.dll
-/Libraries/D3D12RaytracingFallback/src/FallbackLayerUnitTests/x64/
 /Packages
+/MiniEngine/ModelViewer/Sponza/
 
 **/bin/x64
 **/obj/x64
@@ -19,16 +18,5 @@
 
 *.vcxproj.user
 *.opendb
-Samples/Desktop/D3D12HelloWorld/src/HelloVAResourceInterop/*.h264
-Samples/Desktop/D3D12HelloWorld/src/HelloVAEncode/*.h264
-/Samples/Desktop/D3D12Raytracing/src/D3D12OMMOfflineBaker/x64
-/Samples/Desktop/D3D12Raytracing/src/x64
-/Samples/Desktop/D3D12Raytracing/src/D3D12OMMOfflineBaker/leavesOMM.bin
-/Samples/Desktop/D3D12Raytracing/src/D3D12OMMOfflineBaker/treeModel.bin
-/Samples/Desktop/D3D12Raytracing/src/D3D12OMMOfflineBaker/treeOMM.bin
-/Samples/Desktop/D3D12Raytracing/src/D3D12OMMOfflineBaker/jacaranda_tree_4k.obj
-
-/Samples/Desktop/**/x64
-
 # vcpkg manifest-mode install tree
 vcpkg_installed/

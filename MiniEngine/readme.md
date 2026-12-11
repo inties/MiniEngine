@@ -4,7 +4,8 @@
 * Open ModelViewer/ModelViewer.slnx
 * Select configuration: Debug (full validation), Profile (instrumented), Release
 * Select platform
-* Build and run
+* Build and run with `-model` pointing to a local glTF or GLB file.
+* Running without `-model` requires a local copy of the original `ModelViewer/Sponza/` assets.
 
 ## Controls:
 * forward/backward/strafe: left thumbstick or WASD (FPS controls)
