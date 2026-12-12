@@ -27,3 +27,10 @@ __pycache__/
 *.opendb
 # vcpkg manifest-mode install tree
 vcpkg_installed/
+
+
+*.dds
+/tmp
+/outputs
+
+
