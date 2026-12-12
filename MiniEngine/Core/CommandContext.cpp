@@ -21,6 +21,10 @@
 #include "UploadBuffer.h"
 #include "ReadbackBuffer.h"
 
+#if defined(RELEASE) && !defined(USE_PIX)
+#define USE_PIX
+#endif
+
 #pragma warning(push)
 #pragma warning(disable:4100) // unreferenced formal parameters in PIXCopyEventArguments() (WinPixEventRuntime.1.0.200127001)
 #include <pix3.h>
@@ -596,25 +600,15 @@ void CommandContext::InitializeBuffer( GpuBuffer& Dest, const UploadBuffer& Src,
 
 void CommandContext::PIXBeginEvent(const wchar_t* label)
 {
-#ifdef RELEASE
-	(label);
-#else
 	::PIXBeginEvent(m_CommandList, 0, label);
-#endif
 }
 
 void CommandContext::PIXEndEvent(void)
 {
-#ifndef RELEASE
 	::PIXEndEvent(m_CommandList);
-#endif
 }
 
 void CommandContext::PIXSetMarker(const wchar_t* label)
 {
-#ifdef RELEASE
-	(label);
-#else
 	::PIXSetMarker(m_CommandList, 0, label);
-#endif
 }
