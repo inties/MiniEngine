@@ -18,3 +18,9 @@
 
 - [x] 4.1 在 SceneViewer/README.md 补充客户端安装和用法，按文档用 LaunchBistro.ps1 启动 Release，完成等待就绪、设置视角、查询、保存带空格路径截图的完整流程。
 - [x] 4.2 同时运行两个实例，验证 list、歧义提示和 --pid 定向操作，确保另一实例视角不变，退出终端后查看器继续运行。
+
+## 5. GM 功能与显示流程解耦
+
+- [x] 5.1 将注册表、服务和功能清单移入 SceneGM，拆分 CameraCommands 与 Screenshot 并更新工程清单。验证 SceneViewer 的 GM 接入只剩初始化、逐帧处理和关闭，原有相机命令仍可用。
+- [x] 5.2 在 SDR、HDR 共用的提交路径提供 OnPresent 和 OnAfterPresent 两个可选单回调，由 Screenshot 自行绑定与解除。移除 Display 中的截图队列、句柄与取消接口，验证无回调时仍可显示，普通帧不增加读回或 GPU 等待。
+- [x] 5.3 由 Screenshot 持有单个待处理请求，使用本帧提交的 fence 完成读回和回复。在 Bistro 中连续执行截图、写入失败、再次截图，确认文件可立即读取、包含 UI 且回复互不影响。检查服务启动失败和正常退出均解除回调，取消后不重复回复。

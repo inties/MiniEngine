@@ -21,7 +21,6 @@
 #include "RootSignature.h"
 #include "ImageScaling.h"
 #include "TemporalEffects.h"
-#include "ReadbackBuffer.h"
 
 #pragma comment(lib, "dxgi.lib") 
 
@@ -336,76 +335,27 @@ void Display::Initialize(void)
 
 namespace
 {
-    struct PendingCapture
-    {
-        Display::CaptureHandle Handle = 0;
-        std::function<void(const Display::FrameReadback*)> Callback;
-    };
+    Display::PresentCallback s_OnPresent;
+    Display::AfterPresentCallback s_OnAfterPresent;
 
-    struct InFlightCapture
-    {
-        std::vector<PendingCapture> Callbacks;
-        ReadbackBuffer Readback;
-        uint64_t FenceValue = 0;
-        uint32_t Width = 0;
-        uint32_t Height = 0;
-        uint32_t RowPitch = 0;
-        DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
-    };
-
-    Display::CaptureHandle s_NextCaptureHandle = 1;
-    std::vector<PendingCapture> s_PendingCaptures;
-
-    void FinishPresent(GraphicsContext& context, InFlightCapture& capture)
+    uint64_t FinishPresent(GraphicsContext& context)
     {
         ColorBuffer& buffer = g_DisplayPlane[g_CurrentBuffer];
-        if (s_PendingCaptures.empty())
-        {
-            context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
-            context.Finish();
-            return;
-        }
+        if (s_OnPresent)
+            s_OnPresent(context, buffer);
 
-        capture.Callbacks.swap(s_PendingCaptures);
-        capture.Width = buffer.GetWidth();
-        capture.Height = buffer.GetHeight();
-        capture.Format = buffer.GetFormat();
-        capture.RowPitch = context.ReadbackTexture(capture.Readback, buffer);
         context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
-        capture.FenceValue = context.Finish(false);
+        return context.Finish(false);
     }
 
-    void CompleteFrameCapture(InFlightCapture& capture)
-    {
-        g_CommandManager.WaitForFence(capture.FenceValue);
-
-        Display::FrameReadback frame;
-        frame.Width = capture.Width;
-        frame.Height = capture.Height;
-        frame.RowPitch = capture.RowPitch;
-        frame.Format = capture.Format;
-        frame.Data = capture.Readback.Map();
-        for (auto& entry : capture.Callbacks)
-        {
-            if (entry.Callback)
-                entry.Callback(&frame);
-        }
-        capture.Readback.Unmap();
-    }
-
-    void PreparePresentHDR(InFlightCapture& capture);
-    void PreparePresentSDR(InFlightCapture& capture);
+    uint64_t PreparePresentHDR();
+    uint64_t PreparePresentSDR();
 }
 
 void Display::Shutdown( void )
 {
-    auto pending = std::move(s_PendingCaptures);
-    s_PendingCaptures.clear();
-    for (auto& entry : pending)
-    {
-        if (entry.Callback)
-            entry.Callback(nullptr);
-    }
+    s_OnPresent = nullptr;
+    s_OnAfterPresent = nullptr;
 
     s_SwapChain1->SetFullscreenState(FALSE, nullptr);
     s_SwapChain1->Release();
@@ -416,34 +366,19 @@ void Display::Shutdown( void )
     g_PreDisplayBuffer.Destroy();
 }
 
-Display::CaptureHandle Display::RequestFrameCapture(std::function<void(const FrameReadback*)> callback)
+void Display::SetOnPresent(PresentCallback callback)
 {
-    if (!callback)
-        return 0;
-
-    const CaptureHandle handle = s_NextCaptureHandle++;
-    s_PendingCaptures.push_back({ handle, std::move(callback) });
-    return handle;
+    s_OnPresent = std::move(callback);
 }
 
-void Display::CancelFrameCapture(CaptureHandle handle)
+void Display::SetOnAfterPresent(AfterPresentCallback callback)
 {
-    if (handle == 0)
-        return;
-
-    for (auto it = s_PendingCaptures.begin(); it != s_PendingCaptures.end(); ++it)
-    {
-        if (it->Handle == handle)
-        {
-            s_PendingCaptures.erase(it);
-            return;
-        }
-    }
+    s_OnAfterPresent = std::move(callback);
 }
 
 namespace
 {
-void PreparePresentHDR(InFlightCapture& capture)
+uint64_t PreparePresentHDR()
 {
     GraphicsContext& Context = GraphicsContext::Begin(L"Present");
 
@@ -491,7 +426,7 @@ void PreparePresentHDR(InFlightCapture& capture)
         CompositeOverlays(Context);
     }
 
-    FinishPresent(Context, capture);
+    return FinishPresent(Context);
 }
 }
 
@@ -508,7 +443,7 @@ void Graphics::CompositeOverlays( GraphicsContext& Context )
 
 namespace
 {
-void PreparePresentSDR(InFlightCapture& capture)
+uint64_t PreparePresentSDR()
 {
     GraphicsContext& Context = GraphicsContext::Begin(L"Present");
 
@@ -569,17 +504,15 @@ void PreparePresentSDR(InFlightCapture& capture)
     }
 
 
-    FinishPresent(Context, capture);
+    return FinishPresent(Context);
 }
 }
 
 void Display::Present(void)
 {
-    InFlightCapture capture;
-    if (g_bEnableHDROutput)
-        PreparePresentHDR(capture);
-    else
-        PreparePresentSDR(capture);
+    const uint64_t presentFence = g_bEnableHDROutput
+        ? PreparePresentHDR()
+        : PreparePresentSDR();
 
     UINT PresentInterval = s_EnableVSync ? std::min(4, (int)Round(s_FrameTime * 60.0f)) : 0;
 
@@ -589,8 +522,8 @@ void Display::Present(void)
 
     g_CurrentBuffer = (g_CurrentBuffer + 1) % SWAP_CHAIN_BUFFER_COUNT;
 
-    if (!capture.Callbacks.empty())
-        CompleteFrameCapture(capture);
+    if (s_OnAfterPresent)
+        s_OnAfterPresent(presentFence);
 
     // Test robustness to handle spikes in CPU time
     //if (s_DropRandomFrames)

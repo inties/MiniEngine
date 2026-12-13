@@ -28,8 +28,8 @@ SceneViewer 通过 `-eye` 和 `-target` 初始化自由飞行相机。运行期�
                                       C++ GM Server
                                             │ 主线程
                                       命令注册表
-                                       ├─ Camera
-                                       └─ Display
+                                       ├─ CameraCommands → Camera
+                                       └─ Screenshot
 ```
 
 `MiniEngine/Tools/gm/gm.py` 是独立的 Python 3 进程。下文用 `gm` 简写 `python MiniEngine/Tools/gm/gm.py`，Windows 终端也可通过 `MiniEngine/Tools/gm/gm.cmd` 启动。Python 标准库处理参数、JSON 和文件路径，prompt_toolkit 提供连续输入、历史和 Tab 补全，省去自行实现终端编辑器的工作。它只在交互入口加载。引擎中不嵌入解释器。
@@ -49,7 +49,7 @@ gm screenshot "tmp/gm/frame 01.png"
 
 ### 2. 服务与命令定义
 
-SceneViewer 在场景和相机初始化完成后开启本机服务，Release 和 Profile 均可用。命名管道 `\\.\pipe\MiniEngine.GM.<PID>` 让不同实例自然分开，无需管理 TCP 端口。限定本机当前用户访问，尤其因为截图可写文件。退出时停止接收、解除管道等待并结束服务线程，再释放相机和显示资源。
+SceneViewer 在场景和相机初始化完成后启动 SceneGM，由 SceneGM 开启本机服务，Release 和 Profile 均可用。命名管道 `\\.\pipe\MiniEngine.GM.<PID>` 让不同实例自然分开，无需管理 TCP 端口。限定本机当前用户访问，尤其因为截图可写文件。退出时停止接收、解除管道等待并结束服务线程，再释放相机和显示资源。
 
 - `list` 和 `wait` 由客户端完成。前者枚举实例并显示 PID，后者等待目标能响应帮助查询，超时报告失败。只有一个实例时自动选择，多个实例时要求显式传入 `--pid`。
 - C++ 注册表保存命令名、参数名与类型、说明和执行函数。`help` 返回全部或指定命令的描述。客户端用这些描述解析引擎命令、提供帮助与补全，避免在 Python 再维护相机和截图的参数表。
@@ -70,7 +70,7 @@ SceneViewer 在场景和相机初始化完成后开启本机服务，Release 和
 
 ```text
 SceneViewer::Update
-  处理 GM 请求，camera.set 可直接写入 Camera
+  SceneGM::Process 分发 GM 请求，camera.set 可直接写入 Camera
   FlyingFPSCamera::ApplyInput 根据当前姿态施加输入增量
   Camera::Update 更新本帧与上一帧矩阵
   后续场景更新与渲染
@@ -80,32 +80,61 @@ SceneViewer::Update
 
 由 SceneViewer 每帧调用一次 `Camera::Update()`，因为该函数会推进上一帧视图投影矩阵。GM 和自由飞行控制器只修改姿态。若仍有输入或惯性，视角会从新姿态继续运动。
 
-### 4. 截图直接读取最终后台缓冲区
+### 4. 按功能组织命令
+
+SceneViewer 只控制 GM 子系统的生命周期。场景就绪后调用 `SceneGM::Initialize(camera)`，每帧处理相机输入前调用 `SceneGM::Process()`，退出时调用 `SceneGM::Shutdown()`。主流程不枚举命令，也不绑定显示回调。
+
+下图中的箭头表示左侧模块直接使用右侧接口。第 5 节另列运行时调用顺序。
 
 ```text
-场景颜色 + UI → PreparePresentSDR / PreparePresentHDR
-              → 当前 g_DisplayPlane[g_CurrentBuffer]
-              → 有请求时 ReadbackTexture
-              → 恢复 PRESENT 状态 → 提交命令 → 交换链 Present
+SceneViewer → SceneGM → GM::Registry、GM::Server
+                     ├→ CameraCommands → Camera
+                     └→ Screenshot → Display 的回调接口、ImageExport
 ```
 
-`screenshot` 仅登记本帧待完成的请求并继续渲染。两个显示分支都在最后一次绘制之后、切换到 PRESENT 状态之前复制当前后台缓冲区。此时还没有切换交换链索引。直接复用 `CommandContext::ReadbackTexture()`，它将源纹理切到 COPY_SOURCE 并返回每行的实际字节跨度。随后沿用现有的 PRESENT 转换。
+SceneGM 持有注册表、服务和截图对象，显式列出启用的功能。它将注册表和相机引用交给 CameraCommands，将注册表交给 Screenshot。各功能自行注册命令、处理参数和回复。新增使用现有资源的功能只需在 SceneGM 增加初始化与必要的关闭调用，无需静态自动注册或统一功能基类。
 
-截图帧等待复制完成，按行跨度读取当前 `R10G10B10A2_UNORM` 像素，将 RGB 分量量化为 8 位并保存为不透明 PNG。返回绝对路径与像素宽高。正常帧不分配读回资源，也不增加 GPU 等待。PNG 保存失败时返回错误。
+CameraCommands 可在命令分发时直接操作相机。Screenshot 需要等到本帧画面完成，因此由它决定绑定哪些显示回调并负责解除绑定。SceneGM 无需了解 Present 时序。Display 只调用已绑定的函数，不引用 Screenshot 类型，也不接触 GM 请求、路径或回复。没有绑定回调时，SDR 和 HDR 均按原流程提交画面。
 
-截图保留已有 UI、缩放及调试放大效果。因为部分路径把 UI 与颜色处理合并在一次绘制中，分离 UI 需要额外改变渲染过程，本次保留原流程。
+### 5. Present 前后的局部回调
 
-### 5. 文件与职责
+两个显示分支共用 FinishPresent。Display 在主线程提供 `OnPresent` 和 `OnAfterPresent` 两个可选的回调槽，每个槽只容纳一个函数。Screenshot 初始化时绑定两个槽，关闭时清空。首版使用这两个局部回调，无需多播、订阅者列表、句柄或全局事件总线。
 
-| 拟修改位置（相对 MiniEngine） | 内容 |
+| 调用位置 | Display 提供的参数 | Screenshot 的工作 |
+|---|---|---|
+| `OnPresent`，SDR 或 HDR 最后一次绘制完成，后台缓冲区尚未切换到 PRESENT 状态 | 当前图形命令上下文和本帧后台缓冲区的借用引用 | 有请求时记录尺寸、格式和行跨度，调用 `ReadbackTexture` 录制复制命令 |
+| `OnAfterPresent`，交换链 Present 返回后 | 本帧图形命令提交返回的 fence 值 | 有读回时等待该值，映射数据，调用 ImageExport 保存 PNG，解除映射后完成回复 |
+
+```text
+SceneViewer::Update → SceneGM::Process → Screenshot 保存路径与回复
+PreparePresentSDR / PreparePresentHDR → FinishPresent
+  OnPresent(context, backBuffer) → 录制复制
+  切换到 PRESENT → context.Finish(false) → 返回 fence
+Display::Present → 交换链 Present → OnAfterPresent(fence) → 等待复制、保存、回复
+```
+
+Display 负责资源最终状态与命令提交。两个 PreparePresent 分支将 FinishPresent 的返回值传回 Display::Present。前一个回调不得提交上下文或等待尚未提交的命令，也不跨回调保存后台缓冲区引用。交换链 Present 返回并不保证 GPU 复制已完成，因此后一个回调使用本次提交的 fence，不再通过已轮转的交换链索引查找画面。
+
+### 6. 截图只保留一个请求
+
+当前 GM 服务等待本次回复后才处理下一条命令。Screenshot 因此只保存一个可选请求，包含路径、`GM::Reply` 和本帧读回所需的数据。无请求时两个回调直接返回，不分配读回资源、不等待 GPU。移除 Display 中的请求队列、句柄分配、按句柄取消及多回调分发。
+
+- 成功时按实际行跨度读取最终后台缓冲区，沿用 ImageExport 的 PNG 编码，保留 UI、缩放与调试放大效果。文件写完后返回绝对路径和宽高。
+- 保存失败时返回原因。成功或失败均释放本次读回数据并清空请求，下一次截图独立执行。
+- SceneGM 在功能初始化后启动服务。若启动失败，SceneGM 调用 Screenshot 的关闭函数，由 Screenshot 清空两个回调槽。退出时 SceneGM 先停止服务，在截图对象仍有效时通过回复取消回调清除待处理请求，再调用 Screenshot 的关闭函数解除回调，最后释放对象。取消不另发回复。录制与完成在同一次主线程 Present 内执行，读回资源保留至 GPU 复制结束。
+
+### 7. 文件与职责
+
+| 位置（相对 MiniEngine） | 本次架构调整 |
 |---|---|
-| `Core/GM.h`、`Core/GM.cpp`、`Core/GMServer.cpp` | 注册表、帮助、主线程执行和管道通信 |
-| `SceneViewer/SceneViewer.cpp` | 服务生命周期、相机命令注册和每帧更新 |
-| `Core/CameraController.h/.cpp` | 自由飞行输入增量与姿态所有权调整 |
-| `Core/Display.h/.cpp` | 截图请求、后台缓冲区读回与 PNG 保存 |
-| `Core/Core.vcxproj`、仓库根 `vcpkg.json` | 纳入新源文件，建议通过 vcpkg 引入 nlohmann-json，避免 Core 反向引用 Model 私有的 json.hpp |
-| `Tools/gm/gm.py`、`Tools/gm/requirements.txt` | 命令行客户端与 prompt_toolkit 依赖 |
-| `SceneViewer/README.md` | 安装、调用示例与截图限制 |
+| `Core/Display.h`、`Core/Display.cpp` | 用两个局部回调替换截图专用 API 与状态，传递本帧提交的 fence |
+| `SceneViewer/SceneViewer.cpp` | 持有 SceneGM，在启动、帧更新和退出阶段调用其生命周期接口 |
+| `SceneViewer/GM/SceneGM.h/.cpp` | 持有注册表、服务和截图对象，显式装配 GM 功能并管理启停顺序 |
+| `SceneViewer/SceneGMCommands.h/.cpp` → `SceneViewer/GM/CameraCommands.h/.cpp` | 截图逻辑拆出后只保留相机命令，沿用现有相机接口 |
+| `SceneViewer/GM/Screenshot.h/.cpp` | 集中命令注册、Display 回调绑定与解除、单次请求、GPU 读回和回复 |
+| `SceneViewer/SceneViewer.vcxproj` | 更新源文件与头文件清单 |
+
+沿用 `SceneViewer/ImageExport.cpp` 的编码逻辑、`Core/Camera` 与自由飞行控制器的姿态更新方式、`GM/` 静态库和 `Tools/gm/` 客户端。移除截图功能时，修改范围集中在对应功能文件、SceneGM 的装配调用和工程清单。
 
 ## Risks / Trade-offs
 

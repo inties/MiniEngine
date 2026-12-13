@@ -33,7 +33,7 @@
 #include "ShadowCamera.h"
 #include "Display.h"
 #include "PerformancePanel.h"
-#include "SceneGMCommands.h"
+#include "GM/SceneGM.h"
 
 
 using namespace GameCore;
@@ -47,7 +47,7 @@ class SceneViewer : public GameCore::IGameApp
 {
 public:
 
-    SceneViewer( void ) : m_GMServer(m_GMRegistry) {}
+    SceneViewer( void ) {}
 
     virtual void Startup( void ) override;
     virtual void Cleanup( void ) override;
@@ -61,8 +61,7 @@ private:
     PerformancePanel m_Performance;
     Camera m_Camera;
     unique_ptr<CameraController> m_CameraController;
-    GM::Registry m_GMRegistry;
-    GM::Server m_GMServer;
+    SceneGM m_GM;
 
     D3D12_VIEWPORT m_MainViewport;
     D3D12_RECT m_MainScissor;
@@ -201,15 +200,13 @@ void SceneViewer::Startup( void )
     m_CameraController.reset(controller);
     m_Performance.Initialize();
 
-    RegisterCameraGMCommands(m_GMRegistry, m_Camera);
-    RegisterScreenshotGMCommand(m_GMRegistry);
-    if (!m_GMServer.Start())
+    if (!m_GM.Initialize(m_Camera))
         Utility::Printf("Could not start the local GM service.\n");
 }
 
 void SceneViewer::Cleanup( void )
 {
-    m_GMServer.Stop();
+    m_GM.Shutdown();
     m_Performance.Shutdown();
     m_ModelInst = nullptr;
 
@@ -233,7 +230,7 @@ void SceneViewer::Update( float deltaT )
     else if (GameInput::IsFirstPressed(GameInput::kRShoulder))
         DebugZoom.Increment();
 
-    m_GMServer.Process();
+    m_GM.Process();
     m_CameraController->ApplyInput(deltaT);
     m_Camera.Update();
 

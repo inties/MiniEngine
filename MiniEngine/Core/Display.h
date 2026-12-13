@@ -14,28 +14,28 @@
 #pragma once
 
 #include <cstdint>
-#include <dxgiformat.h>
 #include <functional>
+
+class ColorBuffer;
+class GraphicsContext;
 
 namespace Display
 {
-    struct FrameReadback
-    {
-        uint32_t Width = 0;
-        uint32_t Height = 0;
-        uint32_t RowPitch = 0;
-        DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
-        const void* Data = nullptr;
-    };
-
-    using CaptureHandle = uint64_t;
+    // Main-thread single-slot callbacks invoked around swap-chain presentation.
+    // OnPresent runs after final SDR/HDR rendering and before transitioning backBuffer to PRESENT;
+    // it must not submit/wait on context or retain backBuffer across callbacks.
+    // OnAfterPresent runs after IDXGISwapChain::Present returns, receiving the graphics queue
+    // fence value returned by the frame's FinishPresent submission.
+    // Setting a new callback replaces any previous one; pass nullptr before destroying captured state.
+    using PresentCallback = std::function<void(GraphicsContext& context, ColorBuffer& backBuffer)>;
+    using AfterPresentCallback = std::function<void(uint64_t fenceValue)>;
 
     void Initialize(void);
     void Shutdown(void);
     void Resize(uint32_t width, uint32_t height);
     void Present(void);
-    CaptureHandle RequestFrameCapture(std::function<void(const FrameReadback*)> callback);
-    void CancelFrameCapture(CaptureHandle handle);
+    void SetOnPresent(PresentCallback callback);
+    void SetOnAfterPresent(AfterPresentCallback callback);
     bool IsVSyncEnabled(void);
 }
 

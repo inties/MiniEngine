@@ -1,8 +1,6 @@
-#include "SceneGMCommands.h"
-#include "ImageExport.h"
+#include "CameraCommands.h"
 
 #include "Camera.h"
-#include "Display.h"
 
 #include <array>
 #include <cmath>
@@ -78,59 +76,5 @@ void RegisterCameraGMCommands(GM::Registry& registry, Math::Camera& camera)
                 { "eye", MakeFloat3Value(eye[0], eye[1], eye[2]) },
                 { "forward", MakeFloat3Value(float(actualForward.GetX()), float(actualForward.GetY()), float(actualForward.GetZ())) }
             }));
-        });
-}
-
-void RegisterScreenshotGMCommand(GM::Registry& registry)
-{
-    registry.Register("screenshot", u8"将当前帧保存为 PNG。",
-        { { "path", GM::ParameterType::Path, u8"PNG 保存路径。", true, true } },
-        [](const GM::Value& args, GM::Reply reply)
-        {
-            std::string path;
-            if (!args.TryGetString("path", path))
-            {
-                reply.Fail(u8"缺少有效的截图路径参数。");
-                return;
-            }
-
-            const Display::CaptureHandle handle = Display::RequestFrameCapture(
-                [path, reply](const Display::FrameReadback* frame)
-                {
-                    if (!reply.IsActive())
-                        return;
-
-                    if (!frame)
-                    {
-                        reply.Fail(u8"显示已关闭，截图已取消。");
-                        return;
-                    }
-
-                    std::string errorMessage;
-                    if (!ImageExport::SavePixelsAsPng(
-                        frame->Width, frame->Height, frame->RowPitch,
-                        frame->Format, frame->Data, path, errorMessage))
-                    {
-                        reply.Fail(errorMessage + " " + path);
-                        return;
-                    }
-
-                    reply.Succeed(GM::Value::MakeObject({
-                        { "path", path },
-                        { "width", frame->Width },
-                        { "height", frame->Height }
-                    }));
-                });
-
-            if (handle == 0)
-            {
-                reply.Fail(u8"无法登记截图请求。");
-                return;
-            }
-
-            reply.SetCancelCallback([handle]()
-            {
-                Display::CancelFrameCapture(handle);
-            });
         });
 }

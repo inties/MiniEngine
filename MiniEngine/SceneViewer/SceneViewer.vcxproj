@@ -74,15 +74,19 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="GM\CameraCommands.cpp" />
+    <ClCompile Include="GM\SceneGM.cpp" />
+    <ClCompile Include="GM\Screenshot.cpp" />
     <ClCompile Include="ImageExport.cpp" />
-    <ClCompile Include="SceneGMCommands.cpp" />
     <ClCompile Include="SceneViewer.cpp" />
     <ClCompile Include="PerformancePanel.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="GM\CameraCommands.h" />
+    <ClInclude Include="GM\SceneGM.h" />
+    <ClInclude Include="GM\Screenshot.h" />
     <ClInclude Include="ImageExport.h" />
     <ClInclude Include="PerformancePanel.h" />
-    <ClInclude Include="SceneGMCommands.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.vcxproj">
