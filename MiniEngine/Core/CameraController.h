@@ -56,22 +56,17 @@ public:
 
     void SetMoveSpeed( float speed ) { m_MoveSpeed = m_StrafeSpeed = speed; }
 
-    void SetHeadingPitchAndPosition(float heading, float pitch, const Vector3& position);
+    void ApplyInput(float deltaTime);
 
 private:
 
     Vector3 m_WorldUp;
-    Vector3 m_WorldNorth;
-    Vector3 m_WorldEast;
     float m_HorizontalLookSensitivity;
     float m_VerticalLookSensitivity;
     float m_MoveSpeed;
     float m_StrafeSpeed;
     float m_MouseSensitivityX;
     float m_MouseSensitivityY;
-
-    float m_CurrentHeading;
-    float m_CurrentPitch;
 
     bool m_FineMovement;
     bool m_FineRotation;

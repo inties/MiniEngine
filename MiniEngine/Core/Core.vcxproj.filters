@@ -475,6 +475,8 @@
     <ClCompile Include="FXAA.cpp" />
     <ClCompile Include="Input.cpp" />
     <ClCompile Include="GameCore.cpp" />
+    <ClCompile Include="GM.cpp" />
+    <ClCompile Include="GMServer.cpp" />
     <ClCompile Include="GpuBuffer.cpp" />
     <ClCompile Include="GpuTimeManager.cpp" />
     <ClCompile Include="GraphicsCommon.cpp" />
@@ -537,6 +539,7 @@
     <ClInclude Include="GpuResource.h" />
     <ClInclude Include="GpuTimeManager.h" />
     <ClInclude Include="GameCore.h" />
+    <ClInclude Include="GM.h" />
     <ClInclude Include="GraphicsCommon.h" />
     <ClInclude Include="GraphicsCore.h" />
     <ClInclude Include="GraphRenderer.h" />

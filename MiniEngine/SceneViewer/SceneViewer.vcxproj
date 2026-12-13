@@ -73,7 +73,10 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
-    <ClCompile Include="SceneViewer.cpp" />
+    <ClCompile Include="SceneViewer.cpp">
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <ExceptionHandling>Sync</ExceptionHandling>
+    </ClCompile>
     <ClCompile Include="PerformancePanel.cpp" />
   </ItemGroup>
   <ItemGroup>

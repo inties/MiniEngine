@@ -21,6 +21,11 @@
 #include "RootSignature.h"
 #include "ImageScaling.h"
 #include "TemporalEffects.h"
+#include "ReadbackBuffer.h"
+#include <wincodec.h>
+
+#pragma comment(lib, "ole32.lib")
+#pragma comment(lib, "windowscodecs.lib")
 
 #pragma comment(lib, "dxgi.lib") 
 
@@ -346,6 +351,91 @@ void Display::Shutdown( void )
     g_PreDisplayBuffer.Destroy();
 }
 
+namespace
+{
+    std::wstring s_ScreenshotPath;
+    std::function<void(HRESULT, uint32_t, uint32_t)> s_CompleteScreenshot;
+
+    HRESULT WritePng(uint32_t width, uint32_t height, std::vector<uint8_t>& pixels)
+    {
+        using Microsoft::WRL::ComPtr;
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICStream> stream;
+        ComPtr<IWICBitmapEncoder> encoder;
+        ComPtr<IWICBitmapFrameEncode> frame;
+        HRESULT result = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+        if (SUCCEEDED(result)) result = factory->CreateStream(&stream);
+        if (SUCCEEDED(result)) result = stream->InitializeFromFilename(s_ScreenshotPath.c_str(), GENERIC_WRITE);
+        if (SUCCEEDED(result)) result = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
+        if (SUCCEEDED(result)) result = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
+        if (SUCCEEDED(result)) result = encoder->CreateNewFrame(&frame, nullptr);
+        if (SUCCEEDED(result)) result = frame->Initialize(nullptr);
+        if (SUCCEEDED(result)) result = frame->SetSize(width, height);
+        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
+        if (SUCCEEDED(result)) result = frame->SetPixelFormat(&format);
+        if (SUCCEEDED(result) && format != GUID_WICPixelFormat32bppBGRA)
+            return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
+        if (SUCCEEDED(result)) result = frame->WritePixels(height, width * 4, static_cast<UINT>(pixels.size()), pixels.data());
+        if (SUCCEEDED(result)) result = frame->Commit();
+        if (SUCCEEDED(result)) result = encoder->Commit();
+        return result;
+    }
+
+    HRESULT SaveScreenshot(ReadbackBuffer& readback, uint32_t rowPitch, uint32_t width, uint32_t height)
+    {
+        std::vector<uint8_t> pixels(size_t(width) * height * 4);
+        const auto* source = static_cast<const uint8_t*>(readback.Map());
+        for (uint32_t y = 0; y < height; ++y)
+        {
+            const auto* row = reinterpret_cast<const uint32_t*>(source + size_t(y) * rowPitch);
+            auto* pixel = pixels.data() + size_t(y) * width * 4;
+            for (uint32_t x = 0; x < width; ++x)
+            {
+                const uint32_t packed = row[x];
+                pixel[0] = static_cast<uint8_t>((((packed >> 20) & 1023) * 255 + 511) / 1023);
+                pixel[1] = static_cast<uint8_t>((((packed >> 10) & 1023) * 255 + 511) / 1023);
+                pixel[2] = static_cast<uint8_t>(((packed & 1023) * 255 + 511) / 1023);
+                pixel[3] = 255;
+                pixel += 4;
+            }
+        }
+        readback.Unmap();
+
+        return WritePng(width, height, pixels);
+    }
+
+    void FinishPresent(GraphicsContext& context)
+    {
+        ColorBuffer& buffer = g_DisplayPlane[g_CurrentBuffer];
+        if (!s_CompleteScreenshot)
+        {
+            context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
+            context.Finish();
+            return;
+        }
+
+        ReadbackBuffer readback;
+        const uint32_t rowPitch = context.ReadbackTexture(readback, buffer);
+        context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
+        context.Finish(true);
+
+        const uint32_t width = buffer.GetWidth();
+        const uint32_t height = buffer.GetHeight();
+        const HRESULT result = SaveScreenshot(readback, rowPitch, width, height);
+        auto complete = std::move(s_CompleteScreenshot);
+        s_CompleteScreenshot = nullptr;
+        s_ScreenshotPath.clear();
+        complete(result, width, height);
+    }
+}
+
+void Display::RequestScreenshot(std::wstring path, std::function<void(HRESULT, uint32_t, uint32_t)> complete)
+{
+    s_ScreenshotPath = std::move(path);
+    s_CompleteScreenshot = std::move(complete);
+}
+
+
 void Graphics::PreparePresentHDR(void)
 {
     GraphicsContext& Context = GraphicsContext::Begin(L"Present");
@@ -394,10 +484,7 @@ void Graphics::PreparePresentHDR(void)
         CompositeOverlays(Context);
     }
 
-    Context.TransitionResource(g_DisplayPlane[g_CurrentBuffer], D3D12_RESOURCE_STATE_PRESENT);
-
-    // Close the final context to be executed before frame present.
-    Context.Finish();
+    FinishPresent(Context);
 }
 
 void Graphics::CompositeOverlays( GraphicsContext& Context )
@@ -472,10 +559,7 @@ void Graphics::PreparePresentSDR(void)
     }
 
 
-    Context.TransitionResource(g_DisplayPlane[g_CurrentBuffer], D3D12_RESOURCE_STATE_PRESENT);
-
-    // Close the final context to be executed before frame present.
-    Context.Finish();
+    FinishPresent(Context);
 }
 
 void Display::Present(void)

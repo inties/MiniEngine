@@ -14,6 +14,8 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+#include <string>
 
 namespace Display
 {
@@ -21,6 +23,7 @@ namespace Display
     void Shutdown(void);
     void Resize(uint32_t width, uint32_t height);
     void Present(void);
+    void RequestScreenshot(std::wstring path, std::function<void(long, uint32_t, uint32_t)> complete);
     bool IsVSyncEnabled(void);
 }
 
