@@ -91,9 +91,11 @@ namespace ImageExport
             return false;
         }
 
+        // Swap chain pixels are already sRGB-encoded in a non-SRGB DXGI format;
+        // force PNG sRGB metadata so viewers do not apply a second gamma lift.
         hr = DirectX::SaveToWICFile(
             *image,
-            DirectX::WIC_FLAGS_NONE,
+            DirectX::WIC_FLAGS_FORCE_SRGB,
             DirectX::GetWICCodec(DirectX::WIC_CODEC_PNG),
             widePath.c_str(),
             &GUID_WICPixelFormat24bppBGR);
