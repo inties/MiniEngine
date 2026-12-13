@@ -26,7 +26,15 @@ void BaseCamera::SetLookDirection( Vector3 forward, Vector3 up )
     // Deduce a valid, orthogonal right vector
     Vector3 right = Cross(forward, up);
     Scalar rightLenSq = LengthSquare(right);
-    right = Select(right * RecipSqrt(rightLenSq), Quaternion(Vector3(kYUnitVector), -XM_PIDIV2) * forward, rightLenSq < Scalar(0.000001f));
+    if (float(rightLenSq) < 0.000001f)
+    {
+        // forward is parallel to up; pick an orthogonal fallback axis (prefer +Z when looking straight up/down)
+        Vector3 fallbackUp = float(Abs(Dot(forward, Vector3(kZUnitVector)))) < 0.99f
+            ? Vector3(kZUnitVector) : Vector3(kXUnitVector);
+        right = Cross(forward, fallbackUp);
+        rightLenSq = LengthSquare(right);
+    }
+    right = right * RecipSqrt(rightLenSq);
 
     // Compute actual up vector
     up = Cross(right, forward);

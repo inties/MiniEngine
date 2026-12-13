@@ -1,4 +1,4 @@
-﻿//
+//
 // Copyright (c) Microsoft. All rights reserved.
 // This code is licensed under the MIT License (MIT).
 // THIS CODE IS PROVIDED *AS IS* WITHOUT WARRANTY OF
@@ -26,16 +26,14 @@
 #include "TextRenderer.h"
 #include "ParticleEffectManager.h"
 #include "GameInput.h"
-#include "GM.h"
+#include "glTF.h"
 #include "Renderer.h"
 #include "Model.h"
 #include "ModelLoader.h"
 #include "ShadowCamera.h"
 #include "Display.h"
 #include "PerformancePanel.h"
-#include <array>
-#include <cmath>
-#include <filesystem>
+#include "SceneGMCommands.h"
 
 
 using namespace GameCore;
@@ -49,7 +47,7 @@ class SceneViewer : public GameCore::IGameApp
 {
 public:
 
-    SceneViewer( void ) {}
+    SceneViewer( void ) : m_GMServer(m_GMRegistry) {}
 
     virtual void Startup( void ) override;
     virtual void Cleanup( void ) override;
@@ -60,11 +58,11 @@ public:
 
 private:
 
-    void RegisterGMCommands();
-
     PerformancePanel m_Performance;
     Camera m_Camera;
-    unique_ptr<FlyingFPSCamera> m_CameraController;
+    unique_ptr<CameraController> m_CameraController;
+    GM::Registry m_GMRegistry;
+    GM::Server m_GMServer;
 
     D3D12_VIEWPORT m_MainViewport;
     D3D12_RECT m_MainScissor;
@@ -202,77 +200,16 @@ void SceneViewer::Startup( void )
     controller->SetMoveSpeed(Max(speed, 0.01f));
     m_CameraController.reset(controller);
     m_Performance.Initialize();
-    RegisterGMCommands();
-    if (!GM::Start())
+
+    RegisterCameraGMCommands(m_GMRegistry, m_Camera);
+    RegisterScreenshotGMCommand(m_GMRegistry);
+    if (!m_GMServer.Start())
         Utility::Printf("Could not start the local GM service.\n");
-}
-
-void SceneViewer::RegisterGMCommands()
-{
-    GM::Register("camera.get", u8"查询相机位置和单位前向量。", {},
-        [this](const GM::Json&, GM::Reply reply)
-        {
-            const Vector3 eye = m_Camera.GetPosition();
-            const Vector3 forward = m_Camera.GetForwardVec();
-            reply(GM::Success({
-                {"eye", {float(eye.GetX()), float(eye.GetY()), float(eye.GetZ())}},
-                {"forward", {float(forward.GetX()), float(forward.GetY()), float(forward.GetZ())}}
-            }));
-        });
-    GM::Register("camera.set", u8"用世界坐标设置相机位置和目标点。",
-        {{"eye", "float3", u8"相机位置 X Y Z。"}, {"target", "float3", u8"目标位置 X Y Z。"}},
-        [this](const GM::Json& args, GM::Reply reply)
-        {
-            const auto eye = args.at("eye").get<std::array<float, 3>>();
-            const auto target = args.at("target").get<std::array<float, 3>>();
-            const double dx = double(target[0]) - eye[0];
-            const double dy = double(target[1]) - eye[1];
-            const double dz = double(target[2]) - eye[2];
-            const double distance = std::hypot(dx, dy, dz);
-            if (distance == 0.0)
-            {
-                reply(GM::Error(u8"相机位置和目标点必须不同。"));
-                return;
-            }
-
-            const Vector3 forward(float(dx / distance), float(dy / distance), float(dz / distance));
-            const double horizontal = std::hypot(dx, dz);
-            // 将世界 Y 轴投影到画面平面。正朝上或朝下时，画面上方取世界 Z 轴。
-            const Vector3 up = horizontal == 0.0 ? Vector3(kZUnitVector) :
-                Cross(Vector3(float(-dz / horizontal), 0.0f, float(dx / horizontal)), forward);
-            m_Camera.SetLookDirection(forward, up);
-            m_Camera.SetPosition(Vector3(eye[0], eye[1], eye[2]));
-            reply(GM::Success({{"eye", eye},
-                {"forward", {float(forward.GetX()), float(forward.GetY()), float(forward.GetZ())}}}));
-        });
-    GM::Register("screenshot", u8"将当前帧保存为 PNG。", {{"path", "path", u8"PNG 保存路径。", true, true}},
-        [](const GM::Json& args, GM::Reply reply)
-        {
-            const std::string path = args.at("path").get<std::string>();
-            const auto destination = std::filesystem::u8path(path);
-            if (!destination.is_absolute() || path.find('\0') != std::string::npos)
-            {
-                reply(GM::Error(u8"截图需要有效的绝对路径。"));
-                return;
-            }
-
-            Display::RequestScreenshot(destination.wstring(), [path, reply](HRESULT result, uint32_t width, uint32_t height)
-            {
-                if (FAILED(result))
-                {
-                    char code[11];
-                    snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(result));
-                    reply(GM::Error(u8"保存 PNG 失败。" + path + " (" + code + ")"));
-                    return;
-                }
-                reply(GM::Success({{"path", path}, {"width", width}, {"height", height}}));
-            });
-        });
 }
 
 void SceneViewer::Cleanup( void )
 {
-    GM::Stop();
+    m_GMServer.Stop();
     m_Performance.Shutdown();
     m_ModelInst = nullptr;
 
@@ -296,7 +233,7 @@ void SceneViewer::Update( float deltaT )
     else if (GameInput::IsFirstPressed(GameInput::kRShoulder))
         DebugZoom.Increment();
 
-    GM::Process();
+    m_GMServer.Process();
     m_CameraController->ApplyInput(deltaT);
     m_Camera.Update();
 

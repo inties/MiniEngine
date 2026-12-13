@@ -46,15 +46,14 @@ namespace Graphics
     extern EnumVar DebugZoom;
 }
 
-void FlyingFPSCamera::Update( float deltaTime )
+void CameraController::Update( float deltaTime )
 {
     ApplyInput(deltaTime);
     m_TargetCamera.Update();
 }
 
-void FlyingFPSCamera::ApplyInput(float deltaTime)
+void FlyingFPSCamera::ApplyInput( float deltaTime )
 {
-
     float timeScale = Graphics::DebugZoom == 0 ? 1.0f : Graphics::DebugZoom == 1 ? 0.5f : 0.25f;
 
     if (GameInput::IsFirstPressed(GameInput::kLThumbClick) || GameInput::IsFirstPressed(GameInput::kKey_lshift))
@@ -115,6 +114,25 @@ void FlyingFPSCamera::ApplyInput(float deltaTime)
     }
 }
 
+void FlyingFPSCamera::SetHeadingPitchAndPosition(float heading, float pitch, const Vector3& position)
+{
+    if (heading > XM_PI)
+        heading -= XM_2PI;
+    else if (heading <= -XM_PI)
+        heading += XM_2PI;
+
+    pitch = Clamp(pitch, -XM_PIDIV2, XM_PIDIV2);
+
+    const Vector3 worldNorth = Normalize(Cross(m_WorldUp, Vector3(kXUnitVector)));
+    const Vector3 worldEast = Cross(worldNorth, m_WorldUp);
+    const Matrix3 orientation =
+        Matrix3(worldEast, m_WorldUp, -worldNorth) *
+        Matrix3::MakeYRotation(heading) *
+        Matrix3::MakeXRotation(pitch);
+
+    m_TargetCamera.SetTransform(AffineTransform(orientation, position));
+}
+
 
 void CameraController::ApplyMomentum( float& oldValue, float& newValue, float deltaTime )
 {
@@ -148,7 +166,7 @@ OrbitCamera::OrbitCamera( Camera& camera, Math::BoundingSphere focus, Vector3 wo
     m_LastPitch = 0.0f;
 }
 
-void OrbitCamera::Update( float deltaTime )
+void OrbitCamera::ApplyInput( float deltaTime )
 {
     (deltaTime);
 
@@ -185,5 +203,4 @@ void OrbitCamera::Update( float deltaTime )
     Matrix3 orientation = Matrix3::MakeYRotation( m_CurrentHeading ) * Matrix3::MakeXRotation( m_CurrentPitch );
     Vector3 position = orientation.GetZ() * (m_ModelBounds.GetRadius() * Lerp(3.0f, 1.0f, m_CurrentCloseness) + m_TargetCamera.GetNearClip());
     m_TargetCamera.SetTransform(AffineTransform(orientation, position + m_ModelBounds.GetCenter()));
-    m_TargetCamera.Update();
 }

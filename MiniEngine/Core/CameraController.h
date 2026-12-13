@@ -30,7 +30,12 @@ public:
     // Assumes worldUp is not the X basis vector
     CameraController( Camera& camera ) : m_TargetCamera(camera) {}
     virtual ~CameraController() {}
-    virtual void Update( float dt ) = 0;
+
+    // Applies user input to the target camera without advancing per-frame camera matrices.
+    virtual void ApplyInput( float dt ) = 0;
+
+    // Convenience entry point for hosts that delegate per-frame Camera::Update() to the controller.
+    void Update( float dt );
 
     // Helper function
     static void ApplyMomentum( float& oldValue, float& newValue, float deltaTime );
@@ -42,12 +47,14 @@ private:
     CameraController& operator=( const CameraController& ) {return *this;}
 };
 
+// Free-fly controller that treats the target Camera as the single source of truth for pose
+// and applies input deltas on top of whatever pose Camera currently holds.
 class FlyingFPSCamera : public CameraController
 {
 public:
     FlyingFPSCamera( Camera& camera, Vector3 worldUp );
 
-    virtual void Update( float dt ) override;
+    virtual void ApplyInput( float dt ) override;
 
     void SlowMovement( bool enable ) { m_FineMovement = enable; }
     void SlowRotation( bool enable ) { m_FineRotation = enable; }
@@ -56,7 +63,8 @@ public:
 
     void SetMoveSpeed( float speed ) { m_MoveSpeed = m_StrafeSpeed = speed; }
 
-    void ApplyInput(float deltaTime);
+    // Sets camera orientation and position directly without calling Camera::Update().
+    void SetHeadingPitchAndPosition(float heading, float pitch, const Vector3& position);
 
 private:
 
@@ -79,6 +87,8 @@ private:
     float m_LastAscent;
 };
 
+// Orbit controller that maintains its own spherical orbit state around a focus sphere
+// and writes the derived transform to Camera each frame (not compatible with external pose writes).
 class OrbitCamera : public CameraController
 {
 public:
@@ -86,7 +96,7 @@ public:
         Math::BoundingSphere focus,
         Math::Vector3 upVec = Math::Vector3(Math::kYUnitVector) );
 
-    virtual void Update( float dt ) override;
+    virtual void ApplyInput( float dt ) override;
 
     void EnableMomentum( bool enable ) { m_Momentum = enable; }
 

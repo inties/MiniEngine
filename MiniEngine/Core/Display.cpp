@@ -22,10 +22,6 @@
 #include "ImageScaling.h"
 #include "TemporalEffects.h"
 #include "ReadbackBuffer.h"
-#include <wincodec.h>
-
-#pragma comment(lib, "ole32.lib")
-#pragma comment(lib, "windowscodecs.lib")
 
 #pragma comment(lib, "dxgi.lib") 
 
@@ -75,8 +71,6 @@ namespace
 
 namespace Graphics
 {
-    void PreparePresentSDR();
-    void PreparePresentHDR();
     void CompositeOverlays( GraphicsContext& Context );
 
     enum eResolution { k720p, k900p, k1080p, k1440p, k1800p, k2160p };
@@ -340,8 +334,79 @@ void Display::Initialize(void)
     ImageScaling::Initialize(g_PreDisplayBuffer.GetFormat());
 }
 
+namespace
+{
+    struct PendingCapture
+    {
+        Display::CaptureHandle Handle = 0;
+        std::function<void(const Display::FrameReadback*)> Callback;
+    };
+
+    struct InFlightCapture
+    {
+        std::vector<PendingCapture> Callbacks;
+        ReadbackBuffer Readback;
+        uint64_t FenceValue = 0;
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t RowPitch = 0;
+        DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
+    };
+
+    Display::CaptureHandle s_NextCaptureHandle = 1;
+    std::vector<PendingCapture> s_PendingCaptures;
+
+    void FinishPresent(GraphicsContext& context, InFlightCapture& capture)
+    {
+        ColorBuffer& buffer = g_DisplayPlane[g_CurrentBuffer];
+        if (s_PendingCaptures.empty())
+        {
+            context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
+            context.Finish();
+            return;
+        }
+
+        capture.Callbacks.swap(s_PendingCaptures);
+        capture.Width = buffer.GetWidth();
+        capture.Height = buffer.GetHeight();
+        capture.Format = buffer.GetFormat();
+        capture.RowPitch = context.ReadbackTexture(capture.Readback, buffer);
+        context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
+        capture.FenceValue = context.Finish(false);
+    }
+
+    void CompleteFrameCapture(InFlightCapture& capture)
+    {
+        g_CommandManager.WaitForFence(capture.FenceValue);
+
+        Display::FrameReadback frame;
+        frame.Width = capture.Width;
+        frame.Height = capture.Height;
+        frame.RowPitch = capture.RowPitch;
+        frame.Format = capture.Format;
+        frame.Data = capture.Readback.Map();
+        for (auto& entry : capture.Callbacks)
+        {
+            if (entry.Callback)
+                entry.Callback(&frame);
+        }
+        capture.Readback.Unmap();
+    }
+
+    void PreparePresentHDR(InFlightCapture& capture);
+    void PreparePresentSDR(InFlightCapture& capture);
+}
+
 void Display::Shutdown( void )
 {
+    auto pending = std::move(s_PendingCaptures);
+    s_PendingCaptures.clear();
+    for (auto& entry : pending)
+    {
+        if (entry.Callback)
+            entry.Callback(nullptr);
+    }
+
     s_SwapChain1->SetFullscreenState(FALSE, nullptr);
     s_SwapChain1->Release();
 
@@ -351,92 +416,34 @@ void Display::Shutdown( void )
     g_PreDisplayBuffer.Destroy();
 }
 
-namespace
+Display::CaptureHandle Display::RequestFrameCapture(std::function<void(const FrameReadback*)> callback)
 {
-    std::wstring s_ScreenshotPath;
-    std::function<void(HRESULT, uint32_t, uint32_t)> s_CompleteScreenshot;
+    if (!callback)
+        return 0;
 
-    HRESULT WritePng(uint32_t width, uint32_t height, std::vector<uint8_t>& pixels)
-    {
-        using Microsoft::WRL::ComPtr;
-        ComPtr<IWICImagingFactory> factory;
-        ComPtr<IWICStream> stream;
-        ComPtr<IWICBitmapEncoder> encoder;
-        ComPtr<IWICBitmapFrameEncode> frame;
-        HRESULT result = CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
-        if (SUCCEEDED(result)) result = factory->CreateStream(&stream);
-        if (SUCCEEDED(result)) result = stream->InitializeFromFilename(s_ScreenshotPath.c_str(), GENERIC_WRITE);
-        if (SUCCEEDED(result)) result = factory->CreateEncoder(GUID_ContainerFormatPng, nullptr, &encoder);
-        if (SUCCEEDED(result)) result = encoder->Initialize(stream.Get(), WICBitmapEncoderNoCache);
-        if (SUCCEEDED(result)) result = encoder->CreateNewFrame(&frame, nullptr);
-        if (SUCCEEDED(result)) result = frame->Initialize(nullptr);
-        if (SUCCEEDED(result)) result = frame->SetSize(width, height);
-        WICPixelFormatGUID format = GUID_WICPixelFormat32bppBGRA;
-        if (SUCCEEDED(result)) result = frame->SetPixelFormat(&format);
-        if (SUCCEEDED(result) && format != GUID_WICPixelFormat32bppBGRA)
-            return WINCODEC_ERR_UNSUPPORTEDPIXELFORMAT;
-        if (SUCCEEDED(result)) result = frame->WritePixels(height, width * 4, static_cast<UINT>(pixels.size()), pixels.data());
-        if (SUCCEEDED(result)) result = frame->Commit();
-        if (SUCCEEDED(result)) result = encoder->Commit();
-        return result;
-    }
+    const CaptureHandle handle = s_NextCaptureHandle++;
+    s_PendingCaptures.push_back({ handle, std::move(callback) });
+    return handle;
+}
 
-    HRESULT SaveScreenshot(ReadbackBuffer& readback, uint32_t rowPitch, uint32_t width, uint32_t height)
+void Display::CancelFrameCapture(CaptureHandle handle)
+{
+    if (handle == 0)
+        return;
+
+    for (auto it = s_PendingCaptures.begin(); it != s_PendingCaptures.end(); ++it)
     {
-        std::vector<uint8_t> pixels(size_t(width) * height * 4);
-        const auto* source = static_cast<const uint8_t*>(readback.Map());
-        for (uint32_t y = 0; y < height; ++y)
+        if (it->Handle == handle)
         {
-            const auto* row = reinterpret_cast<const uint32_t*>(source + size_t(y) * rowPitch);
-            auto* pixel = pixels.data() + size_t(y) * width * 4;
-            for (uint32_t x = 0; x < width; ++x)
-            {
-                const uint32_t packed = row[x];
-                pixel[0] = static_cast<uint8_t>((((packed >> 20) & 1023) * 255 + 511) / 1023);
-                pixel[1] = static_cast<uint8_t>((((packed >> 10) & 1023) * 255 + 511) / 1023);
-                pixel[2] = static_cast<uint8_t>(((packed & 1023) * 255 + 511) / 1023);
-                pixel[3] = 255;
-                pixel += 4;
-            }
-        }
-        readback.Unmap();
-
-        return WritePng(width, height, pixels);
-    }
-
-    void FinishPresent(GraphicsContext& context)
-    {
-        ColorBuffer& buffer = g_DisplayPlane[g_CurrentBuffer];
-        if (!s_CompleteScreenshot)
-        {
-            context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
-            context.Finish();
+            s_PendingCaptures.erase(it);
             return;
         }
-
-        ReadbackBuffer readback;
-        const uint32_t rowPitch = context.ReadbackTexture(readback, buffer);
-        context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
-        context.Finish(true);
-
-        const uint32_t width = buffer.GetWidth();
-        const uint32_t height = buffer.GetHeight();
-        const HRESULT result = SaveScreenshot(readback, rowPitch, width, height);
-        auto complete = std::move(s_CompleteScreenshot);
-        s_CompleteScreenshot = nullptr;
-        s_ScreenshotPath.clear();
-        complete(result, width, height);
     }
 }
 
-void Display::RequestScreenshot(std::wstring path, std::function<void(HRESULT, uint32_t, uint32_t)> complete)
+namespace
 {
-    s_ScreenshotPath = std::move(path);
-    s_CompleteScreenshot = std::move(complete);
-}
-
-
-void Graphics::PreparePresentHDR(void)
+void PreparePresentHDR(InFlightCapture& capture)
 {
     GraphicsContext& Context = GraphicsContext::Begin(L"Present");
 
@@ -484,7 +491,8 @@ void Graphics::PreparePresentHDR(void)
         CompositeOverlays(Context);
     }
 
-    FinishPresent(Context);
+    FinishPresent(Context, capture);
+}
 }
 
 void Graphics::CompositeOverlays( GraphicsContext& Context )
@@ -498,7 +506,9 @@ void Graphics::CompositeOverlays( GraphicsContext& Context )
     Context.Draw(3);
 }
 
-void Graphics::PreparePresentSDR(void)
+namespace
+{
+void PreparePresentSDR(InFlightCapture& capture)
 {
     GraphicsContext& Context = GraphicsContext::Begin(L"Present");
 
@@ -559,15 +569,17 @@ void Graphics::PreparePresentSDR(void)
     }
 
 
-    FinishPresent(Context);
+    FinishPresent(Context, capture);
+}
 }
 
 void Display::Present(void)
 {
+    InFlightCapture capture;
     if (g_bEnableHDROutput)
-        PreparePresentHDR();
+        PreparePresentHDR(capture);
     else
-        PreparePresentSDR();
+        PreparePresentSDR(capture);
 
     UINT PresentInterval = s_EnableVSync ? std::min(4, (int)Round(s_FrameTime * 60.0f)) : 0;
 
@@ -576,6 +588,9 @@ void Display::Present(void)
     EngineProfiling::MarkPresentEnd();
 
     g_CurrentBuffer = (g_CurrentBuffer + 1) % SWAP_CHAIN_BUFFER_COUNT;
+
+    if (!capture.Callbacks.empty())
+        CompleteFrameCapture(capture);
 
     // Test robustness to handle spikes in CPU time
     //if (s_DropRandomFrames)

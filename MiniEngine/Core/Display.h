@@ -14,16 +14,28 @@
 #pragma once
 
 #include <cstdint>
+#include <dxgiformat.h>
 #include <functional>
-#include <string>
 
 namespace Display
 {
+    struct FrameReadback
+    {
+        uint32_t Width = 0;
+        uint32_t Height = 0;
+        uint32_t RowPitch = 0;
+        DXGI_FORMAT Format = DXGI_FORMAT_UNKNOWN;
+        const void* Data = nullptr;
+    };
+
+    using CaptureHandle = uint64_t;
+
     void Initialize(void);
     void Shutdown(void);
     void Resize(uint32_t width, uint32_t height);
     void Present(void);
-    void RequestScreenshot(std::wstring path, std::function<void(long, uint32_t, uint32_t)> complete);
+    CaptureHandle RequestFrameCapture(std::function<void(const FrameReadback*)> callback);
+    void CancelFrameCapture(CaptureHandle handle);
     bool IsVSyncEnabled(void);
 }
 

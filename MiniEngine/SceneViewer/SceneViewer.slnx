@@ -9,6 +9,9 @@
   <Project Path="../Core/Core.vcxproj">
     <Platform Solution="*|Windows" Project="x64" />
   </Project>
+  <Project Path="../GM/GM.vcxproj">
+    <Platform Solution="*|Windows" Project="x64" />
+  </Project>
   <Project Path="../Model/Model.vcxproj">
     <Platform Solution="*|Windows" Project="x64" />
   </Project>
