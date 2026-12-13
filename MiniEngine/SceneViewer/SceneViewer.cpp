@@ -33,6 +33,7 @@
 #include "ShadowCamera.h"
 #include "Display.h"
 #include "PerformancePanel.h"
+#include "GM/SceneGM.h"
 
 
 using namespace GameCore;
@@ -60,6 +61,7 @@ private:
     PerformancePanel m_Performance;
     Camera m_Camera;
     unique_ptr<CameraController> m_CameraController;
+    SceneGM m_GM;
 
     D3D12_VIEWPORT m_MainViewport;
     D3D12_RECT m_MainScissor;
@@ -197,10 +199,14 @@ void SceneViewer::Startup( void )
     controller->SetMoveSpeed(Max(speed, 0.01f));
     m_CameraController.reset(controller);
     m_Performance.Initialize();
+
+    if (!m_GM.Initialize(m_Camera))
+        Utility::Printf("Could not start the local GM service.\n");
 }
 
 void SceneViewer::Cleanup( void )
 {
+    m_GM.Shutdown();
     m_Performance.Shutdown();
     m_ModelInst = nullptr;
 
@@ -224,7 +230,9 @@ void SceneViewer::Update( float deltaT )
     else if (GameInput::IsFirstPressed(GameInput::kRShoulder))
         DebugZoom.Increment();
 
-    m_CameraController->Update(deltaT);
+    m_GM.Process();
+    m_CameraController->ApplyInput(deltaT);
+    m_Camera.Update();
 
     GraphicsContext& gfxContext = GraphicsContext::Begin(L"Scene Update");
 

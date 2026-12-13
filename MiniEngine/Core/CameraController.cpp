@@ -22,8 +22,6 @@ using namespace GameCore;
 FlyingFPSCamera::FlyingFPSCamera( Camera& camera, Vector3 worldUp ) : CameraController( camera )
 {
     m_WorldUp = Normalize(worldUp);
-    m_WorldNorth = Normalize(Cross(m_WorldUp, Vector3(kXUnitVector)));
-    m_WorldEast = Cross(m_WorldNorth, m_WorldUp);
 
     m_HorizontalLookSensitivity = 2.0f;
     m_VerticalLookSensitivity = 2.0f;
@@ -31,11 +29,6 @@ FlyingFPSCamera::FlyingFPSCamera( Camera& camera, Vector3 worldUp ) : CameraCont
     m_StrafeSpeed = 1000.0f;
     m_MouseSensitivityX = 1.0f;
     m_MouseSensitivityY = 1.0f;
-
-    m_CurrentPitch = Sin(Dot(camera.GetForwardVec(), m_WorldUp));
-
-    Vector3 forward = Normalize(Cross(m_WorldUp, camera.GetRightVec()));
-    m_CurrentHeading = ATan2(-Dot(forward, m_WorldEast), Dot(forward, m_WorldNorth));
 
     m_FineMovement = false;
     m_FineRotation = false;
@@ -53,10 +46,14 @@ namespace Graphics
     extern EnumVar DebugZoom;
 }
 
-void FlyingFPSCamera::Update( float deltaTime )
+void CameraController::Update( float deltaTime )
 {
-    (deltaTime);
+    ApplyInput(deltaTime);
+    m_TargetCamera.Update();
+}
 
+void FlyingFPSCamera::ApplyInput( float deltaTime )
+{
     float timeScale = Graphics::DebugZoom == 0 ? 1.0f : Graphics::DebugZoom == 1 ? 0.5f : 0.25f;
 
     if (GameInput::IsFirstPressed(GameInput::kLThumbClick) || GameInput::IsFirstPressed(GameInput::kKey_lshift))
@@ -100,41 +97,40 @@ void FlyingFPSCamera::Update( float deltaTime )
     yaw += GameInput::GetAnalogInput(GameInput::kAnalogMouseX) * m_MouseSensitivityX;
     pitch += GameInput::GetAnalogInput(GameInput::kAnalogMouseY) * m_MouseSensitivityY;
 
-    m_CurrentPitch += pitch;
-    m_CurrentPitch = XMMin( XM_PIDIV2, m_CurrentPitch);
-    m_CurrentPitch = XMMax(-XM_PIDIV2, m_CurrentPitch);
+    if (yaw != 0.0f || pitch != 0.0f)
+    {
+        const Vector3 direction = m_TargetCamera.GetForwardVec();
+        const float currentPitch = ATan2(Dot(direction, m_WorldUp), Length(Cross(direction, m_WorldUp)));
+        const float pitchDelta = Clamp(currentPitch + pitch, -XM_PIDIV2, XM_PIDIV2) - currentPitch;
+        const Quaternion yawRotation(m_WorldUp, -yaw);
+        const Quaternion pitchRotation(m_TargetCamera.GetRightVec(), pitchDelta);
+        m_TargetCamera.SetRotation(yawRotation * pitchRotation * m_TargetCamera.GetRotation());
+    }
 
-    m_CurrentHeading -= yaw;
-    if (m_CurrentHeading > XM_PI)
-        m_CurrentHeading -= XM_2PI;
-    else if (m_CurrentHeading <= -XM_PI)
-        m_CurrentHeading += XM_2PI; 
-
-    Matrix3 orientation = Matrix3(m_WorldEast, m_WorldUp, -m_WorldNorth) * Matrix3::MakeYRotation( m_CurrentHeading ) * Matrix3::MakeXRotation( m_CurrentPitch );
-    Vector3 position = orientation * Vector3( strafe, ascent, -forward ) + m_TargetCamera.GetPosition();
-    m_TargetCamera.SetTransform( AffineTransform( orientation, position ) );
-    m_TargetCamera.Update();
+    if (forward != 0.0f || strafe != 0.0f || ascent != 0.0f)
+    {
+        const Vector3 movement = m_TargetCamera.GetRotation() * Vector3(strafe, ascent, -forward);
+        m_TargetCamera.SetPosition(m_TargetCamera.GetPosition() + movement);
+    }
 }
 
 void FlyingFPSCamera::SetHeadingPitchAndPosition(float heading, float pitch, const Vector3& position)
 {
-    m_CurrentHeading = heading;
-    if (m_CurrentHeading > XM_PI)
-        m_CurrentHeading -= XM_2PI;
-    else if (m_CurrentHeading <= -XM_PI)
-        m_CurrentHeading += XM_2PI; 
+    if (heading > XM_PI)
+        heading -= XM_2PI;
+    else if (heading <= -XM_PI)
+        heading += XM_2PI;
 
-    m_CurrentPitch = pitch;
-    m_CurrentPitch = XMMin( XM_PIDIV2, m_CurrentPitch);
-    m_CurrentPitch = XMMax(-XM_PIDIV2, m_CurrentPitch);
+    pitch = Clamp(pitch, -XM_PIDIV2, XM_PIDIV2);
 
-    Matrix3 orientation =
-        Matrix3(m_WorldEast, m_WorldUp, -m_WorldNorth) * 
-        Matrix3::MakeYRotation( m_CurrentHeading ) *
-        Matrix3::MakeXRotation( m_CurrentPitch );
+    const Vector3 worldNorth = Normalize(Cross(m_WorldUp, Vector3(kXUnitVector)));
+    const Vector3 worldEast = Cross(worldNorth, m_WorldUp);
+    const Matrix3 orientation =
+        Matrix3(worldEast, m_WorldUp, -worldNorth) *
+        Matrix3::MakeYRotation(heading) *
+        Matrix3::MakeXRotation(pitch);
 
-    m_TargetCamera.SetTransform( AffineTransform( orientation, position ) );
-    m_TargetCamera.Update();
+    m_TargetCamera.SetTransform(AffineTransform(orientation, position));
 }
 
 
@@ -170,7 +166,7 @@ OrbitCamera::OrbitCamera( Camera& camera, Math::BoundingSphere focus, Vector3 wo
     m_LastPitch = 0.0f;
 }
 
-void OrbitCamera::Update( float deltaTime )
+void OrbitCamera::ApplyInput( float deltaTime )
 {
     (deltaTime);
 
@@ -207,5 +203,4 @@ void OrbitCamera::Update( float deltaTime )
     Matrix3 orientation = Matrix3::MakeYRotation( m_CurrentHeading ) * Matrix3::MakeXRotation( m_CurrentPitch );
     Vector3 position = orientation.GetZ() * (m_ModelBounds.GetRadius() * Lerp(3.0f, 1.0f, m_CurrentCloseness) + m_TargetCamera.GetNearClip());
     m_TargetCamera.SetTransform(AffineTransform(orientation, position + m_ModelBounds.GetCenter()));
-    m_TargetCamera.Update();
 }

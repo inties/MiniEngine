@@ -14,13 +14,28 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
+
+class ColorBuffer;
+class GraphicsContext;
 
 namespace Display
 {
+    // Main-thread single-slot callbacks invoked around swap-chain presentation.
+    // OnPresent runs after final SDR/HDR rendering and before transitioning backBuffer to PRESENT;
+    // it must not submit/wait on context or retain backBuffer across callbacks.
+    // OnAfterPresent runs after IDXGISwapChain::Present returns, receiving the graphics queue
+    // fence value returned by the frame's FinishPresent submission.
+    // Setting a new callback replaces any previous one; pass nullptr before destroying captured state.
+    using PresentCallback = std::function<void(GraphicsContext& context, ColorBuffer& backBuffer)>;
+    using AfterPresentCallback = std::function<void(uint64_t fenceValue)>;
+
     void Initialize(void);
     void Shutdown(void);
     void Resize(uint32_t width, uint32_t height);
     void Present(void);
+    void SetOnPresent(PresentCallback callback);
+    void SetOnAfterPresent(AfterPresentCallback callback);
     bool IsVSyncEnabled(void);
 }
 

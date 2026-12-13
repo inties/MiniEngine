@@ -60,7 +60,8 @@
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>
-      <AdditionalIncludeDirectories>..\Model;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalIncludeDirectories>..\Model;..\GM\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
     </ClCompile>
     <Link Condition="'$(Configuration)'=='Debug'">
       <AdditionalOptions>/nodefaultlib:MSVCRT %(AdditionalOptions)</AdditionalOptions>
@@ -73,16 +74,27 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClCompile Include="GM\CameraCommands.cpp" />
+    <ClCompile Include="GM\SceneGM.cpp" />
+    <ClCompile Include="GM\Screenshot.cpp" />
+    <ClCompile Include="ImageExport.cpp" />
     <ClCompile Include="SceneViewer.cpp" />
     <ClCompile Include="PerformancePanel.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="GM\CameraCommands.h" />
+    <ClInclude Include="GM\SceneGM.h" />
+    <ClInclude Include="GM\Screenshot.h" />
+    <ClInclude Include="ImageExport.h" />
     <ClInclude Include="PerformancePanel.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../Core/Core.vcxproj">
       <Project>{86A58508-0D6A-4786-A32F-01A301FDC6F3}</Project>
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+    <ProjectReference Include="..\GM\GM.vcxproj">
+      <Project>{A4F8C3D2-6E1B-49A5-8B2C-9F3E7A1D5C04}</Project>
     </ProjectReference>
     <ProjectReference Include="..\Model\Model.vcxproj">
       <Project>{5d3aeefb-8789-48e5-9bd9-09c667052d09}</Project>

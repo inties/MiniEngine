@@ -70,8 +70,6 @@ namespace
 
 namespace Graphics
 {
-    void PreparePresentSDR();
-    void PreparePresentHDR();
     void CompositeOverlays( GraphicsContext& Context );
 
     enum eResolution { k720p, k900p, k1080p, k1440p, k1800p, k2160p };
@@ -335,8 +333,30 @@ void Display::Initialize(void)
     ImageScaling::Initialize(g_PreDisplayBuffer.GetFormat());
 }
 
+namespace
+{
+    Display::PresentCallback s_OnPresent;
+    Display::AfterPresentCallback s_OnAfterPresent;
+
+    uint64_t FinishPresent(GraphicsContext& context)
+    {
+        ColorBuffer& buffer = g_DisplayPlane[g_CurrentBuffer];
+        if (s_OnPresent)
+            s_OnPresent(context, buffer);
+
+        context.TransitionResource(buffer, D3D12_RESOURCE_STATE_PRESENT);
+        return context.Finish(false);
+    }
+
+    uint64_t PreparePresentHDR();
+    uint64_t PreparePresentSDR();
+}
+
 void Display::Shutdown( void )
 {
+    s_OnPresent = nullptr;
+    s_OnAfterPresent = nullptr;
+
     s_SwapChain1->SetFullscreenState(FALSE, nullptr);
     s_SwapChain1->Release();
 
@@ -346,7 +366,19 @@ void Display::Shutdown( void )
     g_PreDisplayBuffer.Destroy();
 }
 
-void Graphics::PreparePresentHDR(void)
+void Display::SetOnPresent(PresentCallback callback)
+{
+    s_OnPresent = std::move(callback);
+}
+
+void Display::SetOnAfterPresent(AfterPresentCallback callback)
+{
+    s_OnAfterPresent = std::move(callback);
+}
+
+namespace
+{
+uint64_t PreparePresentHDR()
 {
     GraphicsContext& Context = GraphicsContext::Begin(L"Present");
 
@@ -394,10 +426,8 @@ void Graphics::PreparePresentHDR(void)
         CompositeOverlays(Context);
     }
 
-    Context.TransitionResource(g_DisplayPlane[g_CurrentBuffer], D3D12_RESOURCE_STATE_PRESENT);
-
-    // Close the final context to be executed before frame present.
-    Context.Finish();
+    return FinishPresent(Context);
+}
 }
 
 void Graphics::CompositeOverlays( GraphicsContext& Context )
@@ -411,7 +441,9 @@ void Graphics::CompositeOverlays( GraphicsContext& Context )
     Context.Draw(3);
 }
 
-void Graphics::PreparePresentSDR(void)
+namespace
+{
+uint64_t PreparePresentSDR()
 {
     GraphicsContext& Context = GraphicsContext::Begin(L"Present");
 
@@ -472,18 +504,15 @@ void Graphics::PreparePresentSDR(void)
     }
 
 
-    Context.TransitionResource(g_DisplayPlane[g_CurrentBuffer], D3D12_RESOURCE_STATE_PRESENT);
-
-    // Close the final context to be executed before frame present.
-    Context.Finish();
+    return FinishPresent(Context);
+}
 }
 
 void Display::Present(void)
 {
-    if (g_bEnableHDROutput)
-        PreparePresentHDR();
-    else
-        PreparePresentSDR();
+    const uint64_t presentFence = g_bEnableHDROutput
+        ? PreparePresentHDR()
+        : PreparePresentSDR();
 
     UINT PresentInterval = s_EnableVSync ? std::min(4, (int)Round(s_FrameTime * 60.0f)) : 0;
 
@@ -492,6 +521,9 @@ void Display::Present(void)
     EngineProfiling::MarkPresentEnd();
 
     g_CurrentBuffer = (g_CurrentBuffer + 1) % SWAP_CHAIN_BUFFER_COUNT;
+
+    if (s_OnAfterPresent)
+        s_OnAfterPresent(presentFence);
 
     // Test robustness to handle spikes in CPU time
     //if (s_DropRandomFrames)

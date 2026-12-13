@@ -6,6 +6,7 @@
   "dependencies": [
     { "name": "directxtk12", "default-features": false },
     { "name": "directxtex", "features": [ "dx12" ] },
-    { "name": "directxmesh", "features": [ "dx12" ] }
+    { "name": "directxmesh", "features": [ "dx12" ] },
+    "nlohmann-json"
   ]
 }

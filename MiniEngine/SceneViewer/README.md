@@ -85,6 +85,39 @@ Backspace 打开调试菜单，启用 `Display Profiler`，再关闭菜单查看
 Profile 保留编译优化和分阶段计时；Release 仍然移除 `ScopedTimer` 细分标记，
 但本面板的整帧统计不受影响。
 
+## GM 控制台
+
+SceneViewer 加载完成后，同一台电脑上的当前 Windows 用户可以在另一终端连接它。查看器本身无需 Python，客户端需要 Python 3.9 或更新版本，交互模式还需要 `prompt_toolkit`。
+
+在仓库根目录安装交互依赖并启动查看器。先按下文构建对应配置。
+
+```powershell
+python -m pip install -r MiniEngine/Tools/gm/requirements.txt
+.\MiniEngine\SceneViewer\LaunchBistro.ps1 -Configuration Release
+```
+
+在另一终端切到仓库根目录，启动 GM 控制台。
+
+```powershell
+.\MiniEngine\Tools\gm\gm.cmd
+```
+
+看到 `gm>` 提示符后，直接输入命令。若要运行下面的截图示例，且 `tmp/gm` 尚不存在，先在 PowerShell 中运行 `New-Item -ItemType Directory -Force tmp/gm`。
+
+```text
+gm> wait --timeout 60
+gm> help camera.set
+gm> camera.set --eye -20 3 10 --target 0 2 0
+gm> camera.get --json
+gm> screenshot "tmp/gm/frame 01.png"
+```
+
+有多个实例时，先输入 `list`，再为 `wait` 和场景命令添加 `--pid <PID>`。也可以在终端直接运行 `.\MiniEngine\Tools\gm\gm.cmd camera.get --json`，执行一次命令后退出。单次调用无需安装交互依赖。
+
+输入 `help` 查看命令，上下方向键浏览本次会话历史，Tab 补全命令和参数。交互模式同样支持 `--json`。输入 `exit` 关闭终端会话，查看器会继续运行。
+
+`camera.get` 返回世界坐标位置 `eye` 和单位前向量 `forward`。设置视角后可继续用键鼠飞行。截图包含最终后台缓冲区中已有的 UI，路径相对于客户端当前目录，目标目录须已存在。命令在 PNG 写完后返回绝对路径和像素宽高。HDR 截图直接保存显示编码值，普通图片查看器中的亮度和颜色可能与 HDR 屏幕不同。
+
 ## 构建
 
 使用 Visual Studio 打开 `SceneViewer.slnx`，构建 Release / Windows。
