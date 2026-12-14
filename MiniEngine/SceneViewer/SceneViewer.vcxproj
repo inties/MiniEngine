@@ -105,6 +105,10 @@
       <DeploymentContent>true</DeploymentContent>
       <DestinationFileName>Textures\%(Filename)%(Extension)</DestinationFileName>
     </CopyFileToFolders>
+    <CopyFileToFolders Include="..\Tools\gm\gm.py;..\Tools\gm\transport.py">
+      <DeploymentContent>true</DeploymentContent>
+      <DestinationFileName>gm\%(Filename)%(Extension)</DestinationFileName>
+    </CopyFileToFolders>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'vcpkg.json'))\vcpkg\DirectX.vcpkg.targets" />

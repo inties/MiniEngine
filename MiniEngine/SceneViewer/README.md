@@ -87,7 +87,9 @@ Profile 保留编译优化和分阶段计时；Release 仍然移除 `ScopedTimer
 
 ## GM 控制台
 
-SceneViewer 加载完成后，同一台电脑上的当前 Windows 用户可以在另一终端连接它。查看器本身无需 Python，客户端需要 Python 3.9 或更新版本，交互模式还需要 `prompt_toolkit`。
+SceneViewer 初始化 GM 服务后，会自动打开一个独立的 GM 控制台，F5、双击 EXE 或脚本启动都一样。窗口等待本次启动的进程就绪后显示 `gm>`，可以直接输入命令；同时运行多个查看器时，各自的窗口默认连接各自的进程。
+
+自动打开窗口需要 PATH 上有 Python 3.9 或更新版本，并安装 `prompt_toolkit`。Python 客户端不是查看器启动的必要条件；手动启动客户端也仍然可用。
 
 在仓库根目录安装交互依赖并启动查看器。先按下文构建对应配置。
 
@@ -96,7 +98,7 @@ python -m pip install -r MiniEngine/Tools/gm/requirements.txt
 .\MiniEngine\SceneViewer\LaunchBistro.ps1 -Configuration Release
 ```
 
-在另一终端切到仓库根目录，启动 GM 控制台。
+如果你关闭了自动打开的窗口，可以在另一终端切到仓库根目录，手动启动 GM 控制台。
 
 ```powershell
 .\MiniEngine\Tools\gm\gm.cmd
@@ -116,7 +118,7 @@ gm> screenshot "tmp/gm/frame 01.png"
 
 输入 `help` 查看命令，上下方向键浏览本次会话历史，Tab 补全命令和参数。交互模式同样支持 `--json`。输入 `exit` 关闭终端会话，查看器会继续运行。
 
-`camera.get` 返回世界坐标位置 `eye` 和单位前向量 `forward`。设置视角后可继续用键鼠飞行。截图包含最终后台缓冲区中已有的 UI，路径相对于客户端当前目录，目标目录须已存在。命令在 PNG 写完后返回绝对路径和像素宽高。HDR 截图直接保存显示编码值，普通图片查看器中的亮度和颜色可能与 HDR 屏幕不同。
+`camera.get` 返回世界坐标位置 `eye` 和单位前向量 `forward`。设置视角后可继续用键鼠飞行。截图包含最终后台缓冲区中已有的 UI，路径相对于客户端当前目录（自动窗口为 EXE 所在目录，手动启动则是终端所在目录），目标目录须已存在。命令在 PNG 写完后返回绝对路径和像素宽高。HDR 截图直接保存显示编码值，普通图片查看器中的亮度和颜色可能与 HDR 屏幕不同。
 
 ## 构建
 

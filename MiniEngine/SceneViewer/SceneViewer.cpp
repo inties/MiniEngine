@@ -34,6 +34,7 @@
 #include "Display.h"
 #include "PerformancePanel.h"
 #include "GM/SceneGM.h"
+#include <string>
 
 
 using namespace GameCore;
@@ -147,6 +148,62 @@ void LoadIBLTextures()
         g_IBLSet.Increment();
 }
 
+namespace
+{
+    void LaunchGMConsole()
+    {
+        constexpr DWORD kPathCapacity = 32768;
+        std::wstring viewerPath(kPathCapacity, L'\0');
+        const DWORD viewerLength = GetModuleFileNameW(nullptr, &viewerPath[0], kPathCapacity);
+        if (viewerLength == 0 || viewerLength >= kPathCapacity)
+        {
+            Utility::Printf("Could not locate SceneViewer for the GM console.\n");
+            return;
+        }
+
+        viewerPath.resize(viewerLength);
+        const auto separator = viewerPath.find_last_of(L"\\/");
+        const std::wstring viewerDirectory = viewerPath.substr(0, separator + 1);
+        const std::wstring script = viewerDirectory + L"gm\\gm.py";
+        if (GetFileAttributesW(script.c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            Utility::Printf("GM console script not found beside SceneViewer.\n");
+            return;
+        }
+
+        // Resolve Python from PATH, not from the viewer's current working directory.
+        const DWORD pathSize = GetEnvironmentVariableW(L"PATH", nullptr, 0);
+        std::wstring path(pathSize, L'\0');
+        const DWORD pathLength = pathSize ? GetEnvironmentVariableW(L"PATH", &path[0], pathSize) : 0;
+        std::wstring python(kPathCapacity, L'\0');
+        const DWORD pythonLength = pathLength && pathLength < pathSize
+            ? SearchPathW(path.c_str(), L"python.exe", nullptr, kPathCapacity, &python[0], nullptr)
+            : 0;
+        if (pythonLength == 0 || pythonLength >= kPathCapacity)
+        {
+            Utility::Printf("GM console requires python.exe on PATH.\n");
+            return;
+        }
+
+        python.resize(pythonLength);
+        std::wstring command = L"\"" + python + L"\" \"" + script + L"\" --interactive --pid " +
+            std::to_wstring(GetCurrentProcessId());
+        STARTUPINFOW startup = {};
+        startup.cb = sizeof(startup);
+        PROCESS_INFORMATION process = {};
+        // The client waits for the first GM response; Startup must return before Update can dispatch it.
+        if (!CreateProcessW(python.c_str(), &command[0], nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE,
+            nullptr, viewerDirectory.c_str(), &startup, &process))
+        {
+            Utility::Printf("Could not open the GM console (Win32 error %lu).\n", GetLastError());
+            return;
+        }
+
+        CloseHandle(process.hThread);
+        CloseHandle(process.hProcess);
+    }
+}
+
 void SceneViewer::Startup( void )
 {
     MotionBlur::Enable = true;
@@ -202,6 +259,8 @@ void SceneViewer::Startup( void )
 
     if (!m_GM.Initialize(m_Camera))
         Utility::Printf("Could not start the local GM service.\n");
+    else
+        LaunchGMConsole();
 }
 
 void SceneViewer::Cleanup( void )
