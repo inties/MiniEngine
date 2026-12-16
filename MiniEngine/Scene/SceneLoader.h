@@ -67,8 +67,6 @@ public:
     static bool ReadDescription(const std::wstring& filePath, SceneDescription& outDesc, std::wstring& errorOut);
     static bool WriteDescription(const std::wstring& filePath, const SceneDescription& desc, std::wstring& errorOut);
 
-    static SceneDescription MakeSingleModelDescription(const std::wstring& modelPath);
-
     static bool Load(
         const std::wstring& sceneFilePath,
         ModelLoader& modelLoader,

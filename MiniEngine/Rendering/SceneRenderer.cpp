@@ -7,9 +7,11 @@
 #include "../Core/DepthOfField.h"
 #include "../Core/Display.h"
 #include "../Core/EngineTuning.h"
+#include "../Core/FXAA.h"
 #include "../Core/Math/Common.h"
 #include "../Core/MotionBlur.h"
 #include "../Core/ParticleEffectManager.h"
+#include "../Core/PostEffects.h"
 #include "../Core/SSAO.h"
 #include "../Core/TemporalEffects.h"
 #include "../Core/TextureManager.h"
@@ -128,6 +130,13 @@ void SceneRenderer::LoadDefaultIBLTextures()
 bool SceneRenderer::Initialize(const Scene& scene, std::wstring& errorOut)
 {
     Shutdown();
+
+    MotionBlur::Enable = false;
+    TemporalEffects::EnableTAA = true;
+    FXAA::Enable = false;
+    PostEffects::EnableHDR = true;
+    PostEffects::EnableAdaptation = true;
+    SSAO::Enable = true;
 
     const SceneEnvironment& env = scene.GetEnvironment();
     g_IBLSet.AddEnum(L"None");

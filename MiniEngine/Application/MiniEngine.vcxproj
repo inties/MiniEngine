@@ -128,6 +128,23 @@
     <Import Project="..\..\Packages\zlib-msvc-x64.1.2.11.8900\build\native\zlib-msvc-x64.targets" Condition="Exists('..\..\Packages\zlib-msvc-x64.1.2.11.8900\build\native\zlib-msvc-x64.targets')" />
     <Import Project="..\..\Packages\WinPixEventRuntime.1.0.240308001\build\WinPixEventRuntime.targets" Condition="Exists('..\..\Packages\WinPixEventRuntime.1.0.240308001\build\WinPixEventRuntime.targets')" />
   </ImportGroup>
+  <!-- Deploy runtime assets next to the exe, keeping the Assets/ layout so scene-relative model paths resolve. -->
+  <PropertyGroup>
+    <RepoAssetsDir>$(MSBuildThisFileDirectory)..\..\Assets\</RepoAssetsDir>
+  </PropertyGroup>
+  <Target Name="DeployAssets" AfterTargets="Build">
+    <Exec Command="robocopy &quot;$(RepoAssetsDir)Scenes&quot; &quot;$(OutDir)Assets\Scenes&quot; *.scene.json /NJH /NJS /NP /NDL" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="ScenesCopyExit" />
+    </Exec>
+    <Exec Condition="Exists('$(RepoAssetsDir)Bistro\prepared')" Command="robocopy &quot;$(RepoAssetsDir)Bistro\prepared&quot; &quot;$(OutDir)Assets\Bistro\prepared&quot; /E /NJH /NJS /NP /NDL" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="BistroCopyExit" />
+    </Exec>
+    <!-- prepared/bistro.gltf references ../source/*.bin for geometry and animation. -->
+    <Exec Condition="Exists('$(RepoAssetsDir)Bistro\source')" Command="robocopy &quot;$(RepoAssetsDir)Bistro\source&quot; &quot;$(OutDir)Assets\Bistro\source&quot; *.bin /NJH /NJS /NP /NDL" IgnoreExitCode="true">
+      <Output TaskParameter="ExitCode" PropertyName="BistroSourceCopyExit" />
+    </Exec>
+    <Error Condition="$(ScenesCopyExit) &gt;= 8 Or ('$(BistroCopyExit)' != '' And $(BistroCopyExit) &gt;= 8) Or ('$(BistroSourceCopyExit)' != '' And $(BistroSourceCopyExit) &gt;= 8)" Text="Copying runtime assets failed (robocopy exit code $(ScenesCopyExit)/$(BistroCopyExit))." />
+  </Target>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <PropertyGroup>
       <ErrorText>This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105. The missing file is {0}.</ErrorText>

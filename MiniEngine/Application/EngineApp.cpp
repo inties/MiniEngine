@@ -1,14 +1,9 @@
 #include "EngineApp.h"
 
-#include "FXAA.h"
 #include "GameInput.h"
-#include "MotionBlur.h"
 #include "ModelLoader.h"
-#include "PostEffects.h"
 #include "Renderer.h"
 #include "SceneLoader.h"
-#include "SSAO.h"
-#include "TemporalEffects.h"
 #include "Utility.h"
 
 #include <cmath>
@@ -25,6 +20,32 @@ namespace Graphics
 
 namespace
 {
+    std::wstring GetSceneDirectory()
+    {
+        wchar_t exePath[MAX_PATH];
+        const DWORD len = GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        std::wstring dir(exePath, len);
+        dir.resize(dir.find_last_of(L'\\') + 1);
+        return dir + L"Assets\\Scenes\\";
+    }
+
+    bool IsAbsolutePath(const std::wstring& path)
+    {
+        return path.size() >= 2 && (path[1] == L':' || (path[0] == L'\\' && path[1] == L'\\'));
+    }
+
+    // Returns the first *.scene.json in directory, or empty if none exists.
+    std::wstring FindFirstScene(const std::wstring& directory)
+    {
+        WIN32_FIND_DATAW fd;
+        HANDLE h = FindFirstFileW((directory + L"*.scene.json").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE)
+            return L"";
+        std::wstring name = fd.cFileName;
+        FindClose(h);
+        return directory + name;
+    }
+
     bool ParseVec3Arg(const std::wstring& text, Vector3& outVec)
     {
         float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -51,27 +72,9 @@ void EngineApp::FailStartup(const std::wstring& message)
 
 void EngineApp::Startup()
 {
-    MotionBlur::Enable = false;
-    TemporalEffects::EnableTAA = true;
-    FXAA::Enable = false;
-    PostEffects::EnableHDR = true;
-    PostEffects::EnableAdaptation = true;
-    SSAO::Enable = true;
 
     std::wstring scenePath;
-    std::wstring modelPath;
     const bool hasSceneArg = CommandLineArgs::GetString(L"scene", scenePath);
-    const bool hasModelArg = CommandLineArgs::GetString(L"model", modelPath);
-    if (hasSceneArg && hasModelArg)
-    {
-        FailStartup(L"Conflicting startup arguments: -scene and -model cannot be used together.");
-        return;
-    }
-    if (hasModelArg && modelPath.empty())
-    {
-        FailStartup(L"Invalid startup argument: -model path must not be empty.");
-        return;
-    }
     if (hasSceneArg && scenePath.empty())
     {
         FailStartup(L"Invalid startup argument: -scene path must not be empty.");
@@ -104,30 +107,29 @@ void EngineApp::Startup()
         return;
     }
 
+    // Scenes live in <exe>/Assets/Scenes. -scene may be absolute, or relative to that directory;
+    // without -scene the first scene found there is used.
+    const std::wstring sceneDirectory = GetSceneDirectory();
+    if (!hasSceneArg)
+    {
+        scenePath = FindFirstScene(sceneDirectory);
+        if (scenePath.empty())
+        {
+            FailStartup(L"No -scene given and no *.scene.json found in " + sceneDirectory);
+            return;
+        }
+    }
+    else if (!IsAbsolutePath(scenePath))
+    {
+        scenePath = sceneDirectory + scenePath;
+    }
+
     Renderer::Initialize();
 
     // Configure ModelLoader once for this load session and delegate the full scene load.
     ModelLoader modelLoader(Renderer::InitializeModelResources, forceRebuild);
     std::wstring loadError;
-    bool loaded = false;
-    if (hasModelArg)
-    {
-        SceneDescription singleDesc = SceneLoader::MakeSingleModelDescription(modelPath);
-        if (singleDesc.nodes.empty() || singleDesc.nodes[0].model.empty())
-        {
-            FailStartup(L"Invalid startup argument: -model path could not be converted to UTF-8.");
-            return;
-        }
-        loaded = SceneLoader::BuildScene(singleDesc, L"", modelPath, modelLoader, m_Scene, loadError);
-    }
-    else
-    {
-        if (!hasSceneArg)
-            scenePath = L"../../../../../../Assets/Scenes/Bistro.scene.json";
-        loaded = SceneLoader::Load(scenePath, modelLoader, m_Scene, loadError);
-    }
-
-    if (!loaded)
+    if (!SceneLoader::Load(scenePath, modelLoader, m_Scene, loadError))
     {
         FailStartup(loadError.empty() ? L"Could not load the requested scene." : loadError);
         return;

@@ -4,8 +4,6 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 
 当前已实现的是**基于 CPU 逐视图视锥剔除与统一距离排序的多实例场景渲染**。应用启动时一次性配置 `ModelLoader` 并由 `SceneLoader` 加载整份 `.scene.json` 场景，所有实例在每帧完成一次 CPU 姿态求值与一次 GPU 变换上传，主视图和阴影视图各自对全场景实例统一收集与排序。`docs/gpu-driven-rendering.md` 中的 GPU Driven 剔除与间接绘制方案属于尚未实现的未来演进设计，不能等同于当前默认绘制路径。
 
-独立模型示例 `MiniEngine/ModelViewer/` 仍然保留，无需场景文件即可直接查看单个模型或本地 Sponza 资产。
-
 ## 构建
 
 使用 Visual Studio 打开 `MiniEngine/MiniEngine.slnx`，选择 `Release / Windows`、`Profile / Windows` 或 `Debug / Windows` 构建。命令行构建可在仓库根目录运行：
@@ -16,21 +14,24 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 
 脚本通过 `vswhere` 定位 MSBuild，并显式传入对应 `VcpkgConfiguration`，将产物输出到 `MiniEngine/Build/x64/<Configuration>/Output/MiniEngine/MiniEngine.exe`，同时复制共享 IBL 贴图到输出目录下的 `Textures/`。
 
+构建后会用 `robocopy` 增量把运行时资源复制到输出目录的 `Assets/`，保持与仓库 `Assets/` 相同的相对结构，使场景文件里相对场景目录的模型路径（如 `../Bistro/prepared/bistro.gltf`）在部署后依然有效：
+
+- `Assets/Scenes/*.scene.json`。
+- `Assets/Bistro/prepared/`（需先运行 `python Assets/Bistro/prepare.py`）以及 `Assets/Bistro/source/*.bin`（`prepared` 的 glTF 引用其几何与动画数据）。
+
 ## 启动与命令行参数
 
-在仓库根目录运行默认 Bistro 场景：
+在仓库根目录运行 Bistro 场景（需先构建，以便资源部署到输出目录）：
 
 ```powershell
 .\MiniEngine\Application\LaunchBistro.ps1 [-Configuration Release|Profile] [-RecordCsv]
 ```
 
-`LaunchBistro.ps1` 定位对应配置的 `MiniEngine.exe`，设置可执行文件所在目录为工作目录，并以 `-scene Assets/Scenes/Bistro.scene.json` 启动。直接从输出目录启动 `MiniEngine.exe` 且不传 `-scene` / `-model` 时，同样默认加载 `Assets/Scenes/Bistro.scene.json`。
+`LaunchBistro.ps1` 定位对应配置的 `MiniEngine.exe`，设置可执行文件所在目录为工作目录，并以 `-scene Bistro.scene.json` 启动。直接启动 `MiniEngine.exe` 且不传 `-scene` 时，加载 `<exe目录>/Assets/Scenes/` 下按文件名排序的第一个 `.scene.json`；该目录没有场景则报错退出。
 
 支持的命令行参数（名称与值成对传入，坐标以逗号分隔）：
 
-- `-scene <路径>`：加载指定的节点式 `.scene.json` 场景文件；文件内相对路径按场景文件所在目录解析，不依赖当前工作目录。
-- `-model <路径>`：兼容旧的单模型输入，内部构造单节点场景描述并共用同一加载与绘制链路。
-- `-scene` 与 `-model` 互斥；同时传入时会明确报告冲突并以非零退出码停止，不进入就绪状态。
+- `-scene <路径>`：加载指定的节点式 `.scene.json` 场景文件；绝对路径直接使用，相对路径按 `<exe目录>/Assets/Scenes/` 解析。文件内相对路径按场景文件所在目录解析，不依赖当前工作目录。
 - `-rebuild <0|1>`：强制重新执行源模型（`.gltf` / `.glb` / `.h3d`）到 `.mini` 的转换；同一模型在单次整场加载中最多重建一次。
 - `-eye x,y,z`、`-target x,y,z`：覆盖场景或默认相机的初始位置与朝向。
 - `-speed <数值>`：调整自由飞行速度（默认每秒 5 个场景单位）。

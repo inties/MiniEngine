@@ -658,17 +658,6 @@ bool SceneLoader::WriteDescription(const std::wstring& filePath, const SceneDesc
     return true;
 }
 
-SceneDescription SceneLoader::MakeSingleModelDescription(const std::wstring& modelPath)
-{
-    SceneDescription desc;
-    SceneNodeDesc node;
-    node.id = 1;
-    node.name = "RootModel";
-    node.model = Utility::WideStringToUTF8(modelPath);
-    desc.nodes.push_back(std::move(node));
-    return desc;
-}
-
 bool SceneLoader::Load(
     const std::wstring& sceneFilePath,
     ModelLoader& modelLoader,
