@@ -1,0 +1,29 @@
+{
+  "nodes": [
+    {
+      "id": 1,
+      "name": "Environment"
+    },
+    {
+      "id": 2,
+      "name": "Bistro",
+      "parent": 1,
+      "model": "../Bistro/prepared/bistro.gltf",
+      "position": [0.0, 0.0, 0.0],
+      "rotation": [0.0, 0.0, 0.0, 1.0],
+      "scale": 1.0
+    }
+  ],
+  "camera": {
+    "eye": [-26.43, 3.16, 11.17],
+    "target": [-25.47, 3.12, 11.46]
+  },
+  "sun": {
+    "direction": [0.33583677, 0.92387933, -0.18346845],
+    "color": [1.0, 1.0, 1.0],
+    "intensity": 4.0
+  },
+  "environment": {
+    "bias": 0.0
+  }
+}

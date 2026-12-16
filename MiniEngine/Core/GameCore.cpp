@@ -135,29 +135,32 @@ namespace GameCore
 
         InitializeApplication(app);
 
-        ShowWindow( g_hWnd, nCmdShow/*SW_SHOWDEFAULT*/ );
-
-        do
+        if (!app.IsDone())
         {
-            MSG msg = {};
-            bool done = false;
-            while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
+            ShowWindow( g_hWnd, nCmdShow/*SW_SHOWDEFAULT*/ );
+
+            do
             {
-                TranslateMessage(&msg);
-                DispatchMessage(&msg);
+                MSG msg = {};
+                bool done = false;
+                while (PeekMessage(&msg, nullptr, 0, 0, PM_REMOVE))
+                {
+                    TranslateMessage(&msg);
+                    DispatchMessage(&msg);
 
-                if (msg.message == WM_QUIT)
-                    done = true;
+                    if (msg.message == WM_QUIT)
+                        done = true;
+                }
+
+                if (done)
+                    break;
             }
-
-            if (done)
-                break;
+            while (UpdateApplication(app));	// Returns false to quit loop
         }
-        while (UpdateApplication(app));	// Returns false to quit loop
 
         TerminateApplication(app);
         Graphics::Shutdown();
-        return 0;
+        return app.GetExitCode();
     }
 
     //--------------------------------------------------------------------------------------

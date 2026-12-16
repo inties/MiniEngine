@@ -8,7 +8,7 @@
 //
 // Developed by Minigraph
 //
-// Author:  James Stanard
+// Author:   James Stanard
 //
 
 #pragma once
@@ -20,6 +20,10 @@
 #include "../Core/Math/BoundingBox.h"
 
 #include <cstdint>
+#include <functional>
+#include <memory>
+#include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace glTF { class Asset; struct Mesh; }
@@ -99,6 +103,39 @@ namespace Renderer
 
     bool BuildModel( ModelData& model, const glTF::Asset& asset, int sceneIdx = -1 );
     bool SaveModel( const std::wstring& filePath, const ModelData& model );
-    
-    std::shared_ptr<Model> LoadModel( const std::wstring& filePath, bool forceRebuild = false );
 }
+
+// Temporary load-time payload borrowed synchronously by the bound resource initializer.
+struct ModelRenderInitData
+{
+    const UploadBuffer* geometryUpload = nullptr;
+    uint32_t geometrySize = 0;
+    const Renderer::MaterialConstantData* materialConstants = nullptr;
+    uint32_t numMaterials = 0;
+    const Renderer::MaterialTextureData* materialTextures = nullptr;
+    const std::wstring* textureNames = nullptr;
+    const uint8_t* textureOptions = nullptr;
+    uint32_t numTextures = 0;
+    std::wstring basePath;
+};
+
+using ModelResourceInitFunc = std::function<bool(Model& model, const ModelRenderInitData& initData, std::wstring& errorOut)>;
+
+// Owns model deduplication and synchronous resource delivery for a load session.
+class ModelLoader
+{
+public:
+    explicit ModelLoader(ModelResourceInitFunc resourceInitializer, bool forceRebuild = false);
+
+    std::shared_ptr<const Model> Load(const std::wstring& filePath, std::wstring* errorOut = nullptr);
+
+    size_t GetCachedModelCount() const { return m_Cache.size(); }
+    void ClearCache() { m_Cache.clear(); }
+
+private:
+    static std::wstring NormalizeCacheKey(const std::wstring& filePath);
+
+    ModelResourceInitFunc m_ResourceInitializer;
+    bool m_ForceRebuild = false;
+    std::unordered_map<std::wstring, std::shared_ptr<const Model>> m_Cache;
+};

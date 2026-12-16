@@ -1,8 +1,8 @@
 # MiniEngine GPU driven 绘制设计
 
-状态：设计草案，尚未实现。日期：2026-11-07。
+状态：设计草案，尚未实现（当前正式实现为 CPU 逐视图剔除与统一排序提交）。原稿日期：2026-11-07；运行时路径对齐更新：2026-12-15。
 
-本文面向 SceneViewer 使用的模型渲染路径，定义从 CPU 逐 Mesh 剔除和提交，迁移到 GPU 实例级视锥剔除、命令筛选和分批间接绘制的最小方案。代码片段是接口和布局约定，不是已合入的实现。
+本文面向 `MiniEngine` 正式应用（`MiniEngine/Application/` + `MiniEngine/Rendering/`）使用的模型渲染路径，定义从当前已实现的 **CPU 逐 Mesh 剔除与排序提交**，向未来 **GPU 实例级视锥剔除、命令筛选和分批间接绘制** 演进的最小方案。文中所有 GPU Driven 代码片段、着色器与 `GpuDrivenRenderer` 均为未来接口和布局约定，不是当前已合入的实现。
 
 文中采用“状态优先、组内无序”的候选方案说明完整数据流，但不把取消原有距离排序视为已经批准的决定。排序策略及验收条件见第 7 节和第 12 节。架构取舍汇总在 [ADR 0001](adr/0001-gpu-driven-indirect-batches.md)。
 
@@ -10,14 +10,14 @@
 
 目标是让 GPU 决定本帧哪些 Mesh 实例通过视锥测试，并生成这些实例对应的绘制命令及命令数量。CPU 继续组织渲染阶段、绑定批次共享状态和调用 `ExecuteIndirect`，不回读可见列表后再逐物体提交。
 
-第一阶段覆盖当前 SceneViewer 的单个 `ModelInstance`，它可以包含整份大型场景。剔除单位仍是该实例内部的 Mesh，不能把整个场景当作一个剔除对象。ModelViewer 继续使用原有路径。
+第一阶段 GPU Driven 试点仍可将单个 `ModelInstance` 作为最小测试子集（单实例本身可包含整份大型场景），同时需要对齐当前已落地的 `Scene` / `SceneRenderer` 多实例运行时架构：场景阶段调度归属 `SceneRenderer`，未来场景级 GPU 剔除记录和间接命令需引用 `Scene` 中各实例已有的 `Model` 几何／材质缓冲及 `ModelInstance` 节点变换缓冲，不复制或重排原有显存布局。剔除单位仍是实例内部的 Mesh，不能把整个模型或整个场景当作一个剔除对象。独立示例 `ModelViewer` 继续使用原有 CPU 路径。
 
 | 内容 | 设计范围 |
 | --- | --- |
 | 普通不透明 Mesh | GPU 视锥剔除，深度、颜色和阴影阶段间接绘制 |
 | Alpha Test 镂空材质 | 同样进入 GPU 路径，保留深度和阴影阶段的纹理采样及透明度裁切 |
 | Alpha Blend 透明混合材质 | 保留 CPU 剔除、距离排序和原有直接绘制 |
-| 节点变换与节点动画 | 保留 `ModelInstance::Update()`，剔除读取更新后的 GPU 变换缓冲 |
+| 节点变换与节点动画 | 保留 `Scene::Update()` → `ModelInstance::UpdatePose()` 的 CPU 求值与 `Renderer::UploadModelInstance()` 每帧一次上传，剔除读取更新后的 `m_MeshConstantsGPU` |
 | 骨骼蒙皮 | 首版检测到蒙皮时，整份模型使用原渲染路径 |
 | 深度预通过开关 | GPU 路径先覆盖当前默认的 `SeparateZPass=true`；关闭时使用原路径 |
 | SSAO、天空盒、TAA、后处理 | 保留现有渲染阶段和依赖关系 |
@@ -28,15 +28,18 @@
 
 ## 2. 当前代码与排序行为
 
-现有流程为：
+现有已实现的 CPU 渲染流程为：
 
-1. `ModelInstance::Update()` 在 CPU 更新节点变换，并上传到实例的 `m_MeshConstantsGPU`。
-2. `Model::Render()` 遍历模型中的 Mesh，将包围球变换到观察空间，再调用视锥相交测试。
-3. `MeshSorter::AddMesh()` 为通过测试的 Mesh 生成阶段、PSO 和距离相关的排序键。
-4. `MeshSorter::Sort()` 在 CPU 排序。
-5. `MeshSorter::RenderMeshes()` 逐 Mesh 绑定物体常量、材质常量、贴图、采样器、PSO 和几何缓冲，再逐 `Mesh::Draw` 提交绘制。
+1. `Scene::Update()` 按父先子后更新节点世界变换、写入实例根变换，并调用 `ModelInstance::UpdatePose()` 在 CPU 上推进动画和计算节点／骨骼矩阵（不依赖 `GraphicsContext`）。
+2. `SceneRenderer::Render()` 在每帧首个视图之前调用 `Renderer::UploadModelInstance()` 将各实例的 CPU 节点矩阵上传至 `ModelInstance` 持有的 `m_MeshConstantsGPU`，主视图与阴影视图共用该次上传。
+3. `SceneRenderer::Render()` 分别为普通主视图和阴影视图创建 `MeshSorter`，遍历 `Scene` 中的全部实例并调用 `Renderer::SubmitModelInstance()`；主视野外但处于阴影视野内的实例仍写入阴影深度缓冲（当前既有 `DefaultPS.hlsl` 维持 `#if 0`，主画面不采样太阳阴影贴图）。
+4. `Renderer::SubmitModel()` 通过 `Model::ForEachMesh()` 遍历变长网格记录，变换包围球到观察空间，执行视锥相交测试，并对可见项调用 `MeshSorter::AddMesh()` 生成阶段、PSO 和距离排序键。
+5. `MeshSorter::Sort()` 在 CPU 对全场景跨模型可见项统一排序一次。
+6. `MeshSorter::RenderMeshes()` 逐 Mesh 绑定物体常量、材质常量、贴图、采样器、PSO 和几何缓冲，再逐 `Mesh::Draw` 提交绘制。
 
-对应入口是 [Model.cpp](../MiniEngine/Model/Model.cpp)、[Renderer.h](../MiniEngine/Model/Renderer.h) 和 [Renderer.cpp](../MiniEngine/Model/Renderer.cpp)。
+对应代码入口是 [Model.h](../MiniEngine/Model/Model.h)、[Model.cpp](../MiniEngine/Model/Model.cpp)、[Renderer.h](../MiniEngine/Rendering/Renderer.h)、[Renderer.cpp](../MiniEngine/Rendering/Renderer.cpp) 和 [SceneRenderer.cpp](../MiniEngine/Rendering/SceneRenderer.cpp)。
+
+当前 CPU 路径保留既有的资源容量限制：`SortKey.objectIdx` 为 16 位（单视图排序器最多寻址 65,536 个收集对象，按全场景所有实例累计）；全局纹理 SRV 堆 4,096 项、采样器堆 2,048 项（与公共纹理共享额度）；模型内部节点遍历栈上限 32 层。
 
 当前 `SortKey` 在项目所用的 MSVC 位域布局中，从低位到高位为：
 
@@ -56,7 +59,7 @@
 | 名称 | 含义 | 与其他单位的关系 |
 | --- | --- | --- |
 | `Model` | 已加载的几何、材质、场景节点和 Mesh 数据 | 可以被多个 `ModelInstance` 引用 |
-| `ModelInstance` | 一份模型在场景中的实例及其变换数据 | 当前 SceneViewer 持有一个实例 |
+| `ModelInstance` | 一份模型在场景中的实例及其姿态与变换缓冲 | 由 `Scene` 的固定实例表持有（支持多实例共享同一只读 `Model`） |
 | Mesh 实例 | 某个 `ModelInstance` 内的一条 Mesh 记录及其节点变换 | 一个剔除单位 |
 | `Mesh::Draw` | Mesh 内的一段索引绘制范围 | 一个 Mesh 可以包含多条 Draw |
 | 间接命令 | 绘制一条 Draw 所需的动态参数 | 每条 Draw 在每个参与阶段各有一条模板 |
@@ -70,7 +73,7 @@
 
 ### 4.1 新增渲染器
 
-新增 `MiniEngine/Model/GpuDrivenRenderer.h` 和 `.cpp`，负责加载时生成批次和命令模板、逐视图剔除、生成可见命令以及记录间接绘制。SceneViewer 负责渲染目标、视口和阶段顺序。
+新增 `MiniEngine/Rendering/GpuDrivenRenderer.h` 和 `.cpp`，负责加载时生成批次和命令模板、逐视图剔除、生成可见命令以及记录间接绘制。`SceneRenderer` 继续负责渲染目标、视口、实例变换上传时机和阶段顺序。首版试点可先绑定单个 `ModelInstance` 作为验证子集，扩展至多实例场景时则遍历 `Scene` 全部实例，收集各实例引用的 `Model` 几何／材质缓冲地址与各自 `GetMeshConstantsBuffer()` 地址，不复制原有显存数据。
 
 ```cpp
 namespace Renderer
@@ -126,19 +129,19 @@ namespace Renderer
 
 首版不增加运行中热重载机制。模型资源被替换时，应等待其 GPU 使用完成，销毁渲染器后建立新对象。现有 `CommandSignature::Destroy()` 和 `Reset()` 不清除 `m_Finalized`，所以不能在同一个已销毁签名对象上直接再次 `Finalize()` 并假设已重建。
 
-### 4.2 Model 的访问和子集提交接口
+### 4.2 Model 与 Renderer 的只读访问及子集提交接口
 
-在 [Model.h](../MiniEngine/Model/Model.h) 的 `ModelInstance` 中增加：
+[Model.h](../MiniEngine/Model/Model.h) 的 `Model` 和 `ModelInstance` 已提供只读数据访问（`Model::ForEachMesh()`、`GetDataBuffer()`、`GetMaterialConstants()`、`ModelInstance::GetModel()`、`GetMeshConstantsBuffer()`、`GetNodeWorldTransforms()`、`GetSkeleton()`），且已解除对 `MeshSorter` 的依赖。未来实现 GPU Driven 时，只需在 `Renderer` 侧增加针对指定透明 Mesh 子集的提交入口：
 
 ```cpp
-const Model& GetModel() const; // 前置条件：实例非空
-const ByteAddressBuffer& GetMeshConstantsBuffer() const;
-
-void RenderMeshes(Renderer::MeshSorter& sorter,
-    const Mesh* const* meshes, uint32_t meshCount) const;
+namespace Renderer
+{
+    void SubmitModelMeshes(MeshSorter& sorter, const ModelInstance& instance,
+        const Mesh* const* meshes, uint32_t meshCount);
+}
 ```
 
-读取接口使新渲染器复用既有资源。子集接口接收该模型拥有的 Mesh 指针，仅对指定子集执行现有 CPU 剔除与入队逻辑。将 `Model::Render()` 中单个 Mesh 的处理提取为文件内部共用函数，由全量和子集路径复用。
+读取接口使新渲染器直接借用既有 `Model` 和 `ModelInstance` 缓冲。子集接口由 `Renderer` 对指定透明子集执行与 `SubmitModel()` 相同的 CPU 剔除与入队逻辑，不反向把 `MeshSorter` 引回 `Model`。
 
 `SubmitTransparentMeshes()` 只提交初始化时缓存的透明子集。GPU 模式下不得调用原全量 `Render()` 再丢弃不透明结果，否则 CPU 仍会遍历和剔除整个模型。
 
@@ -437,7 +440,7 @@ CPU 按批次 0、1、2 执行三次间接调用。PSO 顺序始终是 2、2、5
 
 ### 8.1 CullMeshCS 的接口和几何测试
 
-新增 `MiniEngine/Model/Shaders/CullMeshCS.hlsl`。每个线程处理一个 `GpuCullItem`，每次 Dispatch 都写出所有有效实例的 0/1 标记，不沿用上一视图或上一帧的标记。
+新增 `MiniEngine/Rendering/Shaders/CullMeshCS.hlsl`。每个线程处理一个 `GpuCullItem`，每次 Dispatch 都写出所有有效实例的 0/1 标记，不沿用上一视图或上一帧的标记。
 
 ```hlsl
 StructuredBuffer<GpuCullItem> CullItems : register(t0);
@@ -475,7 +478,7 @@ outside = signedCenter < -projectedRadius
 
 ### 8.2 BuildDrawCommandsCS 的接口和写入
 
-新增 `MiniEngine/Model/Shaders/BuildDrawCommandsCS.hlsl`。每个线程处理一个阶段的一条候选 Draw，关联模板已经按该阶段批次顺序排列。
+新增 `MiniEngine/Rendering/Shaders/BuildDrawCommandsCS.hlsl`。每个线程处理一个阶段的一条候选 Draw，关联模板已经按该阶段批次顺序排列。
 
 ```hlsl
 ByteAddressBuffer Visibility : register(t0);
@@ -528,21 +531,21 @@ Cull 使用独立 Compute 根签名，包含 b0 常量、t0/t1 根 SRV 和 u0 �
 
 ### 9.1 逐阶段调度
 
-现有模型更新在图形队列提交后，SceneViewer 在同一队列记录渲染：
+`Scene::Update()` 完成 CPU 姿态更新后，`SceneRenderer` 在同一图形队列记录变换上传与渲染：
 
 | 次序 | 调用 | 结果与依赖 |
 | --- | --- | --- |
-| 1 | `ModelInstance::Update()` | 更新并上传本帧节点变换 |
+| 1 | `Renderer::UploadModelInstance()` | 每帧统一上传场景实例变换到各自 `m_MeshConstantsGPU` |
 | 2 | `PrepareMainView()` | 主相机 Cull 一次，Build Depth 和 Opaque 两份输出 |
 | 3 | `RenderPass(Depth)` | 写入主深度缓冲 |
 | 4 | `SSAO::Render()` | 读取主深度 |
 | 5 | `PrepareShadowView()` | 用阴影视锥 Cull，再 Build Shadow |
 | 6 | `RenderPass(Shadow)` | 写入阴影深度，结束后转为像素 shader 可读 |
-| 7 | `RenderPass(Opaque)` | 读取前面已生成的颜色命令、主深度、SSAO 和阴影 |
+| 7 | `RenderPass(Opaque)` | 读取前面已生成的颜色命令、主深度、SSAO 与公共描述符表（当前既有 `DefaultPS.hlsl` 维持 `#if 0`，主画面暂不采样太阳阴影贴图） |
 | 8 | 天空盒、透明物体 | 按原顺序执行；透明子集使用原 MeshSorter |
 | 9 | TAA 和后处理 | 延续已有流程 |
 
-主相机可见性只计算一次，深度和颜色复用其标记，但生成不同命令，因为顶点流和 PSO 不同。阴影不能复用主相机的可见集合，视野外物体仍可能投影到视野内。
+主相机可见性只计算一次，深度和颜色复用其标记，但生成不同命令，因为顶点流和 PSO 不同。阴影不能复用主相机的可见集合，主视野外但处于阴影视野内的物体仍须写入阴影深度缓冲（当前既有 `DefaultPS.hlsl` 主画面暂不采样太阳阴影贴图，保持原着色策略不变）。
 
 只需要一个可见标记临时缓冲：在复用它做阴影 Cull 之前，Depth 和 Opaque 命令都已生成。Opaque 输出必须保留到颜色阶段，不能与 Shadow 输出共用同一存储区。现有 SSAO 调试分支跳过颜色和阴影时，维持原有分支语义，不强行执行这些绘制。
 
@@ -593,7 +596,7 @@ context.ExecuteIndirect(m_CommandSignature,
 
 ### 10.1 不剔除的间接绘制
 
-工作包括建立 `GpuDrivenRenderer`、命令签名和模板、CPU 批次排序、Model 读取与透明子集接口，以及共用的 `BindModelGlobals()`。SceneViewer 接入新路径，但先从模板执行全部受支持 Draw。
+工作包括建立 `GpuDrivenRenderer`、命令签名和模板、CPU 批次排序、透明子集提交入口，以及共用的 `BindModelGlobals()`。`SceneRenderer` 接入新路径，但先从模板执行全部受支持 Draw。
 
 验证同一相机和渲染设置下的深度、颜色、阴影及 Alpha Test，检查命令布局和资源绑定。此步骤不能作为性能收益结论，因为它比原 CPU 剔除路径多画了视锥外候选项。
 
@@ -615,13 +618,12 @@ context.ExecuteIndirect(m_CommandSignature,
 
 | 路径 | 工作 |
 | --- | --- |
-| `MiniEngine/Model/GpuDrivenRenderer.h/.cpp` | 新类、数据结构、批次与资源管理、签名、Compute 调度和绘制 |
-| `MiniEngine/Model/Shaders/CullMeshCS.hlsl` | 包围球与视锥测试 |
-| `MiniEngine/Model/Shaders/BuildDrawCommandsCS.hlsl` | 可见命令压紧与计数 |
-| `MiniEngine/Model/Model.h/.cpp` | 只读资源接口、子集提交、单 Mesh CPU 逻辑共用 |
-| `MiniEngine/Model/Renderer.h/.cpp` | 公共图形状态绑定函数 |
-| `MiniEngine/Model/Model.vcxproj` 及 `.filters` | 注册新增源文件和两个 Compute 的 FxCompile 项 |
-| `MiniEngine/SceneViewer/SceneViewer.cpp` | 初始化与释放、渲染模式分支、阶段调度和透明子集 |
+| `MiniEngine/Rendering/GpuDrivenRenderer.h/.cpp` | 新类、数据结构、批次与资源管理、签名、Compute 调度和绘制 |
+| `MiniEngine/Rendering/Shaders/CullMeshCS.hlsl` | 包围球与视锥测试 |
+| `MiniEngine/Rendering/Shaders/BuildDrawCommandsCS.hlsl` | 可见命令压紧与计数 |
+| `MiniEngine/Rendering/Renderer.h/.cpp` | 公共图形状态绑定函数、透明 Mesh 子集提交入口 |
+| `MiniEngine/Model/Model.vcxproj` 及 `.filters` | 注册新增 `Rendering` 源文件和两个 Compute 的 FxCompile 项 |
+| `MiniEngine/Rendering/SceneRenderer.h/.cpp` | 初始化与释放、渲染模式分支、阶段调度和透明子集收集 |
 
 沿用已有 HLSL 编译设置和生成头文件机制，不修改原材质 VS/PS 或 `.mini` 文件格式。Core 已有命令签名、缓冲、状态转换和 `ExecuteIndirect` 包装，基础流程不要求扩展 Core。
 
@@ -649,7 +651,7 @@ context.ExecuteIndirect(m_CommandSignature,
 | 平移、旋转、非均匀/负缩放、剪切 | 矩阵加载正确，结果符合相同公式的 CPU 参考 |
 | 一个 Mesh 多条 Draw | 一次可见性判断对应全部 Draw，不只保留第一条 |
 | Alpha Test 与双面内容 | 使用原有对应 PSO、纹理、采样器和阈值；不在本改造中顺带修改旧 PSO 行为 |
-| 相机视野外的投影物体 | 阴影视图独立选出应绘制的投影物体 |
+| 相机视野外的阴影深度写入物体 | 阴影视图独立选出并写入阴影深度缓冲（当前既有 `DefaultPS.hlsl` 主画面不采样太阳阴影贴图） |
 | 透明重叠 | CPU 子集排序和原路径结果一致，没有混入无序 GPU 批次 |
 | 关闭剔除、关闭预通过、蒙皮模型 | 模式和旧路径选择符合约定，不混用陈旧输出 |
 | 共面和相同深度的不同材质 | 判断重排的画面影响，明确允许差异或调整排序策略 |
@@ -664,7 +666,7 @@ context.ExecuteIndirect(m_CommandSignature,
 
 原子追加省掉 CPU 逐项排序，但可能增加 GPU 深度工作；批次键过细又可能保留较多 CPU 调用。因此最终依据是相同画面条件下的整体时间及阶段变化，而非仅看剔除比例或 PSO 次数。
 
-实现后的构建使用现有 SceneViewer 构建入口，打开 D3D12 调试层检查状态和布局，并检查 ModelViewer 的旧路径仍可构建。文档阶段只检查引用、数据布局推导和示例一致性，不声称通过运行时验收。
+实现后的构建使用现有 `MiniEngine/Application/Build.ps1`（`MiniEngine/MiniEngine.slnx`）构建入口，打开 D3D12 调试层检查状态和布局，并检查 `ModelViewer` 的旧路径仍可构建。文档阶段只检查引用、数据布局推导和示例一致性，不声称通过运行时验收。
 
 ## 12. 待决策项与限制
 
@@ -678,12 +680,12 @@ CPU 节点更新仍然存在，当前场景若主要受其限制，GPU 绘制改
 
 项目代码入口：
 
-- [Model.h](../MiniEngine/Model/Model.h)：Mesh、Draw、模型和实例的现有数据关系。
-- [Model.cpp](../MiniEngine/Model/Model.cpp)：包围球测试、变换上传、现有常量地址计算。
+- [Model.h](../MiniEngine/Model/Model.h) 与 [Model.cpp](../MiniEngine/Model/Model.cpp)：Mesh、Draw、模型与实例的只读数据访问和 CPU 姿态求值。
 - [ModelConvert.cpp](../MiniEngine/Model/ModelConvert.cpp)：同材质/顶点格式分组和多 Draw 来源。
-- [Renderer.h](../MiniEngine/Model/Renderer.h) 与 [Renderer.cpp](../MiniEngine/Model/Renderer.cpp)：排序键、阶段、PSO 选择和绑定。
+- [Renderer.h](../MiniEngine/Rendering/Renderer.h) 与 [Renderer.cpp](../MiniEngine/Rendering/Renderer.cpp)：单实例变换上传、包围球测试、排序键、阶段、PSO 选择和绑定。
+- [SceneRenderer.h](../MiniEngine/Rendering/SceneRenderer.h) 与 [SceneRenderer.cpp](../MiniEngine/Rendering/SceneRenderer.cpp)：多实例场景的视口、环境、阴影相机与渲染阶段调度。
 - [ConstantBuffers.h](../MiniEngine/Model/ConstantBuffers.h)：材质和物体常量布局及对齐。
 - [CommandSignature.h](../MiniEngine/Core/CommandSignature.h)、[CommandSignature.cpp](../MiniEngine/Core/CommandSignature.cpp) 和 [CommandContext.h](../MiniEngine/Core/CommandContext.h)：签名与间接绘制封装。
-- [SceneViewer.cpp](../MiniEngine/SceneViewer/SceneViewer.cpp)：场景生命周期和渲染阶段。
+- [EngineApp.h](../MiniEngine/Application/EngineApp.h) 与 [EngineApp.cpp](../MiniEngine/Application/EngineApp.cpp)：应用程序生命周期与整场加载入口。
 
 文中 API 限制分别链接到 Microsoft 的间接绘制、执行参数和资源状态说明。类接口、批次构建、排序取舍及验收设计是本项目的提案，引用 API 说明不代表这些提案已经实现或达到性能目标。

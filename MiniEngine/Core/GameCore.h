@@ -31,6 +31,9 @@ namespace GameCore
         // Decide if you want the app to exit.  By default, app continues until the 'ESC' key is pressed.
         virtual bool IsDone( void );
 
+        // Optional process exit code returned from RunApplication.
+        virtual int GetExitCode( void ) const { return 0; }
+
         // The update method will be invoked once per frame.  Both state updating and scene
         // rendering should be handled by this method.
         virtual void Update( float deltaT ) = 0;

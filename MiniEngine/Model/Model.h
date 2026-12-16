@@ -16,18 +16,13 @@
 #include "Animation.h"
 #include "../Core/GpuBuffer.h"
 #include "../Core/VectorMath.h"
-#include "../Core/Camera.h"
-#include "../Core/CommandContext.h"
 #include "../Core/UploadBuffer.h"
 #include "../Core/TextureManager.h"
 #include "../Core/Math/BoundingBox.h"
 #include "../Core/Math/BoundingSphere.h"
 #include <cstdint>
-
-namespace Renderer
-{
-    class MeshSorter;
-}
+#include <memory>
+#include <vector>
 
 //
 // To request a PSO index, provide flags that describe the kind of PSO
@@ -36,7 +31,7 @@ namespace Renderer
 namespace PSOFlags
 {
     enum : uint16_t
-    { 
+    {
         kHasPosition    = 0x001,  // Required
         kHasNormal      = 0x002,  // Required
         kHasTangent     = 0x004,
@@ -73,7 +68,7 @@ struct Mesh
     struct Draw
     {
         uint32_t primCount;   // Number of indices = 3 * number of triangles
-        uint32_t startIndex;  // Offset to first index in index buffer 
+        uint32_t startIndex;  // Offset to first index in index buffer
         uint32_t baseVertex;  // Offset to first vertex in vertex buffer
     };
     Draw draw[1];           // Actually 1 or more draws
@@ -104,19 +99,48 @@ public:
 
     ~Model() { Destroy(); }
 
-    void Render(Renderer::MeshSorter& sorter,
-        const GpuBuffer& meshConstants,
-        const Math::AffineTransform sphereTransforms[],
-        const Joint* skeleton) const;
+    // Traverses variable-length Mesh records stored sequentially in m_MeshData.
+    template <typename Func>
+    void ForEachMesh(Func&& fn) const
+    {
+        const uint8_t* pMesh = m_MeshData.get();
+        for (uint32_t i = 0; i < m_NumMeshes; ++i)
+        {
+            const Mesh& mesh = *reinterpret_cast<const Mesh*>(pMesh);
+            fn(mesh);
+            pMesh += sizeof(Mesh) + (mesh.numDraws - 1) * sizeof(Mesh::Draw);
+        }
+    }
+
+    template <typename Func>
+    void ForEachMesh(Func&& fn)
+    {
+        uint8_t* pMesh = m_MeshData.get();
+        for (uint32_t i = 0; i < m_NumMeshes; ++i)
+        {
+            Mesh& mesh = *reinterpret_cast<Mesh*>(pMesh);
+            fn(mesh);
+            pMesh += sizeof(Mesh) + (mesh.numDraws - 1) * sizeof(Mesh::Draw);
+        }
+    }
+
+    const ByteAddressBuffer& GetDataBuffer() const { return m_DataBuffer; }
+    const ByteAddressBuffer& GetMaterialConstants() const { return m_MaterialConstants; }
+    const Math::BoundingSphere& GetBoundingSphere() const { return m_BoundingSphere; }
+    const Math::AxisAlignedBox& GetBoundingBox() const { return m_BoundingBox; }
+    uint32_t GetNumNodes() const { return m_NumNodes; }
+    uint32_t GetNumMeshes() const { return m_NumMeshes; }
+    uint32_t GetNumAnimations() const { return m_NumAnimations; }
+    uint32_t GetNumJoints() const { return m_NumJoints; }
 
     Math::BoundingSphere m_BoundingSphere; // Object-space bounding sphere
     Math::AxisAlignedBox m_BoundingBox;
     ByteAddressBuffer m_DataBuffer;
     ByteAddressBuffer m_MaterialConstants;
-    uint32_t m_NumNodes;
-    uint32_t m_NumMeshes;
-    uint32_t m_NumAnimations;
-    uint32_t m_NumJoints;
+    uint32_t m_NumNodes = 0;
+    uint32_t m_NumMeshes = 0;
+    uint32_t m_NumAnimations = 0;
+    uint32_t m_NumJoints = 0;
     std::unique_ptr<uint8_t[]> m_MeshData;
     std::unique_ptr<GraphNode[]> m_SceneGraph;
     std::vector<TextureRef> textures;
@@ -126,17 +150,28 @@ public:
     std::unique_ptr<uint16_t[]> m_JointIndices;
     std::unique_ptr<Math::Matrix4[]> m_JointIBMs;
 
-protected:
     void Destroy();
 };
 
 class ModelInstance
 {
 public:
-    ModelInstance() {}
-    ~ModelInstance() {
-        m_MeshConstantsCPU.Destroy();
-        m_MeshConstantsGPU.Destroy();
+    struct GpuTransformBuffers
+    {
+        UploadBuffer meshConstantsCPU;
+        ByteAddressBuffer meshConstantsGPU;
+
+        void Destroy()
+        {
+            meshConstantsCPU.Destroy();
+            meshConstantsGPU.Destroy();
+        }
+    };
+
+    ModelInstance() : m_Locator(Math::kIdentity) {}
+    ~ModelInstance()
+    {
+        m_GpuBuffers.Destroy();
     }
     ModelInstance( std::shared_ptr<const Model> sourceModel );
     ModelInstance( const ModelInstance& modelInstance );
@@ -145,8 +180,13 @@ public:
 
     bool IsNull(void) const { return m_Model == nullptr; }
 
-    void Update(GraphicsContext& gfxContext, float deltaTime);
-    void Render(Renderer::MeshSorter& sorter) const;
+    // CPU-only pose evaluation stages: animation playback and hierarchy/skeleton matrices.
+    void UpdateAnimations(float deltaTime);
+    void EvaluatePose();
+    void UpdatePose(float deltaTime);
+
+    void SetRootTransform(const Math::UniformTransform& transform) { m_Locator = transform; }
+    const Math::UniformTransform& GetRootTransform() const { return m_Locator; }
 
     void Resize(float newRadius);
     Math::Vector3 GetCenter() const;
@@ -154,18 +194,24 @@ public:
     Math::BoundingSphere GetBoundingSphere() const;
     Math::OrientedBox GetBoundingBox() const;
 
+    const Model* GetModel() const { return m_Model.get(); }
+    const Math::AffineTransform* GetNodeWorldTransforms() const { return m_BoundingSphereTransforms.get(); }
+    const Joint* GetSkeleton() const { return m_Skeleton.get(); }
+    const ByteAddressBuffer& GetMeshConstantsBuffer() const { return m_GpuBuffers.meshConstantsGPU; }
+    GpuTransformBuffers& GetGpuTransformBuffers() const { return m_GpuBuffers; }
+
     size_t GetNumAnimations(void) const { return m_AnimState.size(); }
     void PlayAnimation(uint32_t animIdx, bool loop);
     void PauseAnimation(uint32_t animIdx);
     void ResetAnimation(uint32_t animIdx);
     void StopAnimation(uint32_t animIdx);
-    void UpdateAnimations(float deltaTime);
     void LoopAllAnimations(void);
 
 private:
+    void InitializeFromModel(std::shared_ptr<const Model> sourceModel);
+
     std::shared_ptr<const Model> m_Model;
-    UploadBuffer m_MeshConstantsCPU;
-    ByteAddressBuffer m_MeshConstantsGPU;
+    mutable GpuTransformBuffers m_GpuBuffers;
     std::unique_ptr<Math::AffineTransform[]> m_BoundingSphereTransforms;
     Math::UniformTransform m_Locator;
 

@@ -34,7 +34,7 @@ python scripts/trace.py status <采集目录>
 python scripts/report.py <已有采集目录>
 ```
 
-`--app-arg` 每项传递一个参数；以 `-` 开头的值使用 `--app-arg=-model` 形式，路径作为下一项传入。参数由 Python 数组传给工具，不使用 shell 字符串。
+`--app-arg` 每项传递一个参数；以 `-` 开头的值使用 `--app-arg=-scene`（或旧单模型 `--app-arg=-model`）形式，路径作为下一项传入。参数由 Python 数组传给工具，不使用 shell 字符串。
 
 `run --elevate` 请求 Windows 正常管理员提权后启动独立采集进程，返回的是“已启动”，并非“采集成功”。读取输出中的采集目录，等待 `capture.json` 到达 `complete` 或 `failed`。脚本自行控制计时、停止和导出，聊天中断后不能依靠模型补发停止操作。
 

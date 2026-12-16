@@ -7,8 +7,8 @@
     <ClCompile Include="SponzaRenderer.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="Renderer.cpp">
-      <Filter>Source Files</Filter>
+    <ClCompile Include="..\Rendering\Renderer.cpp">
+      <Filter>Rendering</Filter>
     </ClCompile>
     <ClCompile Include="TextureConvert.cpp">
       <Filter>Source Files</Filter>
@@ -51,13 +51,19 @@
     <Filter Include="Shaders">
       <UniqueIdentifier>{9169b7c9-f1a7-41d4-9098-58de36da850c}</UniqueIdentifier>
     </Filter>
+    <Filter Include="Rendering">
+      <UniqueIdentifier>{9169b7c9-f1a7-41d4-9098-58de36da850d}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Rendering\Shaders">
+      <UniqueIdentifier>{9169b7c9-f1a7-41d4-9098-58de36da850e}</UniqueIdentifier>
+    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SponzaRenderer.h">
       <Filter>Source Files</Filter>
     </ClInclude>
-    <ClInclude Include="Renderer.h">
-      <Filter>Source Files</Filter>
+    <ClInclude Include="..\Rendering\Renderer.h">
+      <Filter>Rendering</Filter>
     </ClInclude>
     <ClInclude Include="TextureConvert.h">
       <Filter>Source Files</Filter>
@@ -97,8 +103,8 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <None Include="Shaders\Common.hlsli">
-      <Filter>Shaders</Filter>
+    <None Include="..\Rendering\Shaders\Common.hlsli">
+      <Filter>Rendering\Shaders</Filter>
     </None>
     <None Include="Shaders\FillLightGridCS.hlsli">
       <Filter>Shaders</Filter>
@@ -112,14 +118,14 @@
     <None Include="packages.config" />
   </ItemGroup>
   <ItemGroup>
-    <FxCompile Include="Shaders\DefaultVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\SkyboxPS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\SkyboxPS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\SkyboxVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\SkyboxVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
     <FxCompile Include="Shaders\DepthViewerPS.hlsl">
       <Filter>Shaders</Filter>
@@ -145,53 +151,53 @@
     <FxCompile Include="Shaders\ModelViewerVS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\CutoutDepthVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\CutoutDepthVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DepthOnlyVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DepthOnlyVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\CutoutDepthPS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\CutoutDepthPS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoTangentNoUV1PS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1PS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoTangentNoUV1VS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1VS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoTangentPS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentPS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoTangentVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoUV1PS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1PS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoUV1VS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1VS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultPS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultPS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\CutoutDepthSkinVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\CutoutDepthSkinVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultSkinVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultSkinVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DepthOnlySkinVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DepthOnlySkinVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoTangentNoUV1SkinVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1SkinVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoTangentSkinVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentSkinVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DefaultNoUV1SkinVS.hlsl">
-      <Filter>Shaders</Filter>
+    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1SkinVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
     </FxCompile>
   </ItemGroup>
 </Project>

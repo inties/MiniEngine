@@ -11,6 +11,7 @@ if (!$msbuild) {
     throw 'MSBuild not found. Is Visual Studio installed?'
 }
 
-$solutionDirectory = Join-Path $PSScriptRoot ''
-& $msbuild (Join-Path $PSScriptRoot 'SceneViewer.vcxproj') `
-    "/p:Configuration=$Configuration" /p:Platform=x64 "/p:SolutionDir=$solutionDirectory" /m
+$solutionDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..')) + '\'
+$vcpkgConfig = if ($Configuration -eq 'Debug') { 'Debug' } else { 'Release' }
+& $msbuild (Join-Path $PSScriptRoot 'MiniEngine.vcxproj') `
+    "/p:Configuration=$Configuration" /p:Platform=x64 "/p:VcpkgConfiguration=$vcpkgConfig" "/p:SolutionDir=$solutionDirectory" /m

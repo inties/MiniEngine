@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="16.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Application">
+      <UniqueIdentifier>{63A59E1C-5C8C-45B1-9B1F-57E20B1F1101}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Application\GM">
+      <UniqueIdentifier>{63A59E1C-5C8C-45B1-9B1F-57E20B1F1102}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Rendering">
+      <UniqueIdentifier>{63A59E1C-5C8C-45B1-9B1F-57E20B1F1103}</UniqueIdentifier>
+    </Filter>
+    <Filter Include="Scene">
+      <UniqueIdentifier>{63A59E1C-5C8C-45B1-9B1F-57E20B1F1104}</UniqueIdentifier>
+    </Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="EngineApp.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="ImageExport.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="Main.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="PerformancePanel.cpp">
+      <Filter>Application</Filter>
+    </ClCompile>
+    <ClCompile Include="GM\CameraCommands.cpp">
+      <Filter>Application\GM</Filter>
+    </ClCompile>
+    <ClCompile Include="GM\SceneGM.cpp">
+      <Filter>Application\GM</Filter>
+    </ClCompile>
+    <ClCompile Include="GM\Screenshot.cpp">
+      <Filter>Application\GM</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Rendering\SceneRenderer.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Scene\Scene.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
+    <ClCompile Include="..\Scene\SceneLoader.cpp">
+      <Filter>Scene</Filter>
+    </ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="EngineApp.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="ImageExport.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="PerformancePanel.h">
+      <Filter>Application</Filter>
+    </ClInclude>
+    <ClInclude Include="GM\CameraCommands.h">
+      <Filter>Application\GM</Filter>
+    </ClInclude>
+    <ClInclude Include="GM\SceneGM.h">
+      <Filter>Application\GM</Filter>
+    </ClInclude>
+    <ClInclude Include="GM\Screenshot.h">
+      <Filter>Application\GM</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Rendering\SceneRenderer.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Scene\Scene.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Scene\SceneLoader.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Scene\SceneNode.h">
+      <Filter>Scene</Filter>
+    </ClInclude>
+  </ItemGroup>
+</Project>
