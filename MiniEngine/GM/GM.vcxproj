@@ -66,9 +66,11 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="include\GM.h" />
+    <ClInclude Include="include\GMConsole.h" />
     <ClInclude Include="src\GMProtocol.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\GMConsole.cpp" />
     <ClCompile Include="src\GMProtocol.cpp" />
     <ClCompile Include="src\GMRegistry.cpp" />
     <ClCompile Include="src\GMServer.cpp" />

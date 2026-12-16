@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GM.h"
+#include "GMConsole.h"
 #include "Screenshot.h"
 
 namespace Math
@@ -26,4 +27,5 @@ private:
     GM::Registry m_Registry;
     Screenshot m_Screenshot;
     GM::Server m_Server;
+    GM::Console m_Console;
 };

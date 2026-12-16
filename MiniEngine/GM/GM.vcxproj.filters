@@ -14,11 +14,17 @@
     <ClInclude Include="include\GM.h">
       <Filter>Public Headers</Filter>
     </ClInclude>
+    <ClInclude Include="include\GMConsole.h">
+      <Filter>Public Headers</Filter>
+    </ClInclude>
     <ClInclude Include="src\GMProtocol.h">
       <Filter>Source Files</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="src\GMConsole.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="src\GMProtocol.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>

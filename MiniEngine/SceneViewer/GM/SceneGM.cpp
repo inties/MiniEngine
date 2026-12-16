@@ -1,6 +1,11 @@
 #include "SceneGM.h"
 #include "CameraCommands.h"
 
+#include "Utility.h"
+#include "Util/CommandLineArg.h"
+
+#include <string>
+
 SceneGM::SceneGM()
     : m_Server(m_Registry)
 {
@@ -22,6 +27,15 @@ bool SceneGM::Initialize(Math::Camera& camera)
         return false;
     }
 
+    uint32_t openConsole = 1;
+    CommandLineArgs::GetInteger(L"gm-console", openConsole);
+    if (openConsole != 0)
+    {
+        std::string consoleError;
+        if (!m_Console.Launch(&consoleError))
+            Utility::Print((consoleError + "\n").c_str());
+    }
+
     return true;
 }
 
@@ -32,6 +46,7 @@ void SceneGM::Process()
 
 void SceneGM::Shutdown()
 {
+    m_Console.Close();
     // Stop server first so active reply cancel callbacks clear pending state
     // while feature objects are still valid, then unbind Display callbacks.
     m_Server.Stop();
