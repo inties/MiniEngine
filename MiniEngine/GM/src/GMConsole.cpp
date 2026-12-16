@@ -20,10 +20,30 @@ namespace GM
             if (error)
                 *error = std::move(message);
         }
+
+        // Creates a Job Object whose assigned processes terminate automatically when the handle closes
+        // (including on normal Close(), host crashes, or debugger termination).
+        HANDLE CreateKillOnCloseJob()
+        {
+            HANDLE job = CreateJobObjectW(nullptr, nullptr);
+            if (!job)
+                return nullptr;
+
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits = {};
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if (!SetInformationJobObject(job, JobObjectExtendedLimitInformation, &limits, sizeof(limits)))
+            {
+                CloseHandle(job);
+                return nullptr;
+            }
+
+            return job;
+        }
     }
 
     struct Console::Impl
     {
+        HANDLE Job = nullptr;
     };
 
     Console::Console()
@@ -38,6 +58,8 @@ namespace GM
 
     bool Console::Launch(std::string* error)
     {
+        Close();
+
         constexpr DWORD kPathCapacity = 32768;
         std::wstring hostPath(kPathCapacity, L'\0');
         const DWORD hostLength = GetModuleFileNameW(nullptr, &hostPath[0], kPathCapacity);
@@ -81,15 +103,31 @@ namespace GM
         python.resize(pythonLength);
         std::wstring command = L"\"" + python + L"\" \"" + script + L"\" --interactive --pid " +
             std::to_wstring(GetCurrentProcessId());
+        HANDLE job = CreateKillOnCloseJob();
+        const DWORD creationFlags = CREATE_NEW_CONSOLE | (job ? CREATE_SUSPENDED : 0);
         STARTUPINFOW startup = {};
         startup.cb = sizeof(startup);
         PROCESS_INFORMATION process = {};
         // The client waits for the first GM response; host startup must finish before Update dispatches it.
-        if (!CreateProcessW(python.c_str(), &command[0], nullptr, nullptr, FALSE, CREATE_NEW_CONSOLE,
+        if (!CreateProcessW(python.c_str(), &command[0], nullptr, nullptr, FALSE, creationFlags,
             nullptr, hostDirectory.c_str(), &startup, &process))
         {
+            if (job)
+                CloseHandle(job);
             SetError(error, "Could not open the GM console (Win32 error " + std::to_string(GetLastError()) + ").");
             return false;
+        }
+
+        if (job)
+        {
+            // Assign before resuming so the child cannot outlive the host even on immediate exit;
+            // fall back gracefully if a restricted environment disallows nested jobs.
+            if (AssignProcessToJobObject(job, process.hProcess))
+                m_Impl->Job = job;
+            else
+                CloseHandle(job);
+
+            ResumeThread(process.hThread);
         }
 
         CloseHandle(process.hThread);
@@ -99,5 +137,10 @@ namespace GM
 
     void Console::Close()
     {
+        if (m_Impl && m_Impl->Job)
+        {
+            CloseHandle(m_Impl->Job);
+            m_Impl->Job = nullptr;
+        }
     }
 }
