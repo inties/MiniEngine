@@ -131,7 +131,7 @@ namespace Renderer
 
 ### 4.2 Model 与 Renderer 的只读访问及子集提交接口
 
-[Model.h](../MiniEngine/Model/Model.h) 的 `Model` 和 `ModelInstance` 已提供只读数据访问（`Model::ForEachMesh()`、`GetDataBuffer()`、`GetMaterialConstants()`、`ModelInstance::GetModel()`、`GetMeshConstantsBuffer()`、`GetNodeWorldTransforms()`、`GetSkeleton()`），且已解除对 `MeshSorter` 的依赖。未来实现 GPU Driven 时，只需在 `Renderer` 侧增加针对指定透明 Mesh 子集的提交入口：
+[Model.h](../MiniEngine/Model/Model.h) 的 `Model`（交付为只读 `const Model`，提供 `Model::ForEachMesh()` 及只读 `m_DataBuffer`、`m_MaterialConstants` 字段）和 `ModelInstance`（提供 `GetModel()`、`GetMeshConstantsBuffer()`、`GetNodeWorldTransforms()`、`GetSkeleton()`）已满足只读数据访问，且已解除对 `MeshSorter` 的依赖。未来实现 GPU Driven 时，只需在 `Renderer` 侧增加针对指定透明 Mesh 子集的提交入口：
 
 ```cpp
 namespace Renderer

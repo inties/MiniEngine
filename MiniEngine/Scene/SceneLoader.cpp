@@ -802,6 +802,7 @@ bool SceneLoader::BuildScene(
 
     outScene.m_InitialCameraTarget = target;
     outScene.m_Camera.SetEyeAtUp(eye, target, Vector3(kYUnitVector));
+    outScene.m_Camera.SetZRange(0.1f, 1000.0f);
     outScene.UpdateCameraFarClip();
     outScene.m_Camera.Update();
     return true;
