@@ -4,7 +4,6 @@
 #include "ModelLoader.h"
 #include "Renderer.h"
 #include "SceneLoader.h"
-#include "TextRenderer.h"
 #include "Utility.h"
 
 #include <cmath>
@@ -21,158 +20,6 @@ namespace Graphics
 
 namespace
 {
-    Scene* g_ActiveScene = nullptr;
-
-    // Exposes a single underlying scene/renderer value to EngineTuning without storing a duplicate copy.
-    class BoundFloatVar final : public EngineVar
-    {
-    public:
-        using Getter = bool(*)(float&);
-        using Setter = void(*)(float);
-
-        BoundFloatVar(const std::string& path, float minValue, float maxValue, float stepSize,
-            Getter getter, Setter setter)
-            : EngineVar(path)
-            , m_MinValue(minValue)
-            , m_MaxValue(maxValue)
-            , m_StepSize(stepSize)
-            , m_Getter(getter)
-            , m_Setter(setter)
-        {}
-
-        void Increment() override { Adjust(m_StepSize); EngineVar::Increment(); }
-        void Decrement() override { Adjust(-m_StepSize); EngineVar::Decrement(); }
-
-        void DisplayValue(TextContext& text) const override
-        {
-            float value = 0.0f;
-            if (m_Getter(value))
-                text.DrawFormattedString("%-11f", value);
-            else
-                text.DrawString("-");
-        }
-
-        std::string ToString() const override
-        {
-            float value = 0.0f;
-            if (!m_Getter(value))
-                return "";
-            char buf[128];
-            sprintf_s(buf, "%f", value);
-            return buf;
-        }
-
-        void SetValue(FILE*, const std::string&) override {}
-
-    private:
-        void Adjust(float delta)
-        {
-            float value = 0.0f;
-            if (!m_Getter(value))
-                return;
-            m_Setter(Clamp(value + delta, m_MinValue, m_MaxValue));
-        }
-
-        float m_MinValue;
-        float m_MaxValue;
-        float m_StepSize;
-        Getter m_Getter;
-        Setter m_Setter;
-    };
-
-    void GetSunAngles(const Vector3& direction, float& outOrientation, float& outInclination)
-    {
-        const Vector3 sunDir = Normalize(direction);
-        const float sx = float(sunDir.GetX());
-        const float sy = Clamp(float(sunDir.GetY()), -1.0f, 1.0f);
-        const float sz = float(sunDir.GetZ());
-        outInclination = asinf(sy) / XM_PIDIV2;
-        outOrientation = (sx * sx + sz * sz > 1e-8f) ? atan2f(sz, sx) : 0.0f;
-    }
-
-    void SetSunAngles(SceneDirectionalLight& sun, float orientation, float inclination)
-    {
-        const float clampedInclination = Clamp(inclination, -0.99f, 0.99f);
-        const float costheta = cosf(orientation);
-        const float sintheta = sinf(orientation);
-        const float cosphi = cosf(clampedInclination * XM_PIDIV2);
-        const float sinphi = sinf(clampedInclination * XM_PIDIV2);
-        sun.direction = Normalize(Vector3(costheta * cosphi, sinphi, sintheta * cosphi));
-    }
-
-    bool GetSunIntensity(float& out)
-    {
-        if (!g_ActiveScene)
-            return false;
-        out = g_ActiveScene->GetSunLight().intensity;
-        return true;
-    }
-
-    void SetSunIntensity(float value)
-    {
-        if (g_ActiveScene)
-            g_ActiveScene->GetSunLight().intensity = value;
-    }
-
-    bool GetSunOrientation(float& out)
-    {
-        if (!g_ActiveScene)
-            return false;
-        float unusedInclination = 0.0f;
-        GetSunAngles(g_ActiveScene->GetSunLight().direction, out, unusedInclination);
-        return true;
-    }
-
-    void SetSunOrientation(float value)
-    {
-        if (!g_ActiveScene)
-            return;
-        SceneDirectionalLight& sun = g_ActiveScene->GetSunLight();
-        float unusedOrientation = 0.0f;
-        float inclination = 0.0f;
-        GetSunAngles(sun.direction, unusedOrientation, inclination);
-        SetSunAngles(sun, value, inclination);
-    }
-
-    bool GetSunInclination(float& out)
-    {
-        if (!g_ActiveScene)
-            return false;
-        float unusedOrientation = 0.0f;
-        GetSunAngles(g_ActiveScene->GetSunLight().direction, unusedOrientation, out);
-        return true;
-    }
-
-    void SetSunInclination(float value)
-    {
-        if (!g_ActiveScene)
-            return;
-        SceneDirectionalLight& sun = g_ActiveScene->GetSunLight();
-        float orientation = 0.0f;
-        float unusedInclination = 0.0f;
-        GetSunAngles(sun.direction, orientation, unusedInclination);
-        SetSunAngles(sun, orientation, value);
-    }
-
-    bool GetIBLBias(float& out)
-    {
-        if (!g_ActiveScene)
-            return false;
-        out = Renderer::GetIBLBias();
-        return true;
-    }
-
-    void SetIBLBias(float value)
-    {
-        if (g_ActiveScene)
-            Renderer::SetIBLBias(value);
-    }
-
-    BoundFloatVar g_SunLightIntensity("Viewer/Lighting/Sun Light Intensity", 0.0f, 65536.0f, 0.25f, GetSunIntensity, SetSunIntensity);
-    BoundFloatVar g_SunOrientation("Viewer/Lighting/Sun Orientation", -10.0f, 10.0f, 0.1f, GetSunOrientation, SetSunOrientation);
-    BoundFloatVar g_SunInclination("Viewer/Lighting/Sun Inclination", -0.99f, 0.99f, 0.01f, GetSunInclination, SetSunInclination);
-    BoundFloatVar g_IBLBias("Viewer/Lighting/Gloss Reduction", 0.0f, 10.0f, 1.0f, GetIBLBias, SetIBLBias);
-
     std::wstring GetSceneDirectory()
     {
         wchar_t exePath[MAX_PATH];
@@ -309,7 +156,6 @@ void EngineApp::Startup()
         FailStartup(rendererError.empty() ? L"Could not initialize SceneRenderer." : rendererError);
         return;
     }
-    g_ActiveScene = &m_Scene;
 
     auto controller = new FlyingFPSCamera(activeCamera, Vector3(kYUnitVector));
     float speed = 5.0f;
@@ -326,7 +172,6 @@ void EngineApp::Startup()
 
 void EngineApp::Cleanup()
 {
-    g_ActiveScene = nullptr;
     m_GM.Shutdown();
     if (m_PerformanceInitialized)
     {
