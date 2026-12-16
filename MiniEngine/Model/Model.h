@@ -24,6 +24,15 @@
 #include <memory>
 #include <vector>
 
+class GraphicsContext;
+class ModelInstance;
+
+namespace Renderer
+{
+    void InitializeInstanceBuffers(const ModelInstance& instance);
+    void UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance);
+}
+
 //
 // To request a PSO index, provide flags that describe the kind of PSO
 // you need.  If one has not yet been created, it will be created.
@@ -124,15 +133,6 @@ public:
         }
     }
 
-    const ByteAddressBuffer& GetDataBuffer() const { return m_DataBuffer; }
-    const ByteAddressBuffer& GetMaterialConstants() const { return m_MaterialConstants; }
-    const Math::BoundingSphere& GetBoundingSphere() const { return m_BoundingSphere; }
-    const Math::AxisAlignedBox& GetBoundingBox() const { return m_BoundingBox; }
-    uint32_t GetNumNodes() const { return m_NumNodes; }
-    uint32_t GetNumMeshes() const { return m_NumMeshes; }
-    uint32_t GetNumAnimations() const { return m_NumAnimations; }
-    uint32_t GetNumJoints() const { return m_NumJoints; }
-
     Math::BoundingSphere m_BoundingSphere; // Object-space bounding sphere
     Math::AxisAlignedBox m_BoundingBox;
     ByteAddressBuffer m_DataBuffer;
@@ -156,18 +156,6 @@ public:
 class ModelInstance
 {
 public:
-    struct GpuTransformBuffers
-    {
-        UploadBuffer meshConstantsCPU;
-        ByteAddressBuffer meshConstantsGPU;
-
-        void Destroy()
-        {
-            meshConstantsCPU.Destroy();
-            meshConstantsGPU.Destroy();
-        }
-    };
-
     ModelInstance() : m_Locator(Math::kIdentity) {}
     ~ModelInstance()
     {
@@ -198,7 +186,6 @@ public:
     const Math::AffineTransform* GetNodeWorldTransforms() const { return m_BoundingSphereTransforms.get(); }
     const Joint* GetSkeleton() const { return m_Skeleton.get(); }
     const ByteAddressBuffer& GetMeshConstantsBuffer() const { return m_GpuBuffers.meshConstantsGPU; }
-    GpuTransformBuffers& GetGpuTransformBuffers() const { return m_GpuBuffers; }
 
     size_t GetNumAnimations(void) const { return m_AnimState.size(); }
     void PlayAnimation(uint32_t animIdx, bool loop);
@@ -208,6 +195,22 @@ public:
     void LoopAllAnimations(void);
 
 private:
+    friend void Renderer::InitializeInstanceBuffers(const ModelInstance& instance);
+    friend void Renderer::UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance);
+
+    struct GpuTransformBuffers
+    {
+        UploadBuffer meshConstantsCPU;
+        ByteAddressBuffer meshConstantsGPU;
+
+        void Destroy()
+        {
+            meshConstantsCPU.Destroy();
+            meshConstantsGPU.Destroy();
+        }
+    };
+
+    GpuTransformBuffers& GetGpuTransformBuffers() const { return m_GpuBuffers; }
     void InitializeFromModel(std::shared_ptr<const Model> sourceModel);
 
     std::shared_ptr<const Model> m_Model;

@@ -497,11 +497,11 @@ void Renderer::InitializeInstanceBuffers(const ModelInstance& instance)
     static_assert((_alignof(MeshConstants) & 255) == 0, "CBVs need 256 byte alignment");
 
     const Model* model = instance.GetModel();
-    if (model == nullptr || model->GetNumNodes() == 0)
+    if (model == nullptr || model->m_NumNodes == 0)
         return;
 
     auto& buffers = instance.GetGpuTransformBuffers();
-    const size_t requiredBytes = static_cast<size_t>(model->GetNumNodes()) * sizeof(MeshConstants);
+    const size_t requiredBytes = static_cast<size_t>(model->m_NumNodes) * sizeof(MeshConstants);
     if (buffers.meshConstantsGPU.GetResource() != nullptr &&
         buffers.meshConstantsCPU.GetBufferSize() == requiredBytes)
     {
@@ -509,24 +509,26 @@ void Renderer::InitializeInstanceBuffers(const ModelInstance& instance)
     }
 
     buffers.meshConstantsCPU.Create(L"Mesh Constant Upload Buffer", requiredBytes);
-    buffers.meshConstantsGPU.Create(L"Mesh Constant GPU Buffer", model->GetNumNodes(), sizeof(MeshConstants));
+    buffers.meshConstantsGPU.Create(L"Mesh Constant GPU Buffer", model->m_NumNodes, sizeof(MeshConstants));
 }
 
 void Renderer::UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance)
 {
     const Model* model = instance.GetModel();
-    if (model == nullptr || model->GetNumNodes() == 0)
+    if (model == nullptr || model->m_NumNodes == 0)
         return;
 
     auto& buffers = instance.GetGpuTransformBuffers();
+    ASSERT(buffers.meshConstantsGPU.GetResource() != nullptr,
+        "ModelInstance GPU transform buffers must be initialized before upload.");
     if (buffers.meshConstantsGPU.GetResource() == nullptr)
-        InitializeInstanceBuffers(instance);
+        return;
 
     const AffineTransform* nodeWorlds = instance.GetNodeWorldTransforms();
     ASSERT(nodeWorlds != nullptr);
 
     MeshConstants* cb = reinterpret_cast<MeshConstants*>(buffers.meshConstantsCPU.Map());
-    const uint32_t numNodes = model->GetNumNodes();
+    const uint32_t numNodes = model->m_NumNodes;
     for (uint32_t i = 0; i < numNodes; ++i)
     {
         const Matrix4 world(nodeWorlds[i]);
@@ -550,14 +552,14 @@ void Renderer::SubmitModel(
     const AffineTransform sphereTransforms[],
     const Joint* skeleton)
 {
-    if (model.GetNumMeshes() == 0 || sphereTransforms == nullptr)
+    if (model.m_NumMeshes == 0 || sphereTransforms == nullptr)
         return;
 
     const Frustum& frustum = sorter.GetViewFrustum();
     const AffineTransform& viewMat = (const AffineTransform&)sorter.GetViewMatrix();
     const D3D12_GPU_VIRTUAL_ADDRESS meshConstantsBase = meshConstants.GetGpuVirtualAddress();
-    const D3D12_GPU_VIRTUAL_ADDRESS materialConstantsBase = model.GetMaterialConstants().GetGpuVirtualAddress();
-    const D3D12_GPU_VIRTUAL_ADDRESS dataBufferBase = model.GetDataBuffer().GetGpuVirtualAddress();
+    const D3D12_GPU_VIRTUAL_ADDRESS materialConstantsBase = model.m_MaterialConstants.GetGpuVirtualAddress();
+    const D3D12_GPU_VIRTUAL_ADDRESS dataBufferBase = model.m_DataBuffer.GetGpuVirtualAddress();
 
     model.ForEachMesh([&](const Mesh& mesh)
     {
