@@ -23,6 +23,21 @@ namespace Graphics
     extern EnumVar DebugZoom;
 }
 
+namespace
+{
+    bool ParseVec3Arg(const std::wstring& text, Vector3& outVec)
+    {
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        wchar_t trailing = L'\0';
+        if (swscanf_s(text.c_str(), L" %f , %f , %f %lc", &x, &y, &z, &trailing, 1u) != 3)
+            return false;
+        if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+            return false;
+        outVec = Vector3(x, y, z);
+        return true;
+    }
+}
+
 void EngineApp::FailStartup(const std::wstring& message)
 {
     m_StartupFailed = true;
@@ -68,29 +83,26 @@ void EngineApp::Startup()
     if (CommandLineArgs::GetInteger(L"rebuild", rebuildValue))
         forceRebuild = rebuildValue != 0;
 
-    SceneCameraOverride cameraOverride;
+    Vector3 eyeOverride(kZero);
+    Vector3 targetOverride(kZero);
     std::wstring text;
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    if (CommandLineArgs::GetString(L"eye", text) &&
-        swscanf_s(text.c_str(), L"%f,%f,%f", &x, &y, &z) == 3 &&
-        std::isfinite(x) && std::isfinite(y) && std::isfinite(z))
+    const bool hasEyeArg = CommandLineArgs::GetString(L"eye", text);
+    if (hasEyeArg && !ParseVec3Arg(text, eyeOverride))
     {
-        cameraOverride.hasEye = true;
-        cameraOverride.eye[0] = x;
-        cameraOverride.eye[1] = y;
-        cameraOverride.eye[2] = z;
+        FailStartup(L"Invalid startup argument: -eye must be three finite numbers formatted as x,y,z.");
+        return;
     }
-    if (CommandLineArgs::GetString(L"target", text) &&
-        swscanf_s(text.c_str(), L"%f,%f,%f", &x, &y, &z) == 3 &&
-        std::isfinite(x) && std::isfinite(y) && std::isfinite(z))
+    const bool hasTargetArg = CommandLineArgs::GetString(L"target", text);
+    if (hasTargetArg && !ParseVec3Arg(text, targetOverride))
     {
-        cameraOverride.hasTarget = true;
-        cameraOverride.target[0] = x;
-        cameraOverride.target[1] = y;
-        cameraOverride.target[2] = z;
+        FailStartup(L"Invalid startup argument: -target must be three finite numbers formatted as x,y,z.");
+        return;
     }
-    const SceneCameraOverride* cameraOverridePtr =
-        (cameraOverride.hasEye || cameraOverride.hasTarget) ? &cameraOverride : nullptr;
+    if (hasEyeArg && hasTargetArg && float(LengthSquare(targetOverride - eyeOverride)) < 1e-12f)
+    {
+        FailStartup(L"Invalid startup arguments: -eye and -target must be distinct.");
+        return;
+    }
 
     Renderer::Initialize();
 
@@ -106,13 +118,13 @@ void EngineApp::Startup()
             FailStartup(L"Invalid startup argument: -model path could not be converted to UTF-8.");
             return;
         }
-        loaded = SceneLoader::BuildScene(singleDesc, L"", modelPath, modelLoader, m_Scene, loadError, cameraOverridePtr);
+        loaded = SceneLoader::BuildScene(singleDesc, L"", modelPath, modelLoader, m_Scene, loadError);
     }
     else
     {
         if (!hasSceneArg)
             scenePath = L"../../../../../../Assets/Scenes/Bistro.scene.json";
-        loaded = SceneLoader::Load(scenePath, modelLoader, m_Scene, loadError, cameraOverridePtr);
+        loaded = SceneLoader::Load(scenePath, modelLoader, m_Scene, loadError);
     }
 
     if (!loaded)
@@ -124,6 +136,19 @@ void EngineApp::Startup()
     MotionBlur::Enable = false;
 
     Camera& activeCamera = m_Scene.GetActiveCamera();
+    if (hasEyeArg || hasTargetArg)
+    {
+        const Vector3 eye = hasEyeArg ? eyeOverride : activeCamera.GetPosition();
+        const Vector3 target = hasTargetArg ? targetOverride : m_Scene.GetInitialCameraTarget();
+        if (float(LengthSquare(target - eye)) < 1e-12f)
+        {
+            FailStartup(L"Invalid startup camera override: final eye and target must be distinct.");
+            return;
+        }
+        activeCamera.SetEyeAtUp(eye, target, Vector3(kYUnitVector));
+        m_Scene.UpdateCameraFarClip();
+        activeCamera.Update();
+    }
 
     std::wstring rendererError;
     if (!m_SceneRenderer.Initialize(m_Scene, rendererError))

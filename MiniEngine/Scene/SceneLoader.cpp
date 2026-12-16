@@ -6,6 +6,7 @@
 
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <unordered_map>
 
 using namespace Math;
@@ -16,6 +17,11 @@ namespace
     bool IsFiniteFloat(double v)
     {
         return std::isfinite(v);
+    }
+
+    bool IsFiniteVec3(const float v[3])
+    {
+        return std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]);
     }
 
     bool IsAbsolutePath(const std::wstring& path)
@@ -62,6 +68,51 @@ namespace
         return NormalizePathString(combined);
     }
 
+    bool ReadInt32Value(const json& value, int32_t& outValue)
+    {
+        if (!value.is_number_integer())
+            return false;
+
+        if (value.is_number_unsigned())
+        {
+            const uint64_t u = value.get<uint64_t>();
+            if (u > static_cast<uint64_t>((std::numeric_limits<int32_t>::max)()))
+                return false;
+            outValue = static_cast<int32_t>(u);
+            return true;
+        }
+
+        const int64_t s = value.get<int64_t>();
+        if (s < static_cast<int64_t>((std::numeric_limits<int32_t>::min)()) ||
+            s > static_cast<int64_t>((std::numeric_limits<int32_t>::max)()))
+        {
+            return false;
+        }
+        outValue = static_cast<int32_t>(s);
+        return true;
+    }
+
+    bool ReadUInt32Value(const json& value, uint32_t& outValue)
+    {
+        if (!value.is_number_integer())
+            return false;
+
+        if (value.is_number_unsigned())
+        {
+            const uint64_t u = value.get<uint64_t>();
+            if (u > static_cast<uint64_t>((std::numeric_limits<uint32_t>::max)()))
+                return false;
+            outValue = static_cast<uint32_t>(u);
+            return true;
+        }
+
+        const int64_t s = value.get<int64_t>();
+        if (s < 0 || s > static_cast<int64_t>((std::numeric_limits<uint32_t>::max)()))
+            return false;
+        outValue = static_cast<uint32_t>(s);
+        return true;
+    }
+
     bool ReadFloatArray(const json& parent, const char* key, float* out, size_t count,
         const std::wstring& sourceLabel, const std::wstring& contextLabel, std::wstring& errorOut)
     {
@@ -96,9 +147,258 @@ namespace
         return true;
     }
 
-    // Validates unique IDs, parent existence, and acyclicity, and produces a
+    bool ParseNodeJson(const json& jNode, size_t nodeIndex, const std::wstring& filePath,
+        SceneNodeDesc& outNode, std::wstring& errorOut)
+    {
+        const std::wstring nodeLabel = L"nodes[" + std::to_wstring(nodeIndex) + L"]";
+        if (!jNode.is_object())
+        {
+            errorOut = filePath + L": " + nodeLabel + L" must be an object.";
+            return false;
+        }
+
+        auto idIt = jNode.find("id");
+        if (idIt == jNode.end() || !ReadInt32Value(*idIt, outNode.id))
+        {
+            errorOut = filePath + L": " + nodeLabel + L" missing valid 32-bit integer 'id'.";
+            return false;
+        }
+
+        const std::wstring idLabel = L"node id " + std::to_wstring(outNode.id);
+
+        auto nameIt = jNode.find("name");
+        if (nameIt != jNode.end())
+        {
+            if (!nameIt->is_string())
+            {
+                errorOut = filePath + L": " + idLabel + L" field 'name' must be a string.";
+                return false;
+            }
+            outNode.name = nameIt->get<std::string>();
+        }
+
+        auto parentIt = jNode.find("parent");
+        if (parentIt != jNode.end() && !parentIt->is_null())
+        {
+            if (!ReadInt32Value(*parentIt, outNode.parentId))
+            {
+                errorOut = filePath + L": " + idLabel + L" field 'parent' must be a valid 32-bit integer.";
+                return false;
+            }
+            outNode.hasParent = true;
+        }
+
+        auto modelIt = jNode.find("model");
+        if (modelIt != jNode.end() && !modelIt->is_null())
+        {
+            if (!modelIt->is_string())
+            {
+                errorOut = filePath + L": " + idLabel + L" field 'model' must be a string.";
+                return false;
+            }
+            outNode.model = modelIt->get<std::string>();
+        }
+
+        if (!ReadFloatArray(jNode, "position", outNode.position, 3, filePath, idLabel, errorOut) ||
+            !ReadFloatArray(jNode, "rotation", outNode.rotation, 4, filePath, idLabel, errorOut))
+        {
+            return false;
+        }
+
+        auto scaleIt = jNode.find("scale");
+        if (scaleIt != jNode.end())
+        {
+            if (!scaleIt->is_number() || !IsFiniteFloat(scaleIt->get<double>()))
+            {
+                errorOut = filePath + L": " + idLabel + L" field 'scale' must be a finite number.";
+                return false;
+            }
+            outNode.scale = static_cast<float>(scaleIt->get<double>());
+        }
+
+        auto animIt = jNode.find("animation");
+        if (animIt != jNode.end() && !animIt->is_null())
+        {
+            if (!animIt->is_object())
+            {
+                errorOut = filePath + L": " + idLabel + L" field 'animation' must be an object.";
+                return false;
+            }
+            auto clipIt = animIt->find("clip");
+            if (clipIt == animIt->end() || !ReadUInt32Value(*clipIt, outNode.animation.clip))
+            {
+                errorOut = filePath + L": " + idLabel + L" field 'animation.clip' must be a non-negative 32-bit integer.";
+                return false;
+            }
+            outNode.animation.specified = true;
+
+            auto loopIt = animIt->find("loop");
+            if (loopIt != animIt->end())
+            {
+                if (!loopIt->is_boolean())
+                {
+                    errorOut = filePath + L": " + idLabel + L" field 'animation.loop' must be a boolean.";
+                    return false;
+                }
+                outNode.animation.loop = loopIt->get<bool>();
+            }
+        }
+
+        return true;
+    }
+
+    bool ParseCameraJson(const json& root, const std::wstring& filePath, SceneCameraDesc& outCamera, std::wstring& errorOut)
+    {
+        auto camIt = root.find("camera");
+        if (camIt == root.end() || camIt->is_null())
+            return true;
+
+        if (!camIt->is_object())
+        {
+            errorOut = filePath + L": 'camera' must be an object.";
+            return false;
+        }
+        if (camIt->find("eye") == camIt->end() || camIt->find("target") == camIt->end())
+        {
+            errorOut = filePath + L": 'camera' must specify both 'eye' and 'target'.";
+            return false;
+        }
+        if (!ReadFloatArray(*camIt, "eye", outCamera.eye, 3, filePath, L"camera", errorOut) ||
+            !ReadFloatArray(*camIt, "target", outCamera.target, 3, filePath, L"camera", errorOut))
+        {
+            return false;
+        }
+        outCamera.specified = true;
+        return true;
+    }
+
+    bool ParseSunJson(const json& root, const std::wstring& filePath, SceneSunDesc& outSun, std::wstring& errorOut)
+    {
+        auto sunIt = root.find("sun");
+        if (sunIt == root.end() || sunIt->is_null())
+            return true;
+
+        if (!sunIt->is_object())
+        {
+            errorOut = filePath + L": 'sun' must be an object.";
+            return false;
+        }
+        if (!ReadFloatArray(*sunIt, "direction", outSun.direction, 3, filePath, L"sun", errorOut) ||
+            !ReadFloatArray(*sunIt, "color", outSun.color, 3, filePath, L"sun", errorOut))
+        {
+            return false;
+        }
+        auto intIt = sunIt->find("intensity");
+        if (intIt != sunIt->end())
+        {
+            if (!intIt->is_number() || !IsFiniteFloat(intIt->get<double>()))
+            {
+                errorOut = filePath + L": 'sun.intensity' must be a finite number.";
+                return false;
+            }
+            outSun.intensity = static_cast<float>(intIt->get<double>());
+        }
+        outSun.specified = true;
+        return true;
+    }
+
+    bool ParseEnvironmentJson(const json& root, const std::wstring& filePath, SceneEnvironmentDesc& outEnv, std::wstring& errorOut)
+    {
+        auto envIt = root.find("environment");
+        if (envIt == root.end() || envIt->is_null())
+            return true;
+
+        if (!envIt->is_object())
+        {
+            errorOut = filePath + L": 'environment' must be an object.";
+            return false;
+        }
+        auto diffIt = envIt->find("diffuse");
+        if (diffIt != envIt->end() && !diffIt->is_null())
+        {
+            if (!diffIt->is_string())
+            {
+                errorOut = filePath + L": 'environment.diffuse' must be a string.";
+                return false;
+            }
+            outEnv.diffuse = diffIt->get<std::string>();
+        }
+        auto specIt = envIt->find("specular");
+        if (specIt != envIt->end() && !specIt->is_null())
+        {
+            if (!specIt->is_string())
+            {
+                errorOut = filePath + L": 'environment.specular' must be a string.";
+                return false;
+            }
+            outEnv.specular = specIt->get<std::string>();
+        }
+        auto biasIt = envIt->find("bias");
+        if (biasIt != envIt->end())
+        {
+            if (!biasIt->is_number() || !IsFiniteFloat(biasIt->get<double>()))
+            {
+                errorOut = filePath + L": 'environment.bias' must be a finite number.";
+                return false;
+            }
+            outEnv.bias = static_cast<float>(biasIt->get<double>());
+        }
+        outEnv.specified = true;
+        return true;
+    }
+
+    bool ParseDescriptionJson(const std::wstring& filePath, SceneDescription& outDesc, std::wstring& errorOut)
+    {
+        outDesc = SceneDescription{};
+
+        std::ifstream inFile(filePath, std::ios::in | std::ios::binary);
+        if (!inFile)
+        {
+            errorOut = L"Could not open scene file: " + filePath;
+            return false;
+        }
+
+        json root;
+        try
+        {
+            inFile >> root;
+        }
+        catch (const std::exception& ex)
+        {
+            errorOut = filePath + L": JSON parse error: " + Utility::UTF8ToWideString(ex.what());
+            return false;
+        }
+
+        if (!root.is_object())
+        {
+            errorOut = filePath + L": root JSON value must be an object.";
+            return false;
+        }
+
+        auto nodesIt = root.find("nodes");
+        if (nodesIt == root.end() || !nodesIt->is_array())
+        {
+            errorOut = filePath + L": missing required 'nodes' array.";
+            return false;
+        }
+
+        outDesc.nodes.reserve(nodesIt->size());
+        for (size_t i = 0; i < nodesIt->size(); ++i)
+        {
+            SceneNodeDesc node;
+            if (!ParseNodeJson((*nodesIt)[i], i, filePath, node, errorOut))
+                return false;
+            outDesc.nodes.push_back(std::move(node));
+        }
+
+        return ParseCameraJson(root, filePath, outDesc.camera, errorOut) &&
+               ParseSunJson(root, filePath, outDesc.sun, errorOut) &&
+               ParseEnvironmentJson(root, filePath, outDesc.environment, errorOut);
+    }
+
+    // Validates all semantic constraints on a SceneDescription and produces a
     // parent-before-child topological ordering of indices into desc.nodes.
-    bool ValidateAndOrderNodes(
+    bool ValidateDescription(
         const SceneDescription& desc,
         const std::wstring& sourceLabel,
         std::vector<uint32_t>& outOrder,
@@ -118,6 +418,12 @@ namespace
                 return false;
             }
 
+            if (!IsFiniteVec3(node.position))
+            {
+                errorOut = sourceLabel + L": node " + std::to_wstring(node.id) + L" has non-finite position.";
+                return false;
+            }
+
             if (!std::isfinite(node.scale) || node.scale <= 0.0f)
             {
                 errorOut = sourceLabel + L": node " + std::to_wstring(node.id) + L" has invalid non-positive scale.";
@@ -132,6 +438,12 @@ namespace
             if (!std::isfinite(qLenSq) || qLenSq < 1e-12)
             {
                 errorOut = sourceLabel + L": node " + std::to_wstring(node.id) + L" has zero or non-finite rotation quaternion.";
+                return false;
+            }
+
+            if (node.animation.specified && node.model.empty())
+            {
+                errorOut = sourceLabel + L": node id " + std::to_wstring(node.id) + L" specifies 'animation' without a 'model'.";
                 return false;
             }
         }
@@ -204,280 +516,55 @@ namespace
                 outParentRuntimeIndex[runtimeIdx] = descToRuntimeIndex[pDesc];
         }
 
-        return true;
-    }
-
-    bool ParseDescriptionJson(const std::wstring& filePath, SceneDescription& outDesc, std::wstring& errorOut)
-    {
-        outDesc = SceneDescription{};
-
-        std::ifstream inFile(filePath, std::ios::in | std::ios::binary);
-    if (!inFile)
-    {
-        errorOut = L"Could not open scene file: " + filePath;
-        return false;
-    }
-
-    json root;
-    try
-    {
-        inFile >> root;
-    }
-    catch (const std::exception& ex)
-    {
-        errorOut = filePath + L": JSON parse error: " + Utility::UTF8ToWideString(ex.what());
-        return false;
-    }
-
-    if (!root.is_object())
-    {
-        errorOut = filePath + L": root JSON value must be an object.";
-        return false;
-    }
-
-    auto nodesIt = root.find("nodes");
-    if (nodesIt == root.end() || !nodesIt->is_array())
-    {
-        errorOut = filePath + L": missing required 'nodes' array.";
-        return false;
-    }
-
-    outDesc.nodes.reserve(nodesIt->size());
-    for (size_t i = 0; i < nodesIt->size(); ++i)
-    {
-        const json& jNode = (*nodesIt)[i];
-        const std::wstring nodeLabel = L"nodes[" + std::to_wstring(i) + L"]";
-        if (!jNode.is_object())
+        if (desc.camera.specified)
         {
-            errorOut = filePath + L": " + nodeLabel + L" must be an object.";
-            return false;
-        }
-
-        auto idIt = jNode.find("id");
-        if (idIt == jNode.end() || !idIt->is_number_integer())
-        {
-            errorOut = filePath + L": " + nodeLabel + L" missing integer 'id'.";
-            return false;
-        }
-
-        SceneNodeDesc node;
-        node.id = idIt->get<int32_t>();
-        const std::wstring idLabel = L"node id " + std::to_wstring(node.id);
-
-        {
-            auto it = jNode.find("name");
-            if (it != jNode.end())
+            if (!IsFiniteVec3(desc.camera.eye) || !IsFiniteVec3(desc.camera.target))
             {
-                if (!it->is_string())
-                {
-                    errorOut = filePath + L": " + idLabel + L" field 'name' must be a string.";
-                    return false;
-                }
-                node.name = it->get<std::string>();
-            }
-        }
-
-        {
-            auto it = jNode.find("parent");
-            if (it != jNode.end() && !it->is_null())
-            {
-                if (!it->is_number_integer())
-                {
-                    errorOut = filePath + L": " + idLabel + L" field 'parent' must be an integer.";
-                    return false;
-                }
-                node.hasParent = true;
-                node.parentId = it->get<int32_t>();
-            }
-        }
-
-        {
-            auto it = jNode.find("model");
-            if (it != jNode.end() && !it->is_null())
-            {
-                if (!it->is_string())
-                {
-                    errorOut = filePath + L": " + idLabel + L" field 'model' must be a string.";
-                    return false;
-                }
-                node.model = it->get<std::string>();
-            }
-        }
-
-        if (!ReadFloatArray(jNode, "position", node.position, 3, filePath, idLabel, errorOut))
-            return false;
-        if (!ReadFloatArray(jNode, "rotation", node.rotation, 4, filePath, idLabel, errorOut))
-            return false;
-
-        {
-            auto it = jNode.find("scale");
-            if (it != jNode.end())
-            {
-                if (!it->is_number() || !IsFiniteFloat(it->get<double>()) || it->get<double>() <= 0.0)
-                {
-                    errorOut = filePath + L": " + idLabel + L" field 'scale' must be a positive finite number.";
-                    return false;
-                }
-                node.scale = static_cast<float>(it->get<double>());
-            }
-        }
-
-        {
-            auto it = jNode.find("animation");
-            if (it != jNode.end() && !it->is_null())
-            {
-                if (!it->is_object())
-                {
-                    errorOut = filePath + L": " + idLabel + L" field 'animation' must be an object.";
-                    return false;
-                }
-                if (node.model.empty())
-                {
-                    errorOut = filePath + L": " + idLabel + L" specifies 'animation' without a 'model'.";
-                    return false;
-                }
-                auto clipIt = it->find("clip");
-                if (clipIt == it->end() || !clipIt->is_number_integer() || clipIt->get<int64_t>() < 0)
-                {
-                    errorOut = filePath + L": " + idLabel + L" field 'animation.clip' must be a non-negative integer.";
-                    return false;
-                }
-                node.animation.specified = true;
-                node.animation.clip = static_cast<uint32_t>(clipIt->get<int64_t>());
-
-                auto loopIt = it->find("loop");
-                if (loopIt != it->end())
-                {
-                    if (!loopIt->is_boolean())
-                    {
-                        errorOut = filePath + L": " + idLabel + L" field 'animation.loop' must be a boolean.";
-                        return false;
-                    }
-                    node.animation.loop = loopIt->get<bool>();
-                }
-            }
-        }
-
-        outDesc.nodes.push_back(std::move(node));
-    }
-
-    {
-        auto camIt = root.find("camera");
-        if (camIt != root.end() && !camIt->is_null())
-        {
-            if (!camIt->is_object())
-            {
-                errorOut = filePath + L": 'camera' must be an object.";
+                errorOut = sourceLabel + L": 'camera.eye' and 'camera.target' must be finite.";
                 return false;
             }
-            if (camIt->find("eye") == camIt->end() || camIt->find("target") == camIt->end())
-            {
-                errorOut = filePath + L": 'camera' must specify both 'eye' and 'target'.";
-                return false;
-            }
-            if (!ReadFloatArray(*camIt, "eye", outDesc.camera.eye, 3, filePath, L"camera", errorOut) ||
-                !ReadFloatArray(*camIt, "target", outDesc.camera.target, 3, filePath, L"camera", errorOut))
-            {
-                return false;
-            }
-            const double dx = double(outDesc.camera.target[0]) - outDesc.camera.eye[0];
-            const double dy = double(outDesc.camera.target[1]) - outDesc.camera.eye[1];
-            const double dz = double(outDesc.camera.target[2]) - outDesc.camera.eye[2];
+            const double dx = double(desc.camera.target[0]) - desc.camera.eye[0];
+            const double dy = double(desc.camera.target[1]) - desc.camera.eye[1];
+            const double dz = double(desc.camera.target[2]) - desc.camera.eye[2];
             if (dx * dx + dy * dy + dz * dz < 1e-12)
             {
-                errorOut = filePath + L": 'camera.eye' and 'camera.target' must be distinct.";
+                errorOut = sourceLabel + L": 'camera.eye' and 'camera.target' must be distinct.";
                 return false;
             }
-            outDesc.camera.specified = true;
         }
-    }
 
-    {
-        auto sunIt = root.find("sun");
-        if (sunIt != root.end() && !sunIt->is_null())
+        if (!IsFiniteVec3(desc.sun.direction) || !IsFiniteVec3(desc.sun.color))
         {
-            if (!sunIt->is_object())
-            {
-                errorOut = filePath + L": 'sun' must be an object.";
-                return false;
-            }
-            if (!ReadFloatArray(*sunIt, "direction", outDesc.sun.direction, 3, filePath, L"sun", errorOut) ||
-                !ReadFloatArray(*sunIt, "color", outDesc.sun.color, 3, filePath, L"sun", errorOut))
-            {
-                return false;
-            }
-            const double lenSq =
-                double(outDesc.sun.direction[0]) * outDesc.sun.direction[0] +
-                double(outDesc.sun.direction[1]) * outDesc.sun.direction[1] +
-                double(outDesc.sun.direction[2]) * outDesc.sun.direction[2];
-            if (lenSq < 1e-12)
-            {
-                errorOut = filePath + L": 'sun.direction' must be a non-zero vector.";
-                return false;
-            }
-            auto intIt = sunIt->find("intensity");
-            if (intIt != sunIt->end())
-            {
-                if (!intIt->is_number() || !IsFiniteFloat(intIt->get<double>()) || intIt->get<double>() < 0.0)
-                {
-                    errorOut = filePath + L": 'sun.intensity' must be a non-negative finite number.";
-                    return false;
-                }
-                outDesc.sun.intensity = static_cast<float>(intIt->get<double>());
-            }
-            outDesc.sun.specified = true;
+            errorOut = sourceLabel + L": 'sun.direction' and 'sun.color' must be finite.";
+            return false;
         }
-    }
-
-    {
-        auto envIt = root.find("environment");
-        if (envIt != root.end() && !envIt->is_null())
+        const double sunLenSq =
+            double(desc.sun.direction[0]) * desc.sun.direction[0] +
+            double(desc.sun.direction[1]) * desc.sun.direction[1] +
+            double(desc.sun.direction[2]) * desc.sun.direction[2];
+        if (!std::isfinite(sunLenSq) || sunLenSq < 1e-12)
         {
-            if (!envIt->is_object())
-            {
-                errorOut = filePath + L": 'environment' must be an object.";
-                return false;
-            }
-            auto diffIt = envIt->find("diffuse");
-            if (diffIt != envIt->end() && !diffIt->is_null())
-            {
-                if (!diffIt->is_string())
-                {
-                    errorOut = filePath + L": 'environment.diffuse' must be a string.";
-                    return false;
-                }
-                outDesc.environment.diffuse = diffIt->get<std::string>();
-            }
-            auto specIt = envIt->find("specular");
-            if (specIt != envIt->end() && !specIt->is_null())
-            {
-                if (!specIt->is_string())
-                {
-                    errorOut = filePath + L": 'environment.specular' must be a string.";
-                    return false;
-                }
-                outDesc.environment.specular = specIt->get<std::string>();
-            }
-            if (outDesc.environment.diffuse.empty() != outDesc.environment.specular.empty())
-            {
-                errorOut = filePath + L": 'environment.diffuse' and 'environment.specular' must be provided as a pair.";
-                return false;
-            }
-            auto biasIt = envIt->find("bias");
-            if (biasIt != envIt->end())
-            {
-                if (!biasIt->is_number() || !IsFiniteFloat(biasIt->get<double>()) || biasIt->get<double>() < 0.0)
-                {
-                    errorOut = filePath + L": 'environment.bias' must be a non-negative finite number.";
-                    return false;
-                }
-                outDesc.environment.bias = static_cast<float>(biasIt->get<double>());
-            }
-            outDesc.environment.specified = true;
+            errorOut = sourceLabel + L": 'sun.direction' must be a non-zero vector.";
+            return false;
         }
-    }
+        if (!std::isfinite(desc.sun.intensity) || desc.sun.intensity < 0.0f)
+        {
+            errorOut = sourceLabel + L": 'sun.intensity' must be a non-negative finite number.";
+            return false;
+        }
 
-    return true;
+        if (desc.environment.diffuse.empty() != desc.environment.specular.empty())
+        {
+            errorOut = sourceLabel + L": 'environment.diffuse' and 'environment.specular' must be provided as a pair.";
+            return false;
+        }
+        if (!std::isfinite(desc.environment.bias) || desc.environment.bias < 0.0f)
+        {
+            errorOut = sourceLabel + L": 'environment.bias' must be a non-negative finite number.";
+            return false;
+        }
+
+        return true;
     }
 }
 
@@ -488,14 +575,14 @@ bool SceneLoader::ReadDescription(const std::wstring& filePath, SceneDescription
 
     std::vector<uint32_t> order;
     std::vector<uint32_t> parents;
-    return ValidateAndOrderNodes(outDesc, filePath, order, parents, errorOut);
+    return ValidateDescription(outDesc, filePath, order, parents, errorOut);
 }
 
 bool SceneLoader::WriteDescription(const std::wstring& filePath, const SceneDescription& desc, std::wstring& errorOut)
 {
     std::vector<uint32_t> order;
     std::vector<uint32_t> parents;
-    if (!ValidateAndOrderNodes(desc, filePath, order, parents, errorOut))
+    if (!ValidateDescription(desc, filePath, order, parents, errorOut))
         return false;
 
     json root = json::object();
@@ -586,8 +673,7 @@ bool SceneLoader::Load(
     const std::wstring& sceneFilePath,
     ModelLoader& modelLoader,
     Scene& outScene,
-    std::wstring& errorOut,
-    const SceneCameraOverride* cameraOverride)
+    std::wstring& errorOut)
 {
     const std::wstring resolvedScenePath = NormalizePathString(sceneFilePath);
     SceneDescription desc;
@@ -597,18 +683,8 @@ bool SceneLoader::Load(
         return false;
     }
 
-    std::vector<uint32_t> order;
-    std::vector<uint32_t> parentRuntimeIndex;
-    if (!ValidateAndOrderNodes(desc, resolvedScenePath, order, parentRuntimeIndex, errorOut))
-    {
-        outScene.Clear();
-        return false;
-    }
-
     const std::wstring baseDirectory = Utility::GetBasePath(resolvedScenePath);
-    return BuildSceneValidated(
-        desc, order, parentRuntimeIndex, baseDirectory, resolvedScenePath,
-        modelLoader, outScene, errorOut, cameraOverride);
+    return BuildScene(desc, baseDirectory, resolvedScenePath, modelLoader, outScene, errorOut);
 }
 
 bool SceneLoader::BuildScene(
@@ -617,33 +693,14 @@ bool SceneLoader::BuildScene(
     const std::wstring& sourceLabel,
     ModelLoader& modelLoader,
     Scene& outScene,
-    std::wstring& errorOut,
-    const SceneCameraOverride* cameraOverride)
+    std::wstring& errorOut)
 {
     outScene.Clear();
 
     std::vector<uint32_t> order;
     std::vector<uint32_t> parentRuntimeIndex;
-    if (!ValidateAndOrderNodes(desc, sourceLabel, order, parentRuntimeIndex, errorOut))
+    if (!ValidateDescription(desc, sourceLabel, order, parentRuntimeIndex, errorOut))
         return false;
-
-    return BuildSceneValidated(
-        desc, order, parentRuntimeIndex, baseDirectory, sourceLabel,
-        modelLoader, outScene, errorOut, cameraOverride);
-}
-
-bool SceneLoader::BuildSceneValidated(
-    const SceneDescription& desc,
-    const std::vector<uint32_t>& order,
-    const std::vector<uint32_t>& parentRuntimeIndex,
-    const std::wstring& baseDirectory,
-    const std::wstring& sourceLabel,
-    ModelLoader& modelLoader,
-    Scene& outScene,
-    std::wstring& errorOut,
-    const SceneCameraOverride* cameraOverride)
-{
-    outScene.Clear();
 
     uint32_t instanceCount = 0;
     for (const SceneNodeDesc& node : desc.nodes)
@@ -743,17 +800,8 @@ bool SceneLoader::BuildSceneValidated(
         eye = target + Vector3(0.0f, radius * 0.25f, radius * 2.0f);
     }
 
-    if (cameraOverride != nullptr)
-    {
-        if (cameraOverride->hasEye)
-            eye = Vector3(cameraOverride->eye[0], cameraOverride->eye[1], cameraOverride->eye[2]);
-        if (cameraOverride->hasTarget)
-            target = Vector3(cameraOverride->target[0], cameraOverride->target[1], cameraOverride->target[2]);
-    }
-
+    outScene.m_InitialCameraTarget = target;
     outScene.m_Camera.SetEyeAtUp(eye, target, Vector3(kYUnitVector));
-
-    outScene.m_Camera.SetZRange(0.1f, Max(1000.0f, float(outScene.GetWorldBounds().GetRadius()) * 4.0f));
     outScene.UpdateCameraFarClip();
     outScene.m_Camera.Update();
     return true;

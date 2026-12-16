@@ -59,14 +59,6 @@ struct SceneDescription
     SceneEnvironmentDesc environment;
 };
 
-struct SceneCameraOverride
-{
-    bool hasEye = false;
-    float eye[3] = { 0.0f, 0.0f, 0.0f };
-    bool hasTarget = false;
-    float target[3] = { 0.0f, 0.0f, 0.0f };
-};
-
 // Reads and writes authored .scene.json descriptions and constructs fixed runtime
 // Scene objects while delegating all model loading/deduplication to ModelLoader.
 class SceneLoader
@@ -81,8 +73,7 @@ public:
         const std::wstring& sceneFilePath,
         ModelLoader& modelLoader,
         Scene& outScene,
-        std::wstring& errorOut,
-        const SceneCameraOverride* cameraOverride = nullptr);
+        std::wstring& errorOut);
 
     static bool BuildScene(
         const SceneDescription& desc,
@@ -90,18 +81,5 @@ public:
         const std::wstring& sourceLabel,
         ModelLoader& modelLoader,
         Scene& outScene,
-        std::wstring& errorOut,
-        const SceneCameraOverride* cameraOverride = nullptr);
-
-private:
-    static bool BuildSceneValidated(
-        const SceneDescription& desc,
-        const std::vector<uint32_t>& order,
-        const std::vector<uint32_t>& parentRuntimeIndex,
-        const std::wstring& baseDirectory,
-        const std::wstring& sourceLabel,
-        ModelLoader& modelLoader,
-        Scene& outScene,
-        std::wstring& errorOut,
-        const SceneCameraOverride* cameraOverride);
+        std::wstring& errorOut);
 };

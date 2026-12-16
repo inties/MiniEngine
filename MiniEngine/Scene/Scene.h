@@ -65,6 +65,7 @@ public:
 
     Math::Camera& GetActiveCamera() { return m_Camera; }
     const Math::Camera& GetActiveCamera() const { return m_Camera; }
+    const Math::Vector3& GetInitialCameraTarget() const { return m_InitialCameraTarget; }
 
     SceneDirectionalLight& GetSunLight() { return m_SunLight; }
     const SceneDirectionalLight& GetSunLight() const { return m_SunLight; }
@@ -91,6 +92,7 @@ private:
     uint32_t m_InstanceCount = 0;
 
     Math::Camera m_Camera;
+    Math::Vector3 m_InitialCameraTarget = Math::Vector3(Math::kZero);
     SceneDirectionalLight m_SunLight;
     SceneEnvironment m_Environment;
     Math::BoundingSphere m_WorldBounds = Math::BoundingSphere(Math::kZero);

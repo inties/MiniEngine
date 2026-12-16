@@ -21,6 +21,7 @@ void Scene::Clear()
     m_InstanceCount = 0;
     m_Nodes.clear();
     m_WorldBounds = BoundingSphere(kZero);
+    m_InitialCameraTarget = Vector3(kZero);
     m_Environment = SceneEnvironment{};
     m_SunLight = SceneDirectionalLight{};
 }
