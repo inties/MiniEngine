@@ -17,9 +17,9 @@
 #include "../Core/VectorMath.h"
 #include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
-#include "../Core/UploadBuffer.h"
 #include "../Core/TextureManager.h"
 #include <cstdint>
+#include <string>
 #include <vector>
 
 #include <d3d12.h>
@@ -27,11 +27,12 @@
 class GraphicsPSO;
 class RootSignature;
 class DescriptorHeap;
-class ShadowCamera;
-class ShadowBuffer;
+class Model;
+class ModelInstance;
 struct GlobalConstants;
 struct Mesh;
 struct Joint;
+struct ModelRenderInitData;
 
 namespace Renderer
 {
@@ -67,6 +68,25 @@ namespace Renderer
     void UpdateGlobalDescriptors(void);
     void DrawSkybox( GraphicsContext& gfxContext, const Camera& camera, const D3D12_VIEWPORT& viewport, const D3D12_RECT& scissor );
 
+    // Synchronous model GPU resource initializer bound into ModelLoader at startup.
+    bool InitializeModelResources(Model& model, const ModelRenderInitData& initData, std::wstring& errorOut);
+
+    // Per-instance GPU transform buffer preparation and per-frame upload.
+    void InitializeInstanceBuffers(const ModelInstance& instance);
+    void UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance);
+
+    class MeshSorter;
+
+    // Culls and submits visible meshes of a single model/instance into the active view sorter.
+    void SubmitModel(
+        MeshSorter& sorter,
+        const Model& model,
+        const GpuBuffer& meshConstants,
+        const Math::AffineTransform sphereTransforms[],
+        const Joint* skeleton);
+
+    void SubmitModelInstance(MeshSorter& sorter, const ModelInstance& instance);
+
     class MeshSorter
     {
     public:
@@ -92,7 +112,7 @@ namespace Renderer
 		void SetViewport( const D3D12_VIEWPORT& viewport ) { m_Viewport = viewport; }
 		void SetScissor( const D3D12_RECT& scissor ) { m_Scissor = scissor; }
 		void AddRenderTarget( ColorBuffer& RTV )
-		{ 
+		{
 			ASSERT(m_NumRTVs < 8);
 			m_RTV[m_NumRTVs++] = &RTV;
 		}

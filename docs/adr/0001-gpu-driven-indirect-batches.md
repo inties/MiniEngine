@@ -4,7 +4,7 @@
 
 ## 背景
 
-SceneViewer 复用 MiniEngine 的 Model 渲染模块。CPU 当前逐 Mesh 测试包围球，按阶段和距离排序，再绑定材质和几何状态并提交 Draw。一个 Mesh 可以含多条 Draw，整个模型实例也可以包含完整场景。
+`MiniEngine` 正式应用（`MiniEngine/Application/`、`MiniEngine/Scene/`、`MiniEngine/Rendering/`）使用 `SceneRenderer` 组织阶段，并由 `Renderer` 对各模型实例执行 CPU 逐 Mesh 包围球测试、统一距离排序、材质与几何状态绑定及逐 `Mesh::Draw` 提交。一个 Mesh 可以含多条 Draw，单个模型实例也可包含完整大型场景，同时场景现已支持多实例共享只读 `Model`。
 
 现有材质使用根 CBV、贴图描述符表和采样器描述符表。D3D12 间接命令可以改变选定的根参数及几何缓冲视图，但不能通过本次命令签名切换 PSO 和描述符表。因此，最小改造需要同时说明 GPU 的可见性工作和 CPU 仍然承担的状态批次提交。
 
@@ -33,7 +33,7 @@ SceneViewer 复用 MiniEngine 的 Model 渲染模块。CPU 当前逐 Mesh 测试
 
 实例、候选 Draw、模板、输出及计数需要额外 GPU 存储。原子追加不保证组内顺序，若选择状态优先且无组内排序，就会失去原先的不透明距离排序，必须评估深度和阴影成本以及共面内容的结果。
 
-材质地址和命令中的 GPU 地址只在原资源有效期内可用；资源替换需要等待旧使用结束并重新建立渲染器。此工作不改变 `.mini` 资产格式，也不迁移节点动画更新。
+材质地址和命令中的 GPU 地址只在原资源有效期内可用；资源替换需要等待旧使用结束并重新建立渲染器。此工作不改变 `.mini` 资产格式，也不迁移 CPU 节点动画求值；多实例扩展时直接引用 `Scene` 中各实例已有的 `Model` 与 `ModelInstance` 缓冲。
 
 ## 验证依据
 

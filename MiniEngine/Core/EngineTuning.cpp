@@ -481,11 +481,15 @@ DynamicEnumVar::DynamicEnumVar( const std::string& path, ActionCallback pfnCallb
 
 void DynamicEnumVar::DisplayValue( TextContext& Text ) const
 {
+    if (m_EnumCount <= 0 || m_Value < 0 || m_Value >= m_EnumCount)
+        return;
     Text.DrawString(m_EnumLabels[m_Value]);
 }
 
 std::string DynamicEnumVar::ToString( void ) const
 {
+    if (m_EnumCount <= 0 || m_Value < 0 || m_Value >= m_EnumCount)
+        return {};
     return Utility::WideStringToUTF8(m_EnumLabels[m_Value]);
 } 
 

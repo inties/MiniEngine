@@ -51,7 +51,7 @@ void PerformancePanel::Initialize()
 
     // Keep profiling output outside the executable/assets directories.
     if (!CommandLineArgs::GetString(L"profile-dir", m_CsvDirectory))
-        m_CsvDirectory = L"../../../../../../tmp/sceneviewer-profile";
+        m_CsvDirectory = L"../../../../../../tmp/miniengine-profile";
     wchar_t absolute[MAX_PATH];
     const DWORD length = GetFullPathNameW(m_CsvDirectory.c_str(), MAX_PATH, absolute, nullptr);
     if (length > 0 && length < MAX_PATH)
@@ -148,7 +148,7 @@ void PerformancePanel::StartRecording()
     SYSTEMTIME now;
     GetLocalTime(&now);
     wchar_t name[128];
-    swprintf_s(name, L"SceneViewer-%04u%02u%02u-%02u%02u%02u-%03u-%lu.csv",
+    swprintf_s(name, L"MiniEngine-%04u%02u%02u-%02u%02u%02u-%03u-%lu.csv",
         now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond, now.wMilliseconds, GetCurrentProcessId());
     m_CsvName = name;
     if (_wfopen_s(&m_Csv, (m_CsvDirectory + L"/" + m_CsvName).c_str(), L"wb") != 0)
@@ -300,7 +300,7 @@ void PerformancePanel::Render(GraphicsContext& context)
     text.Begin();
     text.SetTextSize(19);
     text.ResetCursor(1230, 40);
-    text.DrawString("SCENEVIEWER PERFORMANCE   F8: panel   F9: CSV\n");
+    text.DrawString("MINIENGINE PERFORMANCE    F8: panel   F9: CSV\n");
     text.DrawString("                     Now       Avg       P95      Peak\n");
     if (m_LastFrame != UINT64_MAX)
     {

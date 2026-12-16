@@ -12,151 +12,95 @@
 //
 
 #include "Model.h"
-#include "Renderer.h"
-#include "ConstantBuffers.h"
+
+#include <cstring>
 
 using namespace Math;
-using namespace Renderer;
 
 void Model::Destroy()
 {
     m_BoundingSphere = BoundingSphere(kZero);
+    m_BoundingBox = AxisAlignedBox(kZero);
     m_DataBuffer.Destroy();
     m_MaterialConstants.Destroy();
     m_NumNodes = 0;
     m_NumMeshes = 0;
+    m_NumAnimations = 0;
+    m_NumJoints = 0;
     m_MeshData = nullptr;
     m_SceneGraph = nullptr;
+    textures.clear();
+    m_KeyFrameData = nullptr;
+    m_CurveData = nullptr;
+    m_Animations = nullptr;
+    m_JointIndices = nullptr;
+    m_JointIBMs = nullptr;
 }
 
-void Model::Render(
-    MeshSorter& sorter,
-    const GpuBuffer& meshConstants,
-    const AffineTransform sphereTransforms[],
-    const Joint* skeleton ) const
+void ModelInstance::InitializeFromModel(std::shared_ptr<const Model> sourceModel)
 {
-    // Pointer to current mesh
-    const uint8_t* pMesh = m_MeshData.get();
+    m_Model = std::move(sourceModel);
+    m_Locator = UniformTransform(kIdentity);
+    m_GpuBuffers.Destroy();
 
-    const Frustum& frustum = sorter.GetViewFrustum();
-    const AffineTransform& viewMat = (const AffineTransform&)sorter.GetViewMatrix();
-
-    for (uint32_t i = 0; i < m_NumMeshes; ++i)
+    if (m_Model == nullptr)
     {
-        const Mesh& mesh = *(const Mesh*)pMesh;
-
-        const AffineTransform& sphereXform = sphereTransforms[mesh.meshCBV];
-        Scalar scaleXSqr = LengthSquare((Vector3)sphereXform.GetX());
-        Scalar scaleYSqr = LengthSquare((Vector3)sphereXform.GetY());
-        Scalar scaleZSqr = LengthSquare((Vector3)sphereXform.GetZ());
-        Scalar sphereScale = Sqrt(Max(Max(scaleXSqr, scaleYSqr), scaleZSqr));
-
-		BoundingSphere sphereLS((const XMFLOAT4*)mesh.bounds);
-		BoundingSphere sphereWS = BoundingSphere(sphereXform * sphereLS.GetCenter(), sphereScale * sphereLS.GetRadius());
-        BoundingSphere sphereVS = BoundingSphere(viewMat * sphereWS.GetCenter(), sphereWS.GetRadius());
-
-        if (frustum.IntersectSphere(sphereVS))
-        {
-            float distance = -sphereVS.GetCenter().GetZ() - sphereVS.GetRadius();
-            sorter.AddMesh(mesh, distance,
-                meshConstants.GetGpuVirtualAddress() + sizeof(MeshConstants) * mesh.meshCBV,
-                m_MaterialConstants.GetGpuVirtualAddress() + sizeof(MaterialConstants) * mesh.materialCBV,
-                m_DataBuffer.GetGpuVirtualAddress(), skeleton);
-        }
-
-        pMesh += sizeof(Mesh) + (mesh.numDraws - 1) * sizeof(Mesh::Draw);
-    }
-}
-
-void ModelInstance::Render(MeshSorter& sorter) const
-{
-    if (m_Model != nullptr)
-    {
-        //const Frustum& frustum = sorter.GetWorldFrustum();
-        m_Model->Render(sorter, m_MeshConstantsGPU, m_BoundingSphereTransforms.get(),
-            m_Skeleton.get());
-    }
-}
-
-ModelInstance::ModelInstance( std::shared_ptr<const Model> sourceModel )
-    : m_Model(sourceModel), m_Locator(kIdentity)
-{
-    static_assert((_alignof(MeshConstants) & 255) == 0, "CBVs need 256 byte alignment");
-    if (sourceModel == nullptr)
-    {
-        m_MeshConstantsCPU.Destroy();
-        m_MeshConstantsGPU.Destroy();
         m_BoundingSphereTransforms = nullptr;
         m_AnimGraph = nullptr;
         m_AnimState.clear();
         m_Skeleton = nullptr;
+        return;
+    }
+
+    if (m_Model->m_NumNodes > 0)
+    {
+        m_BoundingSphereTransforms.reset(new AffineTransform[m_Model->m_NumNodes]);
+        for (uint32_t i = 0; i < m_Model->m_NumNodes; ++i)
+            m_BoundingSphereTransforms[i] = AffineTransform(kIdentity);
     }
     else
     {
-        m_MeshConstantsCPU.Create(L"Mesh Constant Upload Buffer", sourceModel->m_NumNodes * sizeof(MeshConstants));
-        m_MeshConstantsGPU.Create(L"Mesh Constant GPU Buffer", sourceModel->m_NumNodes, sizeof(MeshConstants));
+        m_BoundingSphereTransforms = nullptr;
+    }
 
-        m_BoundingSphereTransforms.reset(new AffineTransform[sourceModel->m_NumNodes]);
-        m_Skeleton.reset(new Joint[sourceModel->m_NumJoints]);
+    if (m_Model->m_NumJoints > 0)
+        m_Skeleton.reset(new Joint[m_Model->m_NumJoints]);
+    else
+        m_Skeleton = nullptr;
 
-        if (sourceModel->m_NumAnimations > 0)
-        {
-            m_AnimGraph.reset(new GraphNode[sourceModel->m_NumNodes]);
-            std::memcpy(m_AnimGraph.get(), sourceModel->m_SceneGraph.get(), sourceModel->m_NumNodes * sizeof(GraphNode));
-            m_AnimState.resize(sourceModel->m_NumAnimations);
-        }
-        else
-        {
-            m_AnimGraph = nullptr;
-            m_AnimState.clear();
-        }
+    if (m_Model->m_NumAnimations > 0)
+    {
+        m_AnimGraph.reset(new GraphNode[m_Model->m_NumNodes]);
+        std::memcpy(m_AnimGraph.get(), m_Model->m_SceneGraph.get(), m_Model->m_NumNodes * sizeof(GraphNode));
+        m_AnimState.assign(m_Model->m_NumAnimations, AnimationState{});
+    }
+    else
+    {
+        m_AnimGraph = nullptr;
+        m_AnimState.clear();
     }
 }
 
-ModelInstance::ModelInstance( const ModelInstance& modelInstance )
+ModelInstance::ModelInstance(std::shared_ptr<const Model> sourceModel)
+    : m_Locator(kIdentity)
+{
+    InitializeFromModel(std::move(sourceModel));
+}
+
+ModelInstance::ModelInstance(const ModelInstance& modelInstance)
     : ModelInstance(modelInstance.m_Model)
 {
 }
 
-ModelInstance& ModelInstance::operator=( std::shared_ptr<const Model> sourceModel )
+ModelInstance& ModelInstance::operator=(std::shared_ptr<const Model> sourceModel)
 {
-    m_Model = sourceModel;
-    m_Locator = UniformTransform(kIdentity);
-    if (sourceModel == nullptr)
-    {
-        m_MeshConstantsCPU.Destroy();
-        m_MeshConstantsGPU.Destroy();
-        m_BoundingSphereTransforms = nullptr;
-        m_AnimGraph = nullptr;
-        m_AnimState.clear();
-        m_Skeleton = nullptr;
-    }
-    else
-    {
-        m_MeshConstantsCPU.Create(L"Mesh Constant Upload Buffer", sourceModel->m_NumNodes * sizeof(MeshConstants));
-        m_MeshConstantsGPU.Create(L"Mesh Constant GPU Buffer", sourceModel->m_NumNodes, sizeof(MeshConstants));
-
-        m_BoundingSphereTransforms.reset(new AffineTransform[sourceModel->m_NumNodes]);
-        m_Skeleton.reset(new Joint[sourceModel->m_NumJoints]);
-
-        if (sourceModel->m_NumAnimations > 0)
-        {
-            m_AnimGraph.reset(new GraphNode[sourceModel->m_NumNodes]);
-            std::memcpy(m_AnimGraph.get(), sourceModel->m_SceneGraph.get(), sourceModel->m_NumNodes * sizeof(GraphNode));
-            m_AnimState.resize(sourceModel->m_NumAnimations);
-        }
-        else
-        {
-            m_AnimGraph = nullptr;
-            m_AnimState.clear();
-        }
-    }
+    InitializeFromModel(std::move(sourceModel));
     return *this;
 }
 
-void ModelInstance::Update(GraphicsContext& gfxContext, float deltaTime)
+void ModelInstance::EvaluatePose()
 {
-    if (m_Model == nullptr)
+    if (m_Model == nullptr || m_Model->m_NumNodes == 0)
         return;
 
     static const size_t kMaxStackDepth = 32;
@@ -165,12 +109,8 @@ void ModelInstance::Update(GraphicsContext& gfxContext, float deltaTime)
     Matrix4 matrixStack[kMaxStackDepth];
     Matrix4 ParentMatrix = Matrix4((AffineTransform)m_Locator);
 
-    MeshConstants* cb = (MeshConstants*)m_MeshConstantsCPU.Map();
-
     if (m_AnimGraph)
     {
-        UpdateAnimations(deltaTime);
-
         for (uint32_t i = 0; i < m_Model->m_NumNodes; ++i)
         {
             GraphNode& node = m_AnimGraph[i];
@@ -186,33 +126,21 @@ void ModelInstance::Update(GraphicsContext& gfxContext, float deltaTime)
 
     const GraphNode* sceneGraph = m_AnimGraph ? m_AnimGraph.get() : m_Model->m_SceneGraph.get();
 
-    // Traverse the scene graph in depth first order.  This is the same as linear order
-    // for how the nodes are stored in memory.  Uses a matrix stack instead of recursion.
+    // Traverse the scene graph in depth-first order without recursion.
     for (const GraphNode* Node = sceneGraph; ; ++Node)
     {
         Matrix4 xform = Node->xform;
         if (!Node->skeletonRoot)
             xform = ParentMatrix * xform;
 
-        // Concatenate the transform with the parent's matrix and update the matrix list
-        {
-            // Scoped so that I don't forget that I'm pointing to write-combined memory and
-            // should not read from it.
-            MeshConstants& cbv = cb[Node->matrixIdx];
-            cbv.World = xform;
-            cbv.WorldIT = InverseTranspose(xform.Get3x3());
+        m_BoundingSphereTransforms[Node->matrixIdx] = AffineTransform(
+            (Vector3)xform.GetX(),
+            (Vector3)xform.GetY(),
+            (Vector3)xform.GetZ(),
+            (Vector3)xform.GetW());
 
-            m_BoundingSphereTransforms[Node->matrixIdx] = AffineTransform(
-                (Vector3)xform.GetX(),
-                (Vector3)xform.GetY(),
-                (Vector3)xform.GetZ(),
-                (Vector3)xform.GetW());
-       }
-
-        // If the next node will be a descendent, replace the parent matrix with our new matrix
         if (Node->hasChildren)
         {
-            // ...but if we have siblings, make sure to backup our current parent matrix on the stack
             if (Node->hasSibling)
             {
                 ASSERT(stackIdx < kMaxStackDepth, "Overflowed the matrix stack");
@@ -222,8 +150,6 @@ void ModelInstance::Update(GraphicsContext& gfxContext, float deltaTime)
         }
         else if (!Node->hasSibling)
         {
-            // There are no more siblings.  If the stack is empty, we are done.  Otherwise, pop
-            // a matrix off the stack and continue.
             if (stackIdx == 0)
                 break;
 
@@ -231,22 +157,29 @@ void ModelInstance::Update(GraphicsContext& gfxContext, float deltaTime)
         }
     }
 
-    // Update skeletal joints
+    // Derive skeletal skin matrices from the CPU node world transforms instead of
+    // reading back from write-combined upload memory.
     for (uint32_t i = 0; i < m_Model->m_NumJoints; ++i)
     {
         Joint& joint = m_Skeleton[i];
-        joint.posXform = cb[m_Model->m_JointIndices[i]].World * m_Model->m_JointIBMs[i];
+        const Matrix4 jointWorld(m_BoundingSphereTransforms[m_Model->m_JointIndices[i]]);
+        joint.posXform = jointWorld * m_Model->m_JointIBMs[i];
         joint.nrmXform = InverseTranspose(joint.posXform.Get3x3());
     }
-
-    m_MeshConstantsCPU.Unmap();
-
-    gfxContext.TransitionResource(m_MeshConstantsGPU, D3D12_RESOURCE_STATE_COPY_DEST, true);
-    gfxContext.GetCommandList()->CopyBufferRegion(m_MeshConstantsGPU.GetResource(), 0, m_MeshConstantsCPU.GetResource(), 0, m_MeshConstantsCPU.GetBufferSize());
-    gfxContext.TransitionResource(m_MeshConstantsGPU, D3D12_RESOURCE_STATE_GENERIC_READ);
 }
 
-void ModelInstance::Resize( float newRadius )
+void ModelInstance::UpdatePose(float deltaTime)
+{
+    if (m_Model == nullptr)
+        return;
+
+    if (m_AnimGraph)
+        UpdateAnimations(deltaTime);
+
+    EvaluatePose();
+}
+
+void ModelInstance::Resize(float newRadius)
 {
     if (m_Model == nullptr)
         return;

@@ -12,15 +12,15 @@
 //
 
 #include "Renderer.h"
-#include "Model.h"
-#include "TextureManager.h"
-#include "ConstantBuffers.h"
-#include "LightManager.h"
+#include "../Model/Model.h"
+#include "../Model/ModelLoader.h"
+#include "../Model/ConstantBuffers.h"
+#include "../Model/LightManager.h"
+#include "../Model/TextureConvert.h"
 #include "../Core/RootSignature.h"
 #include "../Core/PipelineState.h"
 #include "../Core/GraphicsCommon.h"
 #include "../Core/BufferManager.h"
-#include "../Core/ShadowCamera.h"
 
 #include "CompiledShaders/DefaultVS.h"
 #include "CompiledShaders/DefaultSkinVS.h"
@@ -42,6 +42,10 @@
 #include "CompiledShaders/SkyboxVS.h"
 #include "CompiledShaders/SkyboxPS.h"
 
+#include <cstring>
+#include <unordered_map>
+#include <unordered_set>
+
 #pragma warning(disable:4319) // '~': zero extending 'uint32_t' to 'uint64_t' of greater size
 
 using namespace Math;
@@ -57,19 +61,31 @@ namespace Renderer
     DescriptorHeap s_TextureHeap;
     DescriptorHeap s_SamplerHeap;
     std::vector<GraphicsPSO> sm_PSOs;
+    std::unordered_map<uint32_t, uint32_t> s_SamplerPermutations;
 
     TextureRef s_RadianceCubeMap;
     TextureRef s_IrradianceCubeMap;
-    float s_SpecularIBLRange;
-    float s_SpecularIBLBias;
-    uint32_t g_SSAOFullScreenID;
-    uint32_t g_ShadowBufferID;
+    float s_SpecularIBLRange = 0.0f;
+    float s_SpecularIBLBias = 0.0f;
+    uint32_t g_SSAOFullScreenID = 0;
+    uint32_t g_ShadowBufferID = 0;
 
     RootSignature m_RootSig;
     GraphicsPSO m_SkyboxPSO(L"Renderer: Skybox PSO");
     GraphicsPSO m_DefaultPSO(L"Renderer: Default PSO"); // Not finalized.  Used as a template.
 
     DescriptorHandle m_CommonTextures;
+}
+
+namespace
+{
+    D3D12_CPU_DESCRIPTOR_HANDLE GetMaterialSampler(uint32_t addressModes)
+    {
+        SamplerDesc samplerDesc;
+        samplerDesc.AddressU = D3D12_TEXTURE_ADDRESS_MODE(addressModes & 0x3);
+        samplerDesc.AddressV = D3D12_TEXTURE_ADDRESS_MODE(addressModes >> 2);
+        return samplerDesc.CreateDescriptor();
+    }
 }
 
 void Renderer::Initialize(void)
@@ -267,7 +283,6 @@ void Renderer::UpdateGlobalDescriptors(void)
 
     g_SSAOFullScreenID = g_SSAOFullScreen.GetVersionID();
     g_ShadowBufferID = g_ShadowBuffer.GetVersionID();
-
 }
 
 void Renderer::SetIBLTextures(TextureRef diffuseIBL, TextureRef specularIBL)
@@ -276,6 +291,9 @@ void Renderer::SetIBLTextures(TextureRef diffuseIBL, TextureRef specularIBL)
     s_IrradianceCubeMap = diffuseIBL;
 
     s_SpecularIBLRange = 0.0f;
+    if (!s_Initialized)
+        return;
+
     if (s_RadianceCubeMap.IsValid())
     {
         ID3D12Resource* texRes = const_cast<ID3D12Resource*>(s_RadianceCubeMap.Get()->GetResource());
@@ -303,11 +321,280 @@ void Renderer::SetIBLBias(float LODBias)
 
 void Renderer::Shutdown(void)
 {
+    if (!s_Initialized)
+        return;
+
     s_RadianceCubeMap = nullptr;
     s_IrradianceCubeMap = nullptr;
+    s_SamplerPermutations.clear();
+    sm_PSOs.clear();
+    Lighting::Shutdown();
     TextureManager::Shutdown();
     s_TextureHeap.Destroy();
     s_SamplerHeap.Destroy();
+    s_Initialized = false;
+}
+
+bool Renderer::InitializeModelResources(Model& model, const ModelRenderInitData& initData, std::wstring& errorOut)
+{
+    static_assert((_alignof(MaterialConstants) & 255) == 0, "CBVs need 256 byte alignment");
+
+    if (!s_Initialized)
+    {
+        errorOut = L"Renderer is not initialized.";
+        return false;
+    }
+
+    if (initData.numMaterials > 0 && !s_TextureHeap.HasAvailableSpace(initData.numMaterials * kNumTextures))
+    {
+        errorOut = L"Texture descriptor heap capacity (4096) exceeded.";
+        return false;
+    }
+
+    // Validate indices and count new sampler descriptor tables before mutating shared heaps.
+    std::unordered_set<uint32_t> pendingSamplers;
+    for (uint32_t matIdx = 0; matIdx < initData.numMaterials; ++matIdx)
+    {
+        const MaterialTextureData& srcMat = initData.materialTextures[matIdx];
+        for (uint32_t j = 0; j < kNumTextures; ++j)
+        {
+            if (srcMat.stringIdx[j] != 0xFFFF && srcMat.stringIdx[j] >= initData.numTextures)
+            {
+                errorOut = L"Material texture index out of range.";
+                return false;
+            }
+        }
+        if (s_SamplerPermutations.find(srcMat.addressModes) == s_SamplerPermutations.end())
+            pendingSamplers.insert(srcMat.addressModes);
+    }
+
+    if (!pendingSamplers.empty() && !s_SamplerHeap.HasAvailableSpace(static_cast<uint32_t>(pendingSamplers.size()) * kNumTextures))
+    {
+        errorOut = L"Sampler descriptor heap capacity (2048) exceeded.";
+        return false;
+    }
+
+    bool validMeshMaterials = true;
+    model.ForEachMesh([&](const Mesh& mesh)
+    {
+        if (mesh.materialCBV >= initData.numMaterials)
+            validMeshMaterials = false;
+    });
+    if (!validMeshMaterials)
+    {
+        errorOut = L"Mesh material index out of range.";
+        return false;
+    }
+
+    if (initData.geometrySize > 0)
+    {
+        if (initData.geometryUpload == nullptr ||
+            initData.geometryUpload->GetResource() == nullptr ||
+            initData.geometryUpload->GetBufferSize() < initData.geometrySize)
+        {
+            errorOut = L"Missing or undersized geometry upload buffer.";
+            return false;
+        }
+        model.m_DataBuffer.Create(L"Model Data", initData.geometrySize, 1, *initData.geometryUpload);
+    }
+
+    if (initData.numMaterials > 0)
+    {
+        UploadBuffer materialUpload;
+        materialUpload.Create(L"Material Constant Upload", initData.numMaterials * sizeof(MaterialConstants));
+        MaterialConstants* materialCBV = reinterpret_cast<MaterialConstants*>(materialUpload.Map());
+        for (uint32_t i = 0; i < initData.numMaterials; ++i)
+        {
+            std::memcpy(materialCBV + i, initData.materialConstants + i, sizeof(MaterialConstantData));
+        }
+        materialUpload.Unmap();
+        model.m_MaterialConstants.Create(L"Material Constants", initData.numMaterials, sizeof(MaterialConstants), materialUpload);
+    }
+
+    model.textures.resize(initData.numTextures);
+    for (uint32_t ti = 0; ti < initData.numTextures; ++ti)
+    {
+        std::wstring originalFile = initData.basePath + initData.textureNames[ti];
+        CompileTextureOnDemand(originalFile, initData.textureOptions[ti]);
+
+        std::wstring ddsFile = Utility::RemoveExtension(originalFile) + L".dds";
+        model.textures[ti] = TextureManager::LoadDDSFromFile(ddsFile);
+    }
+
+    std::vector<uint32_t> tableOffsets(initData.numMaterials);
+    for (uint32_t matIdx = 0; matIdx < initData.numMaterials; ++matIdx)
+    {
+        const MaterialTextureData& srcMat = initData.materialTextures[matIdx];
+
+        DescriptorHandle TextureHandles = s_TextureHeap.Alloc(kNumTextures);
+        uint32_t SRVDescriptorTable = s_TextureHeap.GetOffsetOfHandle(TextureHandles);
+
+        uint32_t DestCount = kNumTextures;
+        uint32_t SourceCounts[kNumTextures] = { 1, 1, 1, 1, 1 };
+
+        D3D12_CPU_DESCRIPTOR_HANDLE DefaultTextures[kNumTextures] =
+        {
+            GetDefaultTexture(kWhiteOpaque2D),
+            GetDefaultTexture(kWhiteOpaque2D),
+            GetDefaultTexture(kWhiteOpaque2D),
+            GetDefaultTexture(kBlackTransparent2D),
+            GetDefaultTexture(kDefaultNormalMap)
+        };
+
+        D3D12_CPU_DESCRIPTOR_HANDLE SourceTextures[kNumTextures];
+        for (uint32_t j = 0; j < kNumTextures; ++j)
+        {
+            if (srcMat.stringIdx[j] == 0xFFFF)
+                SourceTextures[j] = DefaultTextures[j];
+            else
+                SourceTextures[j] = model.textures[srcMat.stringIdx[j]].GetSRV();
+        }
+
+        g_Device->CopyDescriptors(1, &TextureHandles, &DestCount,
+            DestCount, SourceTextures, SourceCounts, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+
+        uint32_t addressModes = srcMat.addressModes;
+        auto samplerMapLookup = s_SamplerPermutations.find(addressModes);
+        if (samplerMapLookup == s_SamplerPermutations.end())
+        {
+            DescriptorHandle SamplerHandles = s_SamplerHeap.Alloc(kNumTextures);
+            uint32_t SamplerDescriptorTable = s_SamplerHeap.GetOffsetOfHandle(SamplerHandles);
+            s_SamplerPermutations[addressModes] = SamplerDescriptorTable;
+            tableOffsets[matIdx] = SRVDescriptorTable | (SamplerDescriptorTable << 16);
+
+            D3D12_CPU_DESCRIPTOR_HANDLE SourceSamplers[kNumTextures];
+            uint32_t modes = addressModes;
+            for (uint32_t j = 0; j < kNumTextures; ++j)
+            {
+                SourceSamplers[j] = GetMaterialSampler(modes & 0xF);
+                modes >>= 4;
+            }
+            g_Device->CopyDescriptors(1, &SamplerHandles, &DestCount,
+                DestCount, SourceSamplers, SourceCounts, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
+        }
+        else
+        {
+            tableOffsets[matIdx] = SRVDescriptorTable | (samplerMapLookup->second << 16);
+        }
+    }
+
+    model.ForEachMesh([&](Mesh& mesh)
+    {
+        const uint32_t offsetPair = tableOffsets[mesh.materialCBV];
+        mesh.srvTable = offsetPair & 0xFFFF;
+        mesh.samplerTable = offsetPair >> 16;
+        mesh.pso = GetPSO(mesh.psoFlags);
+    });
+
+    return true;
+}
+
+void Renderer::InitializeInstanceBuffers(const ModelInstance& instance)
+{
+    static_assert((_alignof(MeshConstants) & 255) == 0, "CBVs need 256 byte alignment");
+
+    const Model* model = instance.GetModel();
+    if (model == nullptr || model->m_NumNodes == 0)
+        return;
+
+    auto& buffers = instance.GetGpuTransformBuffers();
+    const size_t requiredBytes = static_cast<size_t>(model->m_NumNodes) * sizeof(MeshConstants);
+    if (buffers.meshConstantsGPU.GetResource() != nullptr &&
+        buffers.meshConstantsCPU.GetBufferSize() == requiredBytes)
+    {
+        return;
+    }
+
+    buffers.meshConstantsCPU.Create(L"Mesh Constant Upload Buffer", requiredBytes);
+    buffers.meshConstantsGPU.Create(L"Mesh Constant GPU Buffer", model->m_NumNodes, sizeof(MeshConstants));
+}
+
+void Renderer::UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance)
+{
+    const Model* model = instance.GetModel();
+    if (model == nullptr || model->m_NumNodes == 0)
+        return;
+
+    auto& buffers = instance.GetGpuTransformBuffers();
+    ASSERT(buffers.meshConstantsGPU.GetResource() != nullptr,
+        "ModelInstance GPU transform buffers must be initialized before upload.");
+    if (buffers.meshConstantsGPU.GetResource() == nullptr)
+        return;
+
+    const AffineTransform* nodeWorlds = instance.GetNodeWorldTransforms();
+    ASSERT(nodeWorlds != nullptr);
+
+    MeshConstants* cb = reinterpret_cast<MeshConstants*>(buffers.meshConstantsCPU.Map());
+    const uint32_t numNodes = model->m_NumNodes;
+    for (uint32_t i = 0; i < numNodes; ++i)
+    {
+        const Matrix4 world(nodeWorlds[i]);
+        cb[i].World = world;
+        cb[i].WorldIT = InverseTranspose(world.Get3x3());
+    }
+    buffers.meshConstantsCPU.Unmap();
+
+    gfxContext.TransitionResource(buffers.meshConstantsGPU, D3D12_RESOURCE_STATE_COPY_DEST, true);
+    gfxContext.GetCommandList()->CopyBufferRegion(
+        buffers.meshConstantsGPU.GetResource(), 0,
+        buffers.meshConstantsCPU.GetResource(), 0,
+        buffers.meshConstantsCPU.GetBufferSize());
+    gfxContext.TransitionResource(buffers.meshConstantsGPU, D3D12_RESOURCE_STATE_GENERIC_READ);
+}
+
+void Renderer::SubmitModel(
+    MeshSorter& sorter,
+    const Model& model,
+    const GpuBuffer& meshConstants,
+    const AffineTransform sphereTransforms[],
+    const Joint* skeleton)
+{
+    if (model.m_NumMeshes == 0 || sphereTransforms == nullptr)
+        return;
+
+    const Frustum& frustum = sorter.GetViewFrustum();
+    const AffineTransform& viewMat = (const AffineTransform&)sorter.GetViewMatrix();
+    const D3D12_GPU_VIRTUAL_ADDRESS meshConstantsBase = meshConstants.GetGpuVirtualAddress();
+    const D3D12_GPU_VIRTUAL_ADDRESS materialConstantsBase = model.m_MaterialConstants.GetGpuVirtualAddress();
+    const D3D12_GPU_VIRTUAL_ADDRESS dataBufferBase = model.m_DataBuffer.GetGpuVirtualAddress();
+
+    model.ForEachMesh([&](const Mesh& mesh)
+    {
+        const AffineTransform& sphereXform = sphereTransforms[mesh.meshCBV];
+        Scalar scaleXSqr = LengthSquare((Vector3)sphereXform.GetX());
+        Scalar scaleYSqr = LengthSquare((Vector3)sphereXform.GetY());
+        Scalar scaleZSqr = LengthSquare((Vector3)sphereXform.GetZ());
+        Scalar sphereScale = Sqrt(Max(Max(scaleXSqr, scaleYSqr), scaleZSqr));
+
+        BoundingSphere sphereLS((const XMFLOAT4*)mesh.bounds);
+        BoundingSphere sphereWS = BoundingSphere(sphereXform * sphereLS.GetCenter(), sphereScale * sphereLS.GetRadius());
+        BoundingSphere sphereVS = BoundingSphere(viewMat * sphereWS.GetCenter(), sphereWS.GetRadius());
+
+        if (frustum.IntersectSphere(sphereVS))
+        {
+            float distance = -sphereVS.GetCenter().GetZ() - sphereVS.GetRadius();
+            sorter.AddMesh(
+                mesh,
+                distance,
+                meshConstantsBase + sizeof(MeshConstants) * mesh.meshCBV,
+                materialConstantsBase + sizeof(MaterialConstants) * mesh.materialCBV,
+                dataBufferBase,
+                skeleton);
+        }
+    });
+}
+
+void Renderer::SubmitModelInstance(MeshSorter& sorter, const ModelInstance& instance)
+{
+    if (instance.IsNull())
+        return;
+
+    SubmitModel(
+        sorter,
+        *instance.GetModel(),
+        instance.GetMeshConstantsBuffer(),
+        instance.GetNodeWorldTransforms(),
+        instance.GetSkeleton());
 }
 
 uint8_t Renderer::GetPSO(uint16_t psoFlags)
@@ -475,6 +762,8 @@ void MeshSorter::AddMesh( const Mesh& mesh, float distance,
     D3D12_GPU_VIRTUAL_ADDRESS bufferPtr,
     const Joint* skeleton)
 {
+    ASSERT(m_SortObjects.size() <= 0xFFFF, "MeshSorter 16-bit SortKey.objectIdx capacity (65536) exceeded");
+
     SortKey key;
     key.value = m_SortObjects.size();
 

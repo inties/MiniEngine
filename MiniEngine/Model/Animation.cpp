@@ -89,6 +89,9 @@ static inline void Slerp(float* Dest, const void* Key1, const void* Key2, float 
 }
 void ModelInstance::UpdateAnimations(float deltaTime)
 {
+    if (m_Model == nullptr || m_AnimGraph == nullptr)
+        return;
+
     uint32_t NumAnimations = m_Model->m_NumAnimations;
     GraphNode* animGraph = m_AnimGraph.get();
 

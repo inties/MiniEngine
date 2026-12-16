@@ -13,7 +13,7 @@ metadata:
 
 ## Why
 
-这是用户明确选择的开发范围。MiniEngine 的构建配置引用仓库根目录的 NuGet 包和 vcpkg 配置，SceneViewer 也使用仓库中的 Bistro 资源；保留结构可维持这些相对路径。
+这是用户明确选择的开发范围。MiniEngine 的构建配置引用仓库根目录的 NuGet 包和 vcpkg 配置，正式应用 `MiniEngine/Application/` 也通过 `Assets/Scenes/` 和 `Assets/Bistro/` 引用仓库资源；保留结构可维持这些相对路径。
 
 ## How to apply
 

@@ -37,4 +37,4 @@ python Assets/Bistro/prepare.py
 `prepared/` 和 `tmp/bistro/textures/` 再重新转换。不要只删除源资源，
 因为适配版仍引用源目录中的几何和动画。
 
-启动入口为 [SceneViewer/LaunchBistro.ps1](../../MiniEngine/SceneViewer/LaunchBistro.ps1)。
+默认场景描述位于 [Assets/Scenes/Bistro.scene.json](../Scenes/Bistro.scene.json)，启动入口为 [Application/LaunchBistro.ps1](../../MiniEngine/Application/LaunchBistro.ps1)。

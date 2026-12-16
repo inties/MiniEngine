@@ -15,7 +15,6 @@
 //
 
 #include "ModelLoader.h"
-#include "Renderer.h"
 #include "glTF.h"
 #include "TextureConvert.h"
 #include "MeshConvert.h"

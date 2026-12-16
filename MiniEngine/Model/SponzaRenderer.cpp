@@ -23,7 +23,7 @@
 #include "ShadowCamera.h"
 #include "ParticleEffects.h"
 #include "SponzaRenderer.h"
-#include "Renderer.h"
+#include "../Rendering/Renderer.h"
 
 // From Model
 #include "ModelH3D.h"

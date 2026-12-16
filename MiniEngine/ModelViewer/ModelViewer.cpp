@@ -169,8 +169,11 @@ void ModelViewer::Startup( void )
 #ifdef LEGACY_RENDERER
         Sponza::Startup(m_Camera);
 #else
-        m_ModelInst = Renderer::LoadModel(L"Sponza/PBR/sponza2.gltf", forceRebuild);
+        ModelLoader modelLoader(Renderer::InitializeModelResources, forceRebuild);
+        m_ModelInst = modelLoader.Load(L"Sponza/PBR/sponza2.gltf");
         m_ModelInst.Resize(100.0f * m_ModelInst.GetRadius());
+        m_ModelInst.UpdatePose(0.0f);
+        Renderer::InitializeInstanceBuffers(m_ModelInst);
         OrientedBox obb = m_ModelInst.GetBoundingBox();
         float modelRadius = Length(obb.GetDimensions()) * 0.5f;
         const Vector3 eye = obb.GetCenter() + Vector3(modelRadius * 0.5f, 0.0f, 0.0f);
@@ -179,9 +182,12 @@ void ModelViewer::Startup( void )
     }
     else
     {
-        m_ModelInst = Renderer::LoadModel(gltfFileName, forceRebuild);
+        ModelLoader modelLoader(Renderer::InitializeModelResources, forceRebuild);
+        m_ModelInst = modelLoader.Load(gltfFileName);
         m_ModelInst.LoopAllAnimations();
         m_ModelInst.Resize(10.0f);
+        m_ModelInst.UpdatePose(0.0f);
+        Renderer::InitializeInstanceBuffers(m_ModelInst);
 
         MotionBlur::Enable = false;
     }
@@ -222,11 +228,7 @@ void ModelViewer::Update( float deltaT )
 
     m_CameraController->Update(deltaT);
 
-    GraphicsContext& gfxContext = GraphicsContext::Begin(L"Scene Update");
-
-    m_ModelInst.Update(gfxContext, deltaT);
-
-    gfxContext.Finish();
+    m_ModelInst.UpdatePose(deltaT);
 
     // We use viewport offsets to jitter sample positions from frame to frame (for TAA.)
     // D3D has a design quirk with fractional offsets such that the implicit scissor
@@ -267,6 +269,8 @@ void ModelViewer::RenderScene( void )
     }
     else
     {
+        Renderer::UploadModelInstance(gfxContext, m_ModelInst);
+
         // Update global constants
         float costheta = cosf(g_SunOrientation);
         float sintheta = sinf(g_SunOrientation);
@@ -297,7 +301,7 @@ void ModelViewer::RenderScene( void )
 		sorter.SetDepthStencilTarget(g_SceneDepthBuffer);
 		sorter.AddRenderTarget(g_SceneColorBuffer);
 
-        m_ModelInst.Render(sorter);
+        Renderer::SubmitModelInstance(sorter, m_ModelInst);
 
         sorter.Sort();
 
@@ -319,7 +323,7 @@ void ModelViewer::RenderScene( void )
 				shadowSorter.SetCamera(m_SunShadowCamera);
 				shadowSorter.SetDepthStencilTarget(g_ShadowBuffer);
 
-                m_ModelInst.Render(shadowSorter);
+                Renderer::SubmitModelInstance(shadowSorter, m_ModelInst);
 
                 shadowSorter.Sort();
                 shadowSorter.RenderMeshes(MeshSorter::kZPass, gfxContext, globals);

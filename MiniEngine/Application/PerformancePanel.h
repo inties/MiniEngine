@@ -9,7 +9,7 @@
 
 class GraphicsContext;
 
-// SceneViewer owns the UI and recording policy; Core supplies frame-aligned timings.
+// EngineApp owns the UI and recording policy; Core supplies frame-aligned timings.
 class PerformancePanel
 {
 public:

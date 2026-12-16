@@ -9,7 +9,7 @@ namespace Math
     class Camera;
 }
 
-// Owns SceneViewer's GM registry, server, and enabled GM feature modules.
+// Owns MiniEngine's GM registry, server, and enabled GM feature modules.
 class SceneGM
 {
 public:

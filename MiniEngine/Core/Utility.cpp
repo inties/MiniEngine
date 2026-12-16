@@ -172,17 +172,33 @@ void SIMDMemFill( void* __restrict _Dest, DirectX::XMVECTOR FillVector, size_t N
 
 std::wstring Utility::UTF8ToWideString( const std::string& str )
 {
-    wchar_t wstr[MAX_PATH];
-    if ( !MultiByteToWideChar(CP_ACP, MB_PRECOMPOSED, str.c_str(), -1, wstr, MAX_PATH) )
-        wstr[0] = L'\0';
+    if (str.empty())
+        return {};
+
+    const int length = MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()), nullptr, 0);
+    if (length <= 0)
+        return {};
+
+    std::wstring wstr(static_cast<size_t>(length), L'\0');
+    if (MultiByteToWideChar(CP_UTF8, 0, str.data(), static_cast<int>(str.size()), &wstr[0], length) != length)
+        return {};
+
     return wstr;
 }
 
 std::string Utility::WideStringToUTF8( const std::wstring& wstr )
 {
-    char str[MAX_PATH];
-    if ( !WideCharToMultiByte(CP_ACP, MB_PRECOMPOSED, wstr.c_str(), -1, str, MAX_PATH, nullptr, nullptr) )
-        str[0] = L'\0';
+    if (wstr.empty())
+        return {};
+
+    const int length = WideCharToMultiByte(CP_UTF8, 0, wstr.data(), static_cast<int>(wstr.size()), nullptr, 0, nullptr, nullptr);
+    if (length <= 0)
+        return {};
+
+    std::string str(static_cast<size_t>(length), '\0');
+    if (WideCharToMultiByte(CP_UTF8, 0, wstr.data(), static_cast<int>(wstr.size()), &str[0], length, nullptr, nullptr) != length)
+        return {};
+
     return str;
 }
 
