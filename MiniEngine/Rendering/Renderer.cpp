@@ -319,6 +319,11 @@ void Renderer::SetIBLBias(float LODBias)
     s_SpecularIBLBias = Min(LODBias, s_SpecularIBLRange);
 }
 
+float Renderer::GetIBLBias(void)
+{
+    return s_SpecularIBLBias;
+}
+
 void Renderer::Shutdown(void)
 {
     if (!s_Initialized)
