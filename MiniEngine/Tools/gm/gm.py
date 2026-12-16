@@ -316,18 +316,19 @@ def render_result(outcome, json_output=False):
     return 0 if reply["ok"] else 1
 
 
-def run_cli_argv(client, argv):
+def run_cli_argv(client, argv, default_pid=None):
     json_output = False
     try:
         options, remaining = global_parser().parse_known_args(argv)
         json_output = options.json
-        outcome = client.execute(remaining, pid=options.pid)
+        pid = options.pid if options.pid is not None else default_pid
+        outcome = client.execute(remaining, pid=pid)
     except GMError as error:
         outcome = ExecutionResult({"ok": False, "error": str(error)})
     return render_result(outcome, json_output=json_output)
 
 
-def interactive(client):
+def interactive(client, default_pid=None):
     try:
         from prompt_toolkit import PromptSession
         from prompt_toolkit.completion import Completer, Completion
@@ -337,6 +338,11 @@ def interactive(client):
             file=sys.stderr,
         )
         return 1
+
+    if default_pid is not None:
+        outcome = client.execute(["wait", "--timeout", "60"], pid=default_pid)
+        if not outcome.reply["ok"]:
+            return render_result(outcome)
 
     class GMCompleter(Completer):
         def get_completions(self, document, complete_event):
@@ -351,7 +357,8 @@ def interactive(client):
             except GMError:
                 return
 
-            commands = client.list_available_commands(options.pid)
+            pid = options.pid if options.pid is not None else default_pid
+            commands = client.list_available_commands(pid)
             candidates = list(GLOBAL_OPTIONS)
             if not args or (len(args) == 1 and word == args[0]):
                 candidates.extend((*commands, "exit"))
@@ -373,16 +380,27 @@ def interactive(client):
                 continue
             if argv == ["exit"]:
                 return 0
-            run_cli_argv(client, argv)
+            run_cli_argv(client, argv, default_pid=default_pid)
         except EOFError:
             return 0
         except KeyboardInterrupt:
             continue
 
 
+def main(argv):
+    client = GMClient()
+    if not argv:
+        return interactive(client)
+    if argv[0] == "--interactive":
+        parser = argparse.ArgumentParser(prog="gm --interactive", allow_abbrev=False)
+        parser.add_argument("--pid", type=int, required=True)
+        options = parser.parse_args(argv[1:])
+        if options.pid <= 0:
+            parser.error("--pid 必须是正整数。")
+        return interactive(client, default_pid=options.pid)
+    return run_cli_argv(client, argv)
+
+
 if __name__ == "__main__":
     sys.stdout.reconfigure(errors="backslashreplace")
-    gm_client = GMClient()
-    if len(sys.argv) == 1:
-        sys.exit(interactive(gm_client))
-    sys.exit(run_cli_argv(gm_client, sys.argv[1:]))
+    sys.exit(main(sys.argv[1:]))
