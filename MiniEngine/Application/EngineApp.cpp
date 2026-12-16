@@ -52,6 +52,16 @@ void EngineApp::Startup()
         FailStartup(L"Conflicting startup arguments: -scene and -model cannot be used together.");
         return;
     }
+    if (hasModelArg && modelPath.empty())
+    {
+        FailStartup(L"Invalid startup argument: -model path must not be empty.");
+        return;
+    }
+    if (hasSceneArg && scenePath.empty())
+    {
+        FailStartup(L"Invalid startup argument: -scene path must not be empty.");
+        return;
+    }
 
     bool forceRebuild = false;
     uint32_t rebuildValue = 0;
@@ -91,6 +101,11 @@ void EngineApp::Startup()
     if (hasModelArg)
     {
         SceneDescription singleDesc = SceneLoader::MakeSingleModelDescription(modelPath);
+        if (singleDesc.nodes.empty() || singleDesc.nodes[0].model.empty())
+        {
+            FailStartup(L"Invalid startup argument: -model path could not be converted to UTF-8.");
+            return;
+        }
         loaded = SceneLoader::BuildScene(singleDesc, L"", modelPath, modelLoader, m_Scene, loadError, cameraOverridePtr);
     }
     else
