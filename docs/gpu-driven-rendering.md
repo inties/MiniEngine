@@ -17,7 +17,7 @@
 | 普通不透明 Mesh | GPU 视锥剔除，深度、颜色和阴影阶段间接绘制 |
 | Alpha Test 镂空材质 | 同样进入 GPU 路径，保留深度和阴影阶段的纹理采样及透明度裁切 |
 | Alpha Blend 透明混合材质 | 保留 CPU 剔除、距离排序和原有直接绘制 |
-| 节点变换与节点动画 | 保留 `Scene::Update()` → `ModelInstance::UpdatePose()` 的 CPU 求值与 `Renderer::UploadModelInstance()` 每帧一次上传，剔除读取更新后的 `m_MeshConstantsGPU` |
+| 节点变换与节点动画 | 保留 `Scene::Update()` → `ModelInstance::UpdatePose()` 的 CPU 求值与 `Renderer::UploadModelInstance()` 每帧一次上传，剔除通过 `ModelInstance::GetMeshConstantsBuffer()` 读取更新后的变换缓冲 |
 | 骨骼蒙皮 | 首版检测到蒙皮时，整份模型使用原渲染路径 |
 | 深度预通过开关 | GPU 路径先覆盖当前默认的 `SeparateZPass=true`；关闭时使用原路径 |
 | SSAO、天空盒、TAA、后处理 | 保留现有渲染阶段和依赖关系 |
@@ -31,7 +31,7 @@
 现有已实现的 CPU 渲染流程为：
 
 1. `Scene::Update()` 按父先子后更新节点世界变换、写入实例根变换，并调用 `ModelInstance::UpdatePose()` 在 CPU 上推进动画和计算节点／骨骼矩阵（不依赖 `GraphicsContext`）。
-2. `SceneRenderer::Render()` 在每帧首个视图之前调用 `Renderer::UploadModelInstance()` 将各实例的 CPU 节点矩阵上传至 `ModelInstance` 持有的 `m_MeshConstantsGPU`，主视图与阴影视图共用该次上传。
+2. `SceneRenderer::Render()` 在每帧首个视图之前调用 `Renderer::UploadModelInstance()` 将各实例的 CPU 节点矩阵上传至 `ModelInstance` 持有的变换缓冲（只读访问入口 `GetMeshConstantsBuffer()`），主视图与阴影视图共用该次上传。
 3. `SceneRenderer::Render()` 分别为普通主视图和阴影视图创建 `MeshSorter`，遍历 `Scene` 中的全部实例并调用 `Renderer::SubmitModelInstance()`；主视野外但处于阴影视野内的实例仍写入阴影深度缓冲（当前既有 `DefaultPS.hlsl` 维持 `#if 0`，主画面不采样太阳阴影贴图）。
 4. `Renderer::SubmitModel()` 通过 `Model::ForEachMesh()` 遍历变长网格记录，变换包围球到观察空间，执行视锥相交测试，并对可见项调用 `MeshSorter::AddMesh()` 生成阶段、PSO 和距离排序键。
 5. `MeshSorter::Sort()` 在 CPU 对全场景跨模型可见项统一排序一次。
@@ -535,7 +535,7 @@ Cull 使用独立 Compute 根签名，包含 b0 常量、t0/t1 根 SRV 和 u0 �
 
 | 次序 | 调用 | 结果与依赖 |
 | --- | --- | --- |
-| 1 | `Renderer::UploadModelInstance()` | 每帧统一上传场景实例变换到各自 `m_MeshConstantsGPU` |
+| 1 | `Renderer::UploadModelInstance()` | 每帧统一上传场景实例变换到各自实例变换缓冲（`GetMeshConstantsBuffer()`） |
 | 2 | `PrepareMainView()` | 主相机 Cull 一次，Build Depth 和 Opaque 两份输出 |
 | 3 | `RenderPass(Depth)` | 写入主深度缓冲 |
 | 4 | `SSAO::Render()` | 读取主深度 |

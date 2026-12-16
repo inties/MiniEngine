@@ -18,7 +18,6 @@
 #include "../Scene/Scene.h"
 
 #include <cmath>
-#include <direct.h>
 #include <utility>
 #include <vector>
 
@@ -89,9 +88,6 @@ SceneRenderer::~SceneRenderer()
 
 void SceneRenderer::LoadDefaultIBLTextures()
 {
-    char CWD[256] = {};
-    _getcwd(CWD, sizeof(CWD));
-
     Utility::Printf("Loading IBL environment maps\n");
 
     WIN32_FIND_DATA ffd;

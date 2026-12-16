@@ -51,7 +51,7 @@ void EngineApp::FailStartup(const std::wstring& message)
 
 void EngineApp::Startup()
 {
-    MotionBlur::Enable = true;
+    MotionBlur::Enable = false;
     TemporalEffects::EnableTAA = true;
     FXAA::Enable = false;
     PostEffects::EnableHDR = true;
@@ -132,8 +132,6 @@ void EngineApp::Startup()
         FailStartup(loadError.empty() ? L"Could not load the requested scene." : loadError);
         return;
     }
-
-    MotionBlur::Enable = false;
 
     Camera& activeCamera = m_Scene.GetActiveCamera();
     if (hasEyeArg || hasTargetArg)

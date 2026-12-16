@@ -17,7 +17,6 @@
 #include "../Core/VectorMath.h"
 #include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
-#include "../Core/UploadBuffer.h"
 #include "../Core/TextureManager.h"
 #include <cstdint>
 #include <string>
@@ -28,8 +27,6 @@
 class GraphicsPSO;
 class RootSignature;
 class DescriptorHeap;
-class ShadowCamera;
-class ShadowBuffer;
 class Model;
 class ModelInstance;
 struct GlobalConstants;

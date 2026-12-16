@@ -144,12 +144,16 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         }
 
         ModelData modelData;
-        auto freeModelMeshes = [&]()
+        struct ScopedMeshListGuard
         {
-            for (Mesh* mesh : modelData.m_Meshes)
-                std::free(mesh);
-            modelData.m_Meshes.clear();
-        };
+            std::vector<Mesh*>& meshes;
+            ~ScopedMeshListGuard()
+            {
+                for (Mesh* mesh : meshes)
+                    std::free(mesh);
+                meshes.clear();
+            }
+        } meshGuard{ modelData.m_Meshes };
 
         const std::wstring fileExt = Utility::ToLower(Utility::GetFileExtension(filePath));
 
@@ -160,21 +164,18 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
                 glTF::Asset asset(filePath);
                 if (!BuildModel(modelData, asset))
                 {
-                    freeModelMeshes();
                     SetLoadError(errorOut, L"Failed to build model from glTF: " + filePath);
                     return nullptr;
                 }
             }
             catch (const std::exception& ex)
             {
-                freeModelMeshes();
                 SetLoadError(errorOut, L"Failed to parse glTF '" + filePath + L"': " +
                     Utility::UTF8ToWideString(ex.what()));
                 return nullptr;
             }
             catch (...)
             {
-                freeModelMeshes();
                 SetLoadError(errorOut, L"Failed to parse glTF '" + filePath + L"': unknown exception.");
                 return nullptr;
             }
@@ -185,7 +186,6 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
             const std::wstring basePath = Utility::GetBasePath(filePath);
             if (!modelh3d.Load(filePath) || !modelh3d.BuildModel(modelData, basePath))
             {
-                freeModelMeshes();
                 SetLoadError(errorOut, L"Failed to build model from H3D: " + filePath);
                 return nullptr;
             }
@@ -197,7 +197,6 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         }
 
         const bool saved = SaveModel(miniFileName, modelData);
-        freeModelMeshes();
 
         if (!saved)
         {

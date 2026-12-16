@@ -17,13 +17,10 @@
 #include "../Model/ConstantBuffers.h"
 #include "../Model/LightManager.h"
 #include "../Model/TextureConvert.h"
-#include "TextureManager.h"
 #include "../Core/RootSignature.h"
 #include "../Core/PipelineState.h"
 #include "../Core/GraphicsCommon.h"
 #include "../Core/BufferManager.h"
-#include "../Core/ShadowCamera.h"
-#include "../Core/CommandListManager.h"
 
 #include "CompiledShaders/DefaultVS.h"
 #include "CompiledShaders/DefaultSkinVS.h"
