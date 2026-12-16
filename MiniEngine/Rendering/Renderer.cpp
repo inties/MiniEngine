@@ -294,6 +294,9 @@ void Renderer::SetIBLTextures(TextureRef diffuseIBL, TextureRef specularIBL)
     s_IrradianceCubeMap = diffuseIBL;
 
     s_SpecularIBLRange = 0.0f;
+    if (!s_Initialized)
+        return;
+
     if (s_RadianceCubeMap.IsValid())
     {
         ID3D12Resource* texRes = const_cast<ID3D12Resource*>(s_RadianceCubeMap.Get()->GetResource());

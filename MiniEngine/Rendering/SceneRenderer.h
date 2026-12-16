@@ -1,9 +1,8 @@
 #pragma once
 
 #include "../Core/ShadowCamera.h"
-#include "../Core/TextureManager.h"
+#include "../Core/VectorMath.h"
 
-#include <cstdint>
 #include <d3d12.h>
 #include <string>
 
@@ -32,10 +31,7 @@ private:
     D3D12_VIEWPORT m_MainViewport = {};
     D3D12_RECT m_MainScissor = {};
     ShadowCamera m_SunShadowCamera;
-    TextureRef m_ExplicitDiffuseIBL;
-    TextureRef m_ExplicitSpecularIBL;
 
-    float m_InitSunOrientation = -0.5f;
-    float m_InitSunInclination = 0.75f;
-    uint64_t m_SunIntensityEditSnapshot = 0;
+    Math::Vector3 m_LastSceneSunDirection = Math::Vector3(Math::kZero);
+    float m_LastSceneSunIntensity = 0.0f;
 };

@@ -48,7 +48,7 @@ struct SceneEnvironmentDesc
     bool specified = false;
     std::string diffuse;
     std::string specular;
-    float bias = 2.0f;
+    float bias = SceneEnvironment::kDefaultBias;
 };
 
 struct SceneDescription

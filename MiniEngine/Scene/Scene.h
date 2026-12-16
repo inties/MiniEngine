@@ -21,9 +21,11 @@ struct SceneDirectionalLight
 
 struct SceneEnvironment
 {
+    static constexpr float kDefaultBias = 0.0f;
+
     std::wstring diffuseIBLPath;
     std::wstring specularIBLPath;
-    float bias = 2.0f;
+    float bias = kDefaultBias;
 
     bool HasExplicitMaps() const { return !diffuseIBLPath.empty() && !specularIBLPath.empty(); }
 };

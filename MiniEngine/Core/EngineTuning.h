@@ -174,17 +174,18 @@ public:
     DynamicEnumVar& operator=( int32_t val ) { m_Value = Clamp(val); return *this; }
     operator int32_t() const { return m_Value; }
 
-    virtual void Increment( void ) override { m_Value = (m_Value + 1) % m_EnumCount; EngineVar::Increment(); }
-    virtual void Decrement( void ) override { m_Value = (m_Value + m_EnumCount - 1) % m_EnumCount; EngineVar::Decrement(); }
+    virtual void Increment( void ) override { if (m_EnumCount == 0) return; m_Value = (m_Value + 1) % m_EnumCount; EngineVar::Increment(); }
+    virtual void Decrement( void ) override { if (m_EnumCount == 0) return; m_Value = (m_Value + m_EnumCount - 1) % m_EnumCount; EngineVar::Decrement(); }
 
     virtual void DisplayValue( TextContext& Text ) const override;
     virtual std::string ToString( void ) const override;
     virtual void SetValue( FILE* file, const std::string& setting ) override;
 
     void AddEnum(const std::wstring& enumLabel) { m_EnumLabels.push_back(enumLabel); m_EnumCount++; }
+    void Clear() { m_EnumLabels.clear(); m_EnumCount = 0; m_Value = 0; }
 
 private:
-    int32_t Clamp( int32_t val ) { return val < 0 ? 0 : val >= m_EnumCount ? m_EnumCount - 1 : val; }
+    int32_t Clamp( int32_t val ) { return (m_EnumCount <= 0 || val < 0) ? 0 : val >= m_EnumCount ? m_EnumCount - 1 : val; }
 
     int32_t m_Value;
     int32_t m_EnumCount;

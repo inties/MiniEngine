@@ -12,6 +12,7 @@
 #include "../Core/ParticleEffectManager.h"
 #include "../Core/SSAO.h"
 #include "../Core/TemporalEffects.h"
+#include "../Core/TextureManager.h"
 #include "../Core/Utility.h"
 #include "../Model/ConstantBuffers.h"
 #include "../Scene/Scene.h"
@@ -27,24 +28,39 @@ using Renderer::MeshSorter;
 
 namespace
 {
-    uint64_t g_SunIntensityEditCount = 0;
+    bool g_SunDirectionOverridden = false;
+    bool g_SunIntensityOverridden = false;
 
-    void OnSunLightIntensityAdjusted(EngineVar::ActionType)
+    void OnSunDirectionEdited(EngineVar::ActionType)
     {
-        ++g_SunIntensityEditCount;
+        g_SunDirectionOverridden = true;
     }
 
-    ExpVar g_SunLightIntensity("Viewer/Lighting/Sun Light Intensity", 4.0f, 0.0f, 16.0f, 0.1f, OnSunLightIntensityAdjusted);
-    NumVar g_SunOrientation("Viewer/Lighting/Sun Orientation", -0.5f, -100.0f, 100.0f, 0.1f);
-    NumVar g_SunInclination("Viewer/Lighting/Sun Inclination", 0.75f, 0.0f, 1.0f, 0.01f);
+    void OnSunIntensityEdited(EngineVar::ActionType)
+    {
+        g_SunIntensityOverridden = true;
+    }
+
+    NumVar g_SunLightIntensity("Viewer/Lighting/Sun Light Intensity", 4.0f, 0.0f, 65536.0f, 0.25f, OnSunIntensityEdited);
+    NumVar g_SunOrientation("Viewer/Lighting/Sun Orientation", -0.5f, -100.0f, 100.0f, 0.1f, OnSunDirectionEdited);
+    NumVar g_SunInclination("Viewer/Lighting/Sun Inclination", 0.75f, -1.0f, 1.0f, 0.01f, OnSunDirectionEdited);
 
     void ChangeIBLSet(EngineVar::ActionType);
     void ChangeIBLBias(EngineVar::ActionType);
 
     DynamicEnumVar g_IBLSet("Viewer/Lighting/Environment", ChangeIBLSet);
     std::vector<std::pair<TextureRef, TextureRef>> g_IBLTextures;
-    NumVar g_IBLBias("Viewer/Lighting/Gloss Reduction", 2.0f, 0.0f, 10.0f, 1.0f, ChangeIBLBias);
-    bool g_IBLMenuInitialized = false;
+    NumVar g_IBLBias("Viewer/Lighting/Gloss Reduction", SceneEnvironment::kDefaultBias, 0.0f, 10.0f, 1.0f, ChangeIBLBias);
+
+    void SyncSunDirectionToTuning(const Vector3& direction)
+    {
+        const Vector3 sunDir = Normalize(direction);
+        const float sx = float(sunDir.GetX());
+        const float sy = Clamp(float(sunDir.GetY()), -1.0f, 1.0f);
+        const float sz = float(sunDir.GetZ());
+        g_SunInclination = asinf(sy) / XM_PIDIV2;
+        g_SunOrientation = (sx * sx + sz * sz > 1e-8f) ? atan2f(sz, sx) : 0.0f;
+    }
 
     void ChangeIBLSet(EngineVar::ActionType)
     {
@@ -78,16 +94,8 @@ void SceneRenderer::LoadDefaultIBLTextures()
 
     Utility::Printf("Loading IBL environment maps\n");
 
-    g_IBLTextures.clear();
-
     WIN32_FIND_DATA ffd;
     HANDLE hFind = FindFirstFile(L"Textures/*_diffuseIBL.dds", &ffd);
-
-    if (!g_IBLMenuInitialized)
-    {
-        g_IBLSet.AddEnum(L"None");
-        g_IBLMenuInitialized = true;
-    }
 
     if (hFind != INVALID_HANDLE_VALUE) do
     {
@@ -126,23 +134,26 @@ bool SceneRenderer::Initialize(const Scene& scene, std::wstring& errorOut)
     Shutdown();
 
     const SceneEnvironment& env = scene.GetEnvironment();
+    g_IBLSet.AddEnum(L"None");
     if (env.HasExplicitMaps())
     {
         TextureRef diffuseTex = TextureManager::LoadDDSFromFile(env.diffuseIBLPath);
         if (!diffuseTex.IsValid())
         {
+            Shutdown();
             errorOut = L"Could not load diffuse IBL texture: " + env.diffuseIBLPath;
             return false;
         }
         TextureRef specularTex = TextureManager::LoadDDSFromFile(env.specularIBLPath);
         if (!specularTex.IsValid())
         {
+            Shutdown();
             errorOut = L"Could not load specular IBL texture: " + env.specularIBLPath;
             return false;
         }
-        m_ExplicitDiffuseIBL = diffuseTex;
-        m_ExplicitSpecularIBL = specularTex;
-        Renderer::SetIBLTextures(m_ExplicitDiffuseIBL, m_ExplicitSpecularIBL);
+        g_IBLSet.AddEnum(L"Scene");
+        g_IBLTextures.emplace_back(diffuseTex, specularTex);
+        g_IBLSet.Increment();
     }
     else
     {
@@ -153,16 +164,12 @@ bool SceneRenderer::Initialize(const Scene& scene, std::wstring& errorOut)
     Renderer::SetIBLBias(env.bias);
 
     const SceneDirectionalLight& sun = scene.GetSunLight();
-    const Vector3 sunDir = Normalize(sun.direction);
-    const float sx = float(sunDir.GetX());
-    const float sy = Clamp(float(sunDir.GetY()), 0.0f, 1.0f);
-    const float sz = float(sunDir.GetZ());
-    m_InitSunInclination = asinf(sy) / (3.14159f * 0.5f);
-    m_InitSunOrientation = (sx * sx + sz * sz > 1e-8f) ? atan2f(sz, sx) : 0.0f;
-    g_SunOrientation = m_InitSunOrientation;
-    g_SunInclination = m_InitSunInclination;
-    g_SunLightIntensity = Max(sun.intensity, 1.0f);
-    m_SunIntensityEditSnapshot = g_SunIntensityEditCount;
+    m_LastSceneSunDirection = sun.direction;
+    m_LastSceneSunIntensity = sun.intensity;
+    SyncSunDirectionToTuning(sun.direction);
+    g_SunLightIntensity = sun.intensity;
+    g_SunDirectionOverridden = false;
+    g_SunIntensityOverridden = false;
 
     const uint32_t instanceCount = scene.GetInstanceCount();
     for (uint32_t i = 0; i < instanceCount; ++i)
@@ -173,10 +180,11 @@ bool SceneRenderer::Initialize(const Scene& scene, std::wstring& errorOut)
 
 void SceneRenderer::Shutdown()
 {
-    m_ExplicitDiffuseIBL = nullptr;
-    m_ExplicitSpecularIBL = nullptr;
     g_IBLTextures.clear();
-    m_SunIntensityEditSnapshot = g_SunIntensityEditCount;
+    g_IBLSet.Clear();
+    g_SunDirectionOverridden = false;
+    g_SunIntensityOverridden = false;
+    Renderer::SetIBLTextures(nullptr, nullptr);
 }
 
 void SceneRenderer::UpdateViewport()
@@ -218,14 +226,26 @@ void SceneRenderer::Render(const Scene& scene)
 
     {
         const SceneDirectionalLight& sun = scene.GetSunLight();
-        Vector3 sunDirection = Normalize(sun.direction);
-        if (std::fabs(float(g_SunOrientation) - m_InitSunOrientation) > 1e-4f ||
-            std::fabs(float(g_SunInclination) - m_InitSunInclination) > 1e-4f)
+        if (float(LengthSquare(sun.direction - m_LastSceneSunDirection)) > 0.0f)
         {
-            float costheta = cosf(g_SunOrientation);
-            float sintheta = sinf(g_SunOrientation);
-            float cosphi = cosf(g_SunInclination * 3.14159f * 0.5f);
-            float sinphi = sinf(g_SunInclination * 3.14159f * 0.5f);
+            m_LastSceneSunDirection = sun.direction;
+            SyncSunDirectionToTuning(sun.direction);
+            g_SunDirectionOverridden = false;
+        }
+        if (sun.intensity != m_LastSceneSunIntensity)
+        {
+            m_LastSceneSunIntensity = sun.intensity;
+            g_SunLightIntensity = sun.intensity;
+            g_SunIntensityOverridden = false;
+        }
+
+        Vector3 sunDirection = Normalize(sun.direction);
+        if (g_SunDirectionOverridden)
+        {
+            const float costheta = cosf(g_SunOrientation);
+            const float sintheta = sinf(g_SunOrientation);
+            const float cosphi = cosf(g_SunInclination * XM_PIDIV2);
+            const float sinphi = sinf(g_SunInclination * XM_PIDIV2);
             sunDirection = Normalize(Vector3(costheta * cosphi, sinphi, sintheta * cosphi));
         }
 
@@ -235,8 +255,7 @@ void SceneRenderer::Render(const Scene& scene)
         m_SunShadowCamera.UpdateMatrix(-sunDirection, worldBounds.GetCenter(), shadowBounds * 2.0f,
             (uint32_t)g_ShadowBuffer.GetWidth(), (uint32_t)g_ShadowBuffer.GetHeight(), 16);
 
-        const bool sunIntensityOverridden = (g_SunIntensityEditCount != m_SunIntensityEditSnapshot);
-        const float sunIntensity = sunIntensityOverridden ? float(g_SunLightIntensity) : sun.intensity;
+        const float sunIntensity = g_SunIntensityOverridden ? float(g_SunLightIntensity) : sun.intensity;
 
         GlobalConstants globals;
         globals.ViewProjMatrix = camera.GetViewProjMatrix();
