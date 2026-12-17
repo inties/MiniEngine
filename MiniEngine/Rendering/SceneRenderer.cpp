@@ -1,4 +1,5 @@
 #include "SceneRenderer.h"
+#include "GpuDrivenDiagnostics.h"
 #include "Renderer.h"
 
 #include "../Core/BufferManager.h"
@@ -27,6 +28,9 @@ namespace
 {
     const char* s_DrawingModeLabels[] = { "CPU", "Indirect All", "GPU Cull" };
     EnumVar s_DrawingMode("Renderer/Drawing Mode", static_cast<int32_t>(DrawingMode::CPU), 3, s_DrawingModeLabels);
+
+    bool s_VerifyGpuFrameRequested = false;
+    CallbackTrigger s_VerifyGpuFrame("Renderer/Verify GPU Frame", [](void*) { s_VerifyGpuFrameRequested = true; });
 
     const wchar_t* DrawingModeName(DrawingMode mode)
     {
@@ -243,6 +247,10 @@ void SceneRenderer::Render(const Scene& scene)
     const DrawingMode effectiveMode = m_GpuDrivenRenderer.ResolveMode(requestedMode, separateZPass, &fallbackReason);
     LogModeStateIfChanged(requestedMode, effectiveMode, fallbackReason);
     const bool useGpuPath = (effectiveMode != DrawingMode::CPU);
+    const bool needColor = !SSAO::DebugDraw;
+    const bool verifyGpuFrame = s_VerifyGpuFrameRequested;
+    if (verifyGpuFrame)
+        s_VerifyGpuFrameRequested = false;
 
     // Upload all scene node transforms in one allocation and one CopyBufferRegion per frame.
     // Known limitation: T > 8,192 nodes (> 2 MB LinearAllocator page) falls into AllocateLargePage.
@@ -287,8 +295,6 @@ void SceneRenderer::Render(const Scene& scene)
         globals.CameraPos = camera.GetPosition();
         globals.SunDirection = sunDirection;
         globals.SunIntensity = sun.GetRadiance();
-
-        const bool needColor = !SSAO::DebugDraw;
 
         MeshSorter sorter(MeshSorter::kDefault);
         sorter.SetCamera(camera);
@@ -406,5 +412,24 @@ void SceneRenderer::Render(const Scene& scene)
     else
         MotionBlur::RenderObjectBlur(gfxContext, g_VelocityBuffer);
 
-    gfxContext.Finish();
+    if (verifyGpuFrame)
+    {
+        if (!useGpuPath)
+        {
+            gfxContext.Finish();
+            GpuDrivenFrameVerifier::LogSkippedCpuMode(requestedMode, fallbackReason);
+        }
+        else
+        {
+            GpuDrivenFrameVerifier verifier;
+            verifier.RecordCopies(gfxContext, m_GpuDrivenRenderer.GetDiagnosticResources(), needColor);
+            const uint64_t fenceValue = gfxContext.Finish();
+            verifier.WaitAndVerify(
+                fenceValue, scene, m_SceneTransforms, camera, m_SunShadowCamera, effectiveMode, needColor);
+        }
+    }
+    else
+    {
+        gfxContext.Finish();
+    }
 }

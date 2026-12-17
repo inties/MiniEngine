@@ -1,0 +1,74 @@
+#pragma once
+
+#include "GpuDrivenRenderer.h"
+#include "../Core/ReadbackBuffer.h"
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class GraphicsContext;
+class Scene;
+
+namespace Math
+{
+    class BaseCamera;
+}
+
+// Single-frame, stack-scoped diagnostic verifier for GPU-driven culling and indirect
+// command generation. Owned strictly by the caller for one frame when explicitly
+// triggered via Renderer/Verify GPU Frame; holds no cross-frame state.
+class GpuDrivenFrameVerifier
+{
+public:
+    GpuDrivenFrameVerifier() = default;
+    ~GpuDrivenFrameVerifier() = default;
+
+    GpuDrivenFrameVerifier(const GpuDrivenFrameVerifier&) = delete;
+    GpuDrivenFrameVerifier& operator=(const GpuDrivenFrameVerifier&) = delete;
+
+    static void LogSkippedCpuMode(DrawingMode requestedMode, const std::wstring& fallbackReason);
+
+    void RecordCopies(
+        GraphicsContext& gfxContext,
+        const GpuDrivenRenderer::DiagnosticResources& resources,
+        bool includeShadowAndColor);
+
+    bool WaitAndVerify(
+        uint64_t fenceValue,
+        const Scene& scene,
+        const SceneTransforms& transforms,
+        const Math::BaseCamera& mainCamera,
+        const Math::BaseCamera& shadowCamera,
+        DrawingMode effectiveMode,
+        bool includeShadowAndColor);
+
+private:
+    struct ViewReadback
+    {
+        ReadbackBuffer visibleIDs;
+        ReadbackBuffer instanceCounts;
+        bool active = false;
+    };
+
+    struct PassReadback
+    {
+        ReadbackBuffer drawItems;
+        ReadbackBuffer binRanges;
+        ReadbackBuffer templates;
+        ReadbackBuffer args;
+        ReadbackBuffer commandCounts;
+        uint32_t templateCount = 0;
+        std::vector<PipelineBatch> batches;
+        bool active = false;
+    };
+
+    bool m_Recorded = false;
+    uint32_t m_ObjectCount = 0;
+    uint32_t m_GroupCount = 0;
+
+    ReadbackBuffer m_ObjectsReadback;
+    ReadbackBuffer m_GroupsReadback;
+    ViewReadback m_ViewReadbacks[GpuDrivenRenderer::kViewCount];
+    PassReadback m_PassReadbacks[static_cast<uint32_t>(Renderer::Pass::Count)];
+};

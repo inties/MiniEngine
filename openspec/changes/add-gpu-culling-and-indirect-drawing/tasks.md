@@ -46,7 +46,7 @@
 
 ## 8. 端到端验证与交付
 
-- [ ] 8.1 新增独立模块 `Rendering/GpuDrivenDiagnostics.h/.cpp` 并在 `SceneRenderer` 接入 Backspace 调试菜单项 `Renderer/Verify GPU Frame`（不增命令行参数）。按[第 12 节](design.md#accept)以帧末局部对象录制回读拷贝并在 `Finish()` 后单点等待栅栏，复用 `IntersectMeshSphere` 构建 CPU 参考集合，比较两视图逐组 ID 集合、各批命令多重集合和全部字段，向 `Utility::Printf` 与 `stderr` 输出结构化统计摘要及首个错误详情。检查 `SSAO::DebugDraw` 裁剪分支、`CPU` 模式跳过分支，以及常规帧没有诊断遍历、回读、跨帧状态或等待。
+- [x] 8.1 新增独立模块 `Rendering/GpuDrivenDiagnostics.h/.cpp` 并在 `SceneRenderer` 接入 Backspace 调试菜单项 `Renderer/Verify GPU Frame`（不增命令行参数）。按[第 12 节](design.md#accept)以帧末局部对象录制回读拷贝并在 `Finish()` 后单点等待栅栏，复用 `IntersectMeshSphere` 构建 CPU 参考集合，比较两视图逐组 ID 集合、各批命令多重集合和全部字段，向 `Utility::Printf` 与 `stderr` 输出结构化统计摘要及首个错误详情。检查 `SSAO::DebugDraw` 裁剪分支、`CPU` 模式跳过分支，以及常规帧没有诊断遍历、回读、跨帧状态或等待。
 - [ ] 8.2 构建 Debug、Release 和 Profile，运行部署目录的 Bistro 与真实补充模型，固定相机和时间对照三种模式。记录深度、阴影、颜色、透明覆盖、模式回退和调试层结果，缺失资产或设备造成的未测场景逐项列出。
 - [ ] 8.3 为上传、CPU 收集和排序、各视图 Cull、各阶段 Build 及提交添加 ScopedTimer。用 Profile 同路线预热并比较面板与 CSV，分别列出对象、组、模板、可见实例、实际命令、间接调用和 PSO 切换，区分实际收益与未能归因的变化。
 - [ ] 8.4 更新 `Application/README.md` 的模式、限制（含 `T > 8,192` 节点上传页退化）、重建和 `Renderer/Verify GPU Frame` 诊断核验方式。按说明从部署目录复现一次切换与回退，复核文档中默认模式和运行顺序与实际一致。
