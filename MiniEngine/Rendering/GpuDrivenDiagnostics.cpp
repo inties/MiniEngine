@@ -42,7 +42,12 @@ namespace
         }
     }
 
-    bool CopyDiagnosticBuffer(
+    bool HasValidDiagnosticBuffer(const GpuDrivenRenderer::DiagnosticResources::BufferEntry& src)
+    {
+        return src.buffer != nullptr && src.buffer->GetResource() != nullptr;
+    }
+
+    void CopyDiagnosticBuffer(
         GraphicsContext& gfxContext,
         ReadbackBuffer& dst,
         const wchar_t* name,
@@ -50,9 +55,7 @@ namespace
         uint32_t elementCount,
         uint32_t elementSize)
     {
-        if (elementCount == 0 || src.buffer == nullptr || src.buffer->GetResource() == nullptr)
-            return false;
-
+        ASSERT(elementCount > 0 && HasValidDiagnosticBuffer(src));
         dst.Create(name, elementCount, elementSize);
         const size_t byteSize = static_cast<size_t>(elementCount) * elementSize;
         if (src.requiresTransition)
@@ -65,7 +68,6 @@ namespace
         {
             gfxContext.CopyBufferRegion(dst, 0, *src.buffer, 0, byteSize);
         }
-        return true;
     }
 
     bool CompareIndirectCommandsLess(const IndirectDrawCommand& a, const IndirectDrawCommand& b)
@@ -521,36 +523,63 @@ void GpuDrivenFrameVerifier::RecordCopies(
     if (resources.objectCount == 0 || resources.groupCount == 0)
         return;
 
+    const bool viewActive[GpuDrivenRenderer::kViewCount] = { true, includeShadowAndColor };
+    const bool passActive[kPassCount] = { true, includeShadowAndColor, includeShadowAndColor };
+
+    // Pre-validate every required buffer before creating any ReadbackBuffer or recording
+    // any CopyBufferRegion so a missing resource never leaves partial GPU copies in flight.
+    if (!HasValidDiagnosticBuffer(resources.objects) || !HasValidDiagnosticBuffer(resources.groups))
+        return;
+
+    for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
+    {
+        if (!viewActive[v])
+            continue;
+        if (!HasValidDiagnosticBuffer(resources.views[v].visibleIDs) ||
+            !HasValidDiagnosticBuffer(resources.views[v].instanceCounts))
+        {
+            return;
+        }
+    }
+
+    for (uint32_t p = 0; p < kPassCount; ++p)
+    {
+        const auto& srcPass = resources.passes[p];
+        if (!passActive[p] || srcPass.templateCount == 0 || srcPass.batchCount == 0)
+            continue;
+        if (srcPass.batches == nullptr ||
+            !HasValidDiagnosticBuffer(srcPass.drawItems) ||
+            !HasValidDiagnosticBuffer(srcPass.binRanges) ||
+            !HasValidDiagnosticBuffer(srcPass.templates) ||
+            !HasValidDiagnosticBuffer(srcPass.args) ||
+            !HasValidDiagnosticBuffer(srcPass.commandCounts))
+        {
+            return;
+        }
+    }
+
     m_ObjectCount = resources.objectCount;
     m_GroupCount = resources.groupCount;
 
-    if (!CopyDiagnosticBuffer(gfxContext, m_ObjectsReadback, L"Diag Objects RB",
-            resources.objects, m_ObjectCount, sizeof(GpuObject)) ||
-        !CopyDiagnosticBuffer(gfxContext, m_GroupsReadback, L"Diag Groups RB",
-            resources.groups, m_GroupCount, sizeof(InstanceGroup)))
-    {
-        return;
-    }
+    CopyDiagnosticBuffer(gfxContext, m_ObjectsReadback, L"Diag Objects RB",
+        resources.objects, m_ObjectCount, sizeof(GpuObject));
+    CopyDiagnosticBuffer(gfxContext, m_GroupsReadback, L"Diag Groups RB",
+        resources.groups, m_GroupCount, sizeof(InstanceGroup));
 
-    const bool viewActive[GpuDrivenRenderer::kViewCount] = { true, includeShadowAndColor };
     for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
     {
         m_ViewReadbacks[v].active = viewActive[v];
         if (!viewActive[v])
             continue;
 
-        if (!CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].visibleIDs,
-                v == GpuDrivenRenderer::kViewShadow ? L"Diag VisibleIDs Shadow RB" : L"Diag VisibleIDs Main RB",
-                resources.views[v].visibleIDs, m_ObjectCount, sizeof(uint32_t)) ||
-            !CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].instanceCounts,
-                v == GpuDrivenRenderer::kViewShadow ? L"Diag InstanceCounts Shadow RB" : L"Diag InstanceCounts Main RB",
-                resources.views[v].instanceCounts, m_GroupCount, sizeof(uint32_t)))
-        {
-            return;
-        }
+        CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].visibleIDs,
+            v == GpuDrivenRenderer::kViewShadow ? L"Diag VisibleIDs Shadow RB" : L"Diag VisibleIDs Main RB",
+            resources.views[v].visibleIDs, m_ObjectCount, sizeof(uint32_t));
+        CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].instanceCounts,
+            v == GpuDrivenRenderer::kViewShadow ? L"Diag InstanceCounts Shadow RB" : L"Diag InstanceCounts Main RB",
+            resources.views[v].instanceCounts, m_GroupCount, sizeof(uint32_t));
     }
 
-    const bool passActive[kPassCount] = { true, includeShadowAndColor, includeShadowAndColor };
     for (uint32_t p = 0; p < kPassCount; ++p)
     {
         const auto& srcPass = resources.passes[p];
@@ -563,19 +592,16 @@ void GpuDrivenFrameVerifier::RecordCopies(
 
         dstPass.batches.assign(srcPass.batches, srcPass.batches + srcPass.batchCount);
 
-        if (!CopyDiagnosticBuffer(gfxContext, dstPass.drawItems, L"Diag DrawItems RB",
-                srcPass.drawItems, srcPass.templateCount, sizeof(DrawItem)) ||
-            !CopyDiagnosticBuffer(gfxContext, dstPass.binRanges, L"Diag BinRanges RB",
-                srcPass.binRanges, srcPass.batchCount, sizeof(BinRange)) ||
-            !CopyDiagnosticBuffer(gfxContext, dstPass.templates, L"Diag Templates RB",
-                srcPass.templates, srcPass.templateCount, sizeof(IndirectDrawCommand)) ||
-            !CopyDiagnosticBuffer(gfxContext, dstPass.args, L"Diag Args RB",
-                srcPass.args, srcPass.templateCount, sizeof(IndirectDrawCommand)) ||
-            !CopyDiagnosticBuffer(gfxContext, dstPass.commandCounts, L"Diag CommandCounts RB",
-                srcPass.commandCounts, srcPass.batchCount, sizeof(uint32_t)))
-        {
-            return;
-        }
+        CopyDiagnosticBuffer(gfxContext, dstPass.drawItems, L"Diag DrawItems RB",
+            srcPass.drawItems, srcPass.templateCount, sizeof(DrawItem));
+        CopyDiagnosticBuffer(gfxContext, dstPass.binRanges, L"Diag BinRanges RB",
+            srcPass.binRanges, srcPass.batchCount, sizeof(BinRange));
+        CopyDiagnosticBuffer(gfxContext, dstPass.templates, L"Diag Templates RB",
+            srcPass.templates, srcPass.templateCount, sizeof(IndirectDrawCommand));
+        CopyDiagnosticBuffer(gfxContext, dstPass.args, L"Diag Args RB",
+            srcPass.args, srcPass.templateCount, sizeof(IndirectDrawCommand));
+        CopyDiagnosticBuffer(gfxContext, dstPass.commandCounts, L"Diag CommandCounts RB",
+            srcPass.commandCounts, srcPass.batchCount, sizeof(uint32_t));
     }
 
     m_Recorded = true;
