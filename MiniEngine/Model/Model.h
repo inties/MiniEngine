@@ -16,6 +16,7 @@
 #include "Animation.h"
 #include "../Core/GpuBuffer.h"
 #include "../Core/VectorMath.h"
+#include "ConstantBuffers.h"
 #include "../Core/UploadBuffer.h"
 #include "../Core/TextureManager.h"
 #include "../Core/Math/BoundingBox.h"
@@ -144,6 +145,7 @@ public:
     std::unique_ptr<uint8_t[]> m_MeshData;
     std::unique_ptr<GraphNode[]> m_SceneGraph;
     std::vector<TextureRef> textures;
+    std::vector<GpuMaterial> m_GpuMaterials;
     std::unique_ptr<uint8_t[]> m_KeyFrameData;
     std::unique_ptr<AnimationCurve[]> m_CurveData;
     std::unique_ptr<AnimationSet[]> m_Animations;

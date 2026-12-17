@@ -79,6 +79,10 @@ namespace Renderer
 
 namespace
 {
+    constexpr uint32_t kTextureHeapCapacity = 4096;
+    constexpr uint32_t kSamplerHeapCapacity = 2048;
+    constexpr uint32_t kCommonTextureDescriptorCount = 8;
+
     D3D12_CPU_DESCRIPTOR_HANDLE GetMaterialSampler(uint32_t addressModes)
     {
         SamplerDesc samplerDesc;
@@ -227,15 +231,17 @@ void Renderer::Initialize(void)
 
     TextureManager::Initialize(L"");
 
-    s_TextureHeap.Create(L"Scene Texture Descriptors", D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, 4096);
+    s_TextureHeap.Create(L"Scene Texture Descriptors", D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kTextureHeapCapacity);
 
     // Maybe only need 2 for wrap vs. clamp?  Currently we allocate 1 for 1 with textures
-    s_SamplerHeap.Create(L"Scene Sampler Descriptors", D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 2048);
+    s_SamplerHeap.Create(L"Scene Sampler Descriptors", D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, kSamplerHeapCapacity);
 
     Lighting::InitializeResources();
 
-    // Allocate a descriptor table for the common textures
-    m_CommonTextures = s_TextureHeap.Alloc(8);
+    // Allocate a descriptor table for the common textures at heap offset 0 (width 8).
+    m_CommonTextures = s_TextureHeap.Alloc(kCommonTextureDescriptorCount);
+    ASSERT(s_TextureHeap.GetOffsetOfHandle(m_CommonTextures) == 0,
+        "Common textures must occupy the first 8 descriptors of s_TextureHeap.");
 
     uint32_t DestCount = 8;
     uint32_t SourceCounts[] = { 1, 1, 1, 1, 1, 1, 1, 1 };
@@ -476,6 +482,36 @@ bool Renderer::InitializeModelResources(Model& model, const ModelRenderInitData&
         {
             tableOffsets[matIdx] = SRVDescriptorTable | (samplerMapLookup->second << 16);
         }
+    }
+
+    model.m_GpuMaterials.resize(initData.numMaterials);
+    for (uint32_t matIdx = 0; matIdx < initData.numMaterials; ++matIdx)
+    {
+        const uint32_t offsetPair = tableOffsets[matIdx];
+        const uint32_t srvHeapIndex = offsetPair & 0xFFFF;
+        const uint32_t samplerHeapIndex = offsetPair >> 16;
+
+        if (srvHeapIndex < kCommonTextureDescriptorCount ||
+            srvHeapIndex + kNumTextures > kTextureHeapCapacity ||
+            samplerHeapIndex + kNumTextures > kSamplerHeapCapacity)
+        {
+            errorOut = L"Material descriptor offset out of bindless heap range.";
+            return false;
+        }
+
+        const MaterialConstantData& src = initData.materialConstants[matIdx];
+        GpuMaterial& dst = model.m_GpuMaterials[matIdx];
+        std::memcpy(dst.baseColorFactor, src.baseColorFactor, sizeof(dst.baseColorFactor));
+        std::memcpy(dst.emissiveFactor, src.emissiveFactor, sizeof(dst.emissiveFactor));
+        dst.normalTextureScale = src.normalTextureScale;
+        dst.metallicFactor = src.metallicFactor;
+        dst.roughnessFactor = src.roughnessFactor;
+        dst.flags = src.flags;
+        dst.textureBase = srvHeapIndex - kCommonTextureDescriptorCount;
+        dst.samplerBase = samplerHeapIndex;
+        dst.reserved[0] = 0;
+        dst.reserved[1] = 0;
+        dst.reserved[2] = 0;
     }
 
     model.ForEachMesh([&](Mesh& mesh)
