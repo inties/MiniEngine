@@ -109,8 +109,6 @@ namespace Renderer
         kNumGpuBuildRootBindings
     };
 
-    constexpr uint32_t kCommonTextureDescriptorCount = 8;
-
     void Initialize(void);
     void Shutdown(void);
 
@@ -120,6 +118,7 @@ namespace Renderer
     const RootSignature& GetGpuGraphicsRoot(void);
     const ComputePSO& GetCullPSO(void);
     const ComputePSO& GetBuildPSO(void);
+    void BindGpuGraphicsDescriptorTables(GraphicsContext& gfxContext);
 
     uint8_t GetPSO(uint16_t psoFlags);
     void SetIBLTextures(TextureRef diffuseIBL, TextureRef specularIBL);

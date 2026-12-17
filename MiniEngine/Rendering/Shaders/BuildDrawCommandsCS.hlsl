@@ -39,13 +39,13 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 
     BinRange bin = BinRanges[item.batchID];
     uint local = WaveReserveOne(CommandCounts, item.batchID);
-    uint dst = 56u * (bin.firstCommand + local);
-    uint src = 56u * templateIdx;
+    uint dst = kIndirectCommandByteStride * (bin.firstCommand + local);
+    uint src = kIndirectCommandByteStride * templateIdx;
 
     [unroll]
-    for (uint word = 0u; word < 14u; ++word)
+    for (uint word = 0u; word < kIndirectCommandWordCount; ++word)
     {
-        uint value = (word == 10u) ? instances : Templates.Load(src + 4u * word);
+        uint value = (word == kIndirectCommandInstanceCountWord) ? instances : Templates.Load(src + 4u * word);
         Args.Store(dst + 4u * word, value);
     }
 }

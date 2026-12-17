@@ -45,15 +45,31 @@ struct BinRange
     uint capacity;
 };
 
+static const uint kIndirectCommandWordCount = 14u;
+static const uint kIndirectCommandByteStride = 56u;
+static const uint kIndirectCommandInstanceCountWord = 10u;
+
 // Transforms[T] uses the 256-byte MeshConstants layout (World at 0, WorldIT at 64).
 // MiniEngine stores matrix columns in consecutive float4 slots.
-float4x4 LoadObjectWorldMatrix(ByteAddressBuffer transforms, uint transformIndex)
+void LoadObjectWorldColumns(
+    ByteAddressBuffer transforms,
+    uint transformIndex,
+    out float4 col0,
+    out float4 col1,
+    out float4 col2,
+    out float4 col3)
 {
     uint baseOffset = transformIndex * 256u;
-    float4 x = asfloat(transforms.Load4(baseOffset));
-    float4 y = asfloat(transforms.Load4(baseOffset + 16u));
-    float4 z = asfloat(transforms.Load4(baseOffset + 32u));
-    float4 w = asfloat(transforms.Load4(baseOffset + 48u));
+    col0 = asfloat(transforms.Load4(baseOffset));
+    col1 = asfloat(transforms.Load4(baseOffset + 16u));
+    col2 = asfloat(transforms.Load4(baseOffset + 32u));
+    col3 = asfloat(transforms.Load4(baseOffset + 48u));
+}
+
+float4x4 LoadObjectWorldMatrix(ByteAddressBuffer transforms, uint transformIndex)
+{
+    float4 x, y, z, w;
+    LoadObjectWorldColumns(transforms, transformIndex, x, y, z, w);
     return transpose(float4x4(x, y, z, w));
 }
 

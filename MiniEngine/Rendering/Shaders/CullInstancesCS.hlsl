@@ -34,11 +34,8 @@ float3 TransformAffinePoint(float4 c0, float4 c1, float4 c2, float4 c3, float3 p
 
 bool IntersectsViewFrustum(GpuObject obj)
 {
-    uint baseOffset = obj.transformIndex * 256u;
-    float4 w0 = asfloat(Transforms.Load4(baseOffset));
-    float4 w1 = asfloat(Transforms.Load4(baseOffset + 16u));
-    float4 w2 = asfloat(Transforms.Load4(baseOffset + 32u));
-    float4 w3 = asfloat(Transforms.Load4(baseOffset + 48u));
+    float4 w0, w1, w2, w3;
+    LoadObjectWorldColumns(Transforms, obj.transformIndex, w0, w1, w2, w3);
 
     float3 centerWS = TransformAffinePoint(w0, w1, w2, w3, obj.localSphere.xyz);
     float scale2 = max(dot(w0.xyz, w0.xyz), max(dot(w1.xyz, w1.xyz), dot(w2.xyz, w2.xyz)));

@@ -91,6 +91,7 @@ namespace Renderer
 
     DescriptorHandle m_CommonTextures;
 
+    bool s_GpuPipelinesInitialized = false;
     bool s_SupportsGpuDrawing = false;
     std::wstring s_GpuDrawingDisabledReason;
     std::unique_ptr<RootSignature> s_GpuGraphicsRootSig;
@@ -106,6 +107,14 @@ namespace
 {
     constexpr uint32_t kTextureHeapCapacity = 4096;
     constexpr uint32_t kSamplerHeapCapacity = 2048;
+    constexpr uint32_t kCommonTextureDescriptorCount = 8;
+
+    SamplerDesc MakeDefaultMaterialSamplerDesc()
+    {
+        SamplerDesc desc;
+        desc.MaxAnisotropy = 8;
+        return desc;
+    }
 
     uint32_t SelectDepthSourcePSO(uint16_t psoFlags, bool shadow)
     {
@@ -162,11 +171,18 @@ namespace
         return true;
     }
 
-    void InitializeGpuDrivenPipelines(const SamplerDesc& defaultSamplerDesc, const SamplerDesc& cubeMapSamplerDesc)
+    void EnsureGpuDrivenPipelinesInitialized()
     {
+        if (s_GpuPipelinesInitialized || !s_Initialized)
+            return;
+
+        s_GpuPipelinesInitialized = true;
         s_SupportsGpuDrawing = QueryGpuDrawingCapabilities(s_GpuDrawingDisabledReason);
         if (!s_SupportsGpuDrawing)
             return;
+
+        const SamplerDesc defaultSamplerDesc = MakeDefaultMaterialSamplerDesc();
+        const SamplerDesc cubeMapSamplerDesc = defaultSamplerDesc;
 
         s_GpuGraphicsRootSig = std::make_unique<RootSignature>(kNumGpuGraphicsRootBindings, 3);
         s_GpuGraphicsRootSig->InitStaticSampler(10, defaultSamplerDesc, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -236,11 +252,8 @@ void Renderer::Initialize(void)
     if (s_Initialized)
         return;
 
-    SamplerDesc DefaultSamplerDesc;
-    DefaultSamplerDesc.MaxAnisotropy = 8;
-
+    SamplerDesc DefaultSamplerDesc = MakeDefaultMaterialSamplerDesc();
     SamplerDesc CubeMapSamplerDesc = DefaultSamplerDesc;
-    //CubeMapSamplerDesc.MaxLOD = 6.0f;
 
     m_RootSig.Reset(kNumRootBindings, 3);
     m_RootSig.InitStaticSampler(10, DefaultSamplerDesc, D3D12_SHADER_VISIBILITY_PIXEL);
@@ -402,25 +415,27 @@ void Renderer::Initialize(void)
     g_SSAOFullScreenID = g_SSAOFullScreen.GetVersionID();
     g_ShadowBufferID = g_ShadowBuffer.GetVersionID();
 
-    InitializeGpuDrivenPipelines(DefaultSamplerDesc, CubeMapSamplerDesc);
-
     s_Initialized = true;
 }
 
 bool Renderer::SupportsGpuDrawing(std::wstring* reasonOut)
 {
-    if (reasonOut != nullptr)
+    if (!s_Initialized)
     {
-        if (!s_Initialized)
+        if (reasonOut != nullptr)
             *reasonOut = L"Renderer is not initialized.";
-        else
-            *reasonOut = s_SupportsGpuDrawing ? L"" : s_GpuDrawingDisabledReason;
+        return false;
     }
-    return s_Initialized && s_SupportsGpuDrawing;
+
+    EnsureGpuDrivenPipelinesInitialized();
+    if (reasonOut != nullptr)
+        *reasonOut = s_SupportsGpuDrawing ? L"" : s_GpuDrawingDisabledReason;
+    return s_SupportsGpuDrawing;
 }
 
 uint32_t Renderer::ResolveGpuPSO(Pass pass, const Mesh& mesh)
 {
+    EnsureGpuDrivenPipelinesInitialized();
     ASSERT(s_Initialized && s_SupportsGpuDrawing, "GPU-driven drawing is not supported or initialized.");
     ASSERT((mesh.psoFlags & (PSOFlags::kHasSkin | PSOFlags::kAlphaBlend)) == 0,
         "Skinned and alpha-blended meshes are not supported by GPU-driven PSOs.");
@@ -531,6 +546,15 @@ const ComputePSO& Renderer::GetBuildPSO(void)
     return *s_BuildPSO;
 }
 
+void Renderer::BindGpuGraphicsDescriptorTables(GraphicsContext& gfxContext)
+{
+    gfxContext.SetDescriptorHeap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, s_TextureHeap.GetHeapPointer());
+    gfxContext.SetDescriptorHeap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, s_SamplerHeap.GetHeapPointer());
+    gfxContext.SetDescriptorTable(kGpuTexturesTable, s_TextureHeap[kCommonTextureDescriptorCount]);
+    gfxContext.SetDescriptorTable(kGpuSamplersTable, s_SamplerHeap[0]);
+    gfxContext.SetDescriptorTable(kGpuCommonSRVsTable, m_CommonTextures);
+}
+
 void Renderer::UpdateGlobalDescriptors(void)
 {
     if (g_SSAOFullScreenID == g_SSAOFullScreen.GetVersionID() &&
@@ -605,6 +629,7 @@ void Renderer::Shutdown(void)
     s_BuildRootSig.reset();
     s_CullRootSig.reset();
     s_GpuGraphicsRootSig.reset();
+    s_GpuPipelinesInitialized = false;
     s_SupportsGpuDrawing = false;
     s_GpuDrawingDisabledReason.clear();
     sm_PSOs.clear();
@@ -702,6 +727,7 @@ bool Renderer::InitializeModelResources(Model& model, const ModelRenderInitData&
     }
 
     std::vector<uint32_t> tableOffsets(initData.numMaterials);
+    model.m_GpuMaterials.resize(initData.numMaterials);
     for (uint32_t matIdx = 0; matIdx < initData.numMaterials; ++matIdx)
     {
         const MaterialTextureData& srcMat = initData.materialTextures[matIdx];
@@ -733,14 +759,14 @@ bool Renderer::InitializeModelResources(Model& model, const ModelRenderInitData&
         g_Device->CopyDescriptors(1, &TextureHandles, &DestCount,
             DestCount, SourceTextures, SourceCounts, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
+        uint32_t SamplerDescriptorTable = 0;
         uint32_t addressModes = srcMat.addressModes;
         auto samplerMapLookup = s_SamplerPermutations.find(addressModes);
         if (samplerMapLookup == s_SamplerPermutations.end())
         {
             DescriptorHandle SamplerHandles = s_SamplerHeap.Alloc(kNumTextures);
-            uint32_t SamplerDescriptorTable = s_SamplerHeap.GetOffsetOfHandle(SamplerHandles);
+            SamplerDescriptorTable = s_SamplerHeap.GetOffsetOfHandle(SamplerHandles);
             s_SamplerPermutations[addressModes] = SamplerDescriptorTable;
-            tableOffsets[matIdx] = SRVDescriptorTable | (SamplerDescriptorTable << 16);
 
             D3D12_CPU_DESCRIPTOR_HANDLE SourceSamplers[kNumTextures];
             uint32_t modes = addressModes;
@@ -754,24 +780,15 @@ bool Renderer::InitializeModelResources(Model& model, const ModelRenderInitData&
         }
         else
         {
-            tableOffsets[matIdx] = SRVDescriptorTable | (samplerMapLookup->second << 16);
+            SamplerDescriptorTable = samplerMapLookup->second;
         }
-    }
 
-    model.m_GpuMaterials.resize(initData.numMaterials);
-    for (uint32_t matIdx = 0; matIdx < initData.numMaterials; ++matIdx)
-    {
-        const uint32_t offsetPair = tableOffsets[matIdx];
-        const uint32_t srvHeapIndex = offsetPair & 0xFFFF;
-        const uint32_t samplerHeapIndex = offsetPair >> 16;
+        ASSERT(SRVDescriptorTable >= kCommonTextureDescriptorCount &&
+            SRVDescriptorTable + kNumTextures <= kTextureHeapCapacity &&
+            SamplerDescriptorTable + kNumTextures <= kSamplerHeapCapacity,
+            "Material descriptor offset out of bindless heap range.");
 
-        if (srvHeapIndex < kCommonTextureDescriptorCount ||
-            srvHeapIndex + kNumTextures > kTextureHeapCapacity ||
-            samplerHeapIndex + kNumTextures > kSamplerHeapCapacity)
-        {
-            errorOut = L"Material descriptor offset out of bindless heap range.";
-            return false;
-        }
+        tableOffsets[matIdx] = SRVDescriptorTable | (SamplerDescriptorTable << 16);
 
         const MaterialConstantData& src = initData.materialConstants[matIdx];
         GpuMaterial& dst = model.m_GpuMaterials[matIdx];
@@ -781,8 +798,8 @@ bool Renderer::InitializeModelResources(Model& model, const ModelRenderInitData&
         dst.metallicFactor = src.metallicFactor;
         dst.roughnessFactor = src.roughnessFactor;
         dst.flags = src.flags;
-        dst.textureBase = srvHeapIndex - kCommonTextureDescriptorCount;
-        dst.samplerBase = samplerHeapIndex;
+        dst.textureBase = SRVDescriptorTable - kCommonTextureDescriptorCount;
+        dst.samplerBase = SamplerDescriptorTable;
         dst.reserved[0] = 0;
         dst.reserved[1] = 0;
         dst.reserved[2] = 0;
@@ -1213,6 +1230,22 @@ void MeshSorter::RenderPreparedMeshes(
 {
 	ASSERT(m_DSV != nullptr);
 
+    bool hasAnyDraws = false;
+    for (DrawPass p = m_CurrentPass; p <= pass; p = (DrawPass)(p + 1))
+    {
+        if (m_PassCounts[p] > 0)
+        {
+            hasAnyDraws = true;
+            break;
+        }
+    }
+    if (!hasAnyDraws)
+    {
+        if (m_CurrentPass <= pass)
+            m_CurrentPass = (DrawPass)(pass + 1);
+        return;
+    }
+
     Renderer::UpdateGlobalDescriptors();
 
     context.SetRootSignature(m_RootSig);
@@ -1289,7 +1322,8 @@ void MeshSorter::RenderPreparedMeshes(
 			}
 		}
 
-        context.SetViewportAndScissor(m_Viewport, m_Scissor);
+        if (m_BatchType != kShadows || m_Viewport.Width > 0.0f)
+            context.SetViewportAndScissor(m_Viewport, m_Scissor);
         context.FlushResourceBarriers();
 
         const uint32_t lastDraw = m_CurrentDraw + passCount;
@@ -1314,11 +1348,7 @@ void MeshSorter::RenderPreparedMeshes(
 
             if (m_CurrentPass == kZPass)
             {
-                bool alphaTest = (mesh.psoFlags & PSOFlags::kAlphaTest) == PSOFlags::kAlphaTest;
-                uint32_t stride = alphaTest ? 16u : 12u;
-                if (mesh.numJoints > 0)
-                    stride += 16;
-                context.SetVertexBuffer(0, {object.bufferPtr + mesh.vbDepthOffset, mesh.vbDepthSize, stride});
+                context.SetVertexBuffer(0, {object.bufferPtr + mesh.vbDepthOffset, mesh.vbDepthSize, mesh.GetDepthVertexStride()});
             }
             else
             {

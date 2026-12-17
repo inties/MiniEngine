@@ -82,6 +82,14 @@ struct Mesh
         uint32_t baseVertex;  // Offset to first vertex in vertex buffer
     };
     Draw draw[1];           // Actually 1 or more draws
+
+    uint32_t GetDepthVertexStride() const
+    {
+        uint32_t stride = (psoFlags & PSOFlags::kAlphaTest) ? 16u : 12u;
+        if ((psoFlags & PSOFlags::kHasSkin) != 0 || numJoints > 0)
+            stride += 16u;
+        return stride;
+    }
 };
 
 struct GraphNode // 96 bytes

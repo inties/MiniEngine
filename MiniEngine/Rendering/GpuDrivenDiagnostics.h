@@ -40,8 +40,7 @@ public:
         const SceneTransforms& transforms,
         const Math::BaseCamera& mainCamera,
         const Math::BaseCamera& shadowCamera,
-        DrawingMode effectiveMode,
-        bool includeShadowAndColor);
+        DrawingMode effectiveMode);
 
 private:
     struct ViewReadback
@@ -64,6 +63,7 @@ private:
     };
 
     bool m_Recorded = false;
+    bool m_IncludeShadowAndColor = false;
     uint32_t m_ObjectCount = 0;
     uint32_t m_GroupCount = 0;
 

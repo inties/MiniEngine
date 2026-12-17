@@ -139,6 +139,8 @@ void RootSignature::Finalize(const std::wstring& name, D3D12_ROOT_SIGNATURE_FLAG
     }
 
     ASSERT((directTableMask & ~allTableMask) == 0, "directTableMask may only reference descriptor table root parameters");
+    if (directTableMask != 0)
+        HashCode = Utility::HashState(&directTableMask, 1, HashCode);
 
     ID3D12RootSignature** RSRef = nullptr;
     bool firstCompile = false;

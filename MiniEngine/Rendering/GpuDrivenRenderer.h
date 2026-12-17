@@ -27,11 +27,28 @@ enum class DrawingMode : uint32_t
     GpuCull = 2
 };
 
+inline const wchar_t* DrawingModeName(DrawingMode mode)
+{
+    switch (mode)
+    {
+    case DrawingMode::CPU: return L"CPU";
+    case DrawingMode::IndirectAll: return L"Indirect All";
+    case DrawingMode::GpuCull: return L"GPU Cull";
+    default: return L"Unknown";
+    }
+}
+
 struct SceneTransforms
 {
     ByteAddressBuffer gpuBuffer;
     std::vector<uint32_t> transformBase; // First node transform index per Scene instance
     uint32_t totalNodeCount = 0;
+
+    D3D12_GPU_VIRTUAL_ADDRESS GetInstanceGpuAddress(uint32_t instanceIndex) const
+    {
+        return gpuBuffer.GetGpuVirtualAddress() +
+            static_cast<uint64_t>(transformBase[instanceIndex]) * sizeof(MeshConstants);
+    }
 
     void Destroy()
     {
@@ -76,6 +93,16 @@ struct BinRange
 //   [9..13]  D3D12_DRAW_INDEXED_ARGUMENTS (20B, word 10 = InstanceCount)
 struct IndirectDrawCommand
 {
+    static constexpr uint32_t kWordVisibleBase = 0u;
+    static constexpr uint32_t kWordVbv = 1u;
+    static constexpr uint32_t kWordIbv = 5u;
+    static constexpr uint32_t kWordDrawArgs = 9u;
+    static constexpr uint32_t kWordIndexCount = 9u;
+    static constexpr uint32_t kWordInstanceCount = 10u;
+    static constexpr uint32_t kWordStartIndex = 11u;
+    static constexpr uint32_t kWordBaseVertex = 12u;
+    static constexpr uint32_t kWordStartInstance = 13u;
+
     uint32_t words[14];
 };
 
@@ -124,26 +151,38 @@ public:
         kViewCount = 2
     };
 
+    static constexpr View GetViewForPass(Renderer::Pass pass)
+    {
+        return (pass == Renderer::Pass::Shadow) ? kViewShadow : kViewMain;
+    }
+
     struct DiagnosticResources
     {
-        const ByteAddressBuffer* objectsBuffer = nullptr;
-        const ByteAddressBuffer* groupsBuffer = nullptr;
+        struct BufferEntry
+        {
+            GpuBuffer* buffer = nullptr;
+            D3D12_RESOURCE_STATES restoreState = D3D12_RESOURCE_STATE_GENERIC_READ;
+            bool requiresTransition = false;
+        };
+
+        BufferEntry objects;
+        BufferEntry groups;
         uint32_t objectCount = 0;
         uint32_t groupCount = 0;
 
         struct ViewBuffers
         {
-            ByteAddressBuffer* visibleIDs = nullptr;
-            ByteAddressBuffer* instanceCounts = nullptr;
+            BufferEntry visibleIDs;
+            BufferEntry instanceCounts;
         } views[kViewCount] = {};
 
         struct PassBuffers
         {
-            const ByteAddressBuffer* drawItemsBuffer = nullptr;
-            const ByteAddressBuffer* binRangesBuffer = nullptr;
-            const ByteAddressBuffer* templatesBuffer = nullptr;
-            IndirectArgsBuffer* argsBuffer = nullptr;
-            ByteAddressBuffer* commandCountsBuffer = nullptr;
+            BufferEntry drawItems;
+            BufferEntry binRanges;
+            BufferEntry templates;
+            BufferEntry args;
+            BufferEntry commandCounts;
             uint32_t templateCount = 0;
             const PipelineBatch* batches = nullptr;
             uint32_t batchCount = 0;
@@ -160,7 +199,6 @@ public:
     void Shutdown();
 
     DrawingMode ResolveMode(DrawingMode requested, bool separateZPass, std::wstring* reasonOut = nullptr) const;
-    bool IsAvailable() const { return m_Available; }
 
     void SubmitCpuSubset(Renderer::MeshSorter& sorter, const Scene& scene,
         const SceneTransforms& transforms, bool shadow) const;
@@ -216,9 +254,22 @@ private:
         }
     };
 
+    struct PassBuildData
+    {
+        std::vector<DrawItem> drawItems;
+        std::vector<BinRange> binRanges;
+        std::vector<IndirectDrawCommand> templates;
+        std::vector<PipelineBatch> batches;
+    };
+
     void DispatchCull(GraphicsContext& gfxContext, View view, const Math::BaseCamera& camera,
         const SceneTransforms& transforms, bool forceAll);
     void DispatchBuild(GraphicsContext& gfxContext, Renderer::Pass pass, View view);
+    void CreateGpuResources(
+        const std::vector<GpuObject>& objects,
+        const std::vector<InstanceGroup>& groups,
+        const std::vector<GpuMaterial>& materials,
+        PassBuildData passData[static_cast<uint32_t>(Renderer::Pass::Count)]);
 
     bool m_Available = false;
     std::wstring m_UnavailableReason;
@@ -228,7 +279,6 @@ private:
     ByteAddressBuffer m_MaterialsBuffer;
     uint32_t m_ObjectCount = 0;
     uint32_t m_GroupCount = 0;
-    uint32_t m_MaterialCount = 0;
 
     ViewBuffers m_Views[kViewCount];
     PassBuffers m_Passes[static_cast<uint32_t>(Renderer::Pass::Count)];

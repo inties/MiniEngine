@@ -139,8 +139,7 @@ void Renderer::CompileMesh(
 
         mesh->numDraws = (uint16_t)numDraws;
 
-        const uint32_t depthStride =
-            12u + ((mesh->psoFlags & PSOFlags::kAlphaTest) ? 4u : 0u) + ((mesh->psoFlags & PSOFlags::kHasSkin) ? 16u : 0u);
+        const uint32_t depthStride = mesh->GetDepthVertexStride();
         uint32_t drawIdx = 0;
         uint32_t vbBytes = 0;
         uint32_t depthBytes = 0;

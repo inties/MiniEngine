@@ -31,17 +31,6 @@ namespace
 
     bool s_VerifyGpuFrameRequested = false;
     CallbackTrigger s_VerifyGpuFrame("Renderer/Verify GPU Frame", [](void*) { s_VerifyGpuFrameRequested = true; });
-
-    const wchar_t* DrawingModeName(DrawingMode mode)
-    {
-        switch (mode)
-        {
-        case DrawingMode::CPU: return L"CPU";
-        case DrawingMode::IndirectAll: return L"Indirect All";
-        case DrawingMode::GpuCull: return L"GPU Cull";
-        default: return L"Unknown";
-        }
-    }
 }
 
 SceneRenderer::~SceneRenderer()
@@ -171,7 +160,6 @@ void SceneRenderer::SubmitAllInstancesCpu(MeshSorter& sorter, const Scene& scene
     if (m_SceneTransforms.totalNodeCount == 0)
         return;
 
-    const D3D12_GPU_VIRTUAL_ADDRESS sceneTransformsBase = m_SceneTransforms.gpuBuffer.GetGpuVirtualAddress();
     const uint32_t instanceCount = scene.GetInstanceCount();
     for (uint32_t i = 0; i < instanceCount; ++i)
     {
@@ -180,8 +168,7 @@ void SceneRenderer::SubmitAllInstancesCpu(MeshSorter& sorter, const Scene& scene
         if (model == nullptr || model->m_NumMeshes == 0)
             continue;
 
-        const D3D12_GPU_VIRTUAL_ADDRESS instanceCBV =
-            sceneTransformsBase + static_cast<uint64_t>(m_SceneTransforms.transformBase[i]) * sizeof(MeshConstants);
+        const D3D12_GPU_VIRTUAL_ADDRESS instanceCBV = m_SceneTransforms.GetInstanceGpuAddress(i);
         const AffineTransform* nodeWorlds = instance.GetNodeWorldTransforms();
         const Joint* skeleton = instance.GetSkeleton();
 
@@ -358,8 +345,6 @@ void SceneRenderer::Render(const Scene& scene)
                 D3D12_VIEWPORT shadowViewport = {};
                 D3D12_RECT shadowScissor = {};
                 Renderer::BeginShadow(gfxContext, g_ShadowBuffer, shadowViewport, shadowScissor);
-                shadowSorter.SetViewport(shadowViewport);
-                shadowSorter.SetScissor(shadowScissor);
 
                 if (useGpuPath)
                 {
@@ -425,7 +410,7 @@ void SceneRenderer::Render(const Scene& scene)
             verifier.RecordCopies(gfxContext, m_GpuDrivenRenderer.GetDiagnosticResources(), needColor);
             const uint64_t fenceValue = gfxContext.Finish();
             verifier.WaitAndVerify(
-                fenceValue, scene, m_SceneTransforms, camera, m_SunShadowCamera, effectiveMode, needColor);
+                fenceValue, scene, m_SceneTransforms, camera, m_SunShadowCamera, effectiveMode);
         }
     }
     else
