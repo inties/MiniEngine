@@ -41,8 +41,23 @@
 #include "CompiledShaders/CutoutDepthPS.h"
 #include "CompiledShaders/SkyboxVS.h"
 #include "CompiledShaders/SkyboxPS.h"
+#include "CompiledShaders/GpuDepthOnlyVS.h"
+#include "CompiledShaders/GpuCutoutDepthVS.h"
+#include "CompiledShaders/GpuCutoutDepthPS.h"
+#include "CompiledShaders/GpuDefaultVS.h"
+#include "CompiledShaders/GpuDefaultPS.h"
+#include "CompiledShaders/GpuDefaultNoUV1VS.h"
+#include "CompiledShaders/GpuDefaultNoUV1PS.h"
+#include "CompiledShaders/GpuDefaultNoTangentVS.h"
+#include "CompiledShaders/GpuDefaultNoTangentPS.h"
+#include "CompiledShaders/GpuDefaultNoTangentNoUV1VS.h"
+#include "CompiledShaders/GpuDefaultNoTangentNoUV1PS.h"
+#include "CompiledShaders/CullInstancesCS.h"
+#include "CompiledShaders/BuildDrawCommandsCS.h"
 
+#include <climits>
 #include <cstring>
+#include <memory>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -75,13 +90,137 @@ namespace Renderer
     GraphicsPSO m_DefaultPSO(L"Renderer: Default PSO"); // Not finalized.  Used as a template.
 
     DescriptorHandle m_CommonTextures;
+
+    bool s_SupportsGpuDrawing = false;
+    std::wstring s_GpuDrawingDisabledReason;
+    std::unique_ptr<RootSignature> s_GpuGraphicsRootSig;
+    std::unique_ptr<RootSignature> s_CullRootSig;
+    std::unique_ptr<RootSignature> s_BuildRootSig;
+    std::unique_ptr<ComputePSO> s_CullPSO;
+    std::unique_ptr<ComputePSO> s_BuildPSO;
+    std::vector<GraphicsPSO> s_GpuPSOs;
+    std::unordered_map<uint64_t, uint32_t> s_GpuPsoCache;
 }
 
 namespace
 {
     constexpr uint32_t kTextureHeapCapacity = 4096;
     constexpr uint32_t kSamplerHeapCapacity = 2048;
-    constexpr uint32_t kCommonTextureDescriptorCount = 8;
+
+    uint32_t SelectDepthSourcePSO(uint16_t psoFlags, bool shadow)
+    {
+        const bool alphaTest = (psoFlags & PSOFlags::kAlphaTest) == PSOFlags::kAlphaTest;
+        const bool skinned = (psoFlags & PSOFlags::kHasSkin) == PSOFlags::kHasSkin;
+        const uint32_t depthPSO = (skinned ? 2u : 0u) + (alphaTest ? 1u : 0u);
+        return shadow ? (depthPSO + 4u) : depthPSO;
+    }
+
+    uint32_t SelectColorSourcePSO(const Mesh& mesh, bool separateZPass)
+    {
+        const bool alphaBlend = (mesh.psoFlags & PSOFlags::kAlphaBlend) == PSOFlags::kAlphaBlend;
+        const bool alphaTest = (mesh.psoFlags & PSOFlags::kAlphaTest) == PSOFlags::kAlphaTest;
+        if (!alphaBlend && (separateZPass || alphaTest))
+            return static_cast<uint32_t>(mesh.pso) + 1u;
+        return static_cast<uint32_t>(mesh.pso);
+    }
+
+    bool QueryGpuDrawingCapabilities(std::wstring& reasonOut)
+    {
+        reasonOut.clear();
+
+        D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+        if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) ||
+            options.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_2)
+        {
+            reasonOut = L"Device requires D3D12 Resource Binding Tier 2 or higher for bindless GPU-driven rendering.";
+            return false;
+        }
+
+        D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+        if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1))) ||
+            !options1.WaveOps)
+        {
+            reasonOut = L"Device does not support HLSL Wave operations required by GPU culling and command building.";
+            return false;
+        }
+
+#if defined(_M_X64)
+        constexpr D3D_SHADER_MODEL kRequiredShaderModel = D3D_SHADER_MODEL_6_2;
+        constexpr const wchar_t* kRequiredShaderModelName = L"6.2";
+#else
+        constexpr D3D_SHADER_MODEL kRequiredShaderModel = D3D_SHADER_MODEL_6_0;
+        constexpr const wchar_t* kRequiredShaderModelName = L"6.0";
+#endif
+        D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { kRequiredShaderModel };
+        if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) ||
+            shaderModel.HighestShaderModel < kRequiredShaderModel)
+        {
+            reasonOut = std::wstring(L"Device does not support required Shader Model ") + kRequiredShaderModelName + L".";
+            return false;
+        }
+
+        return true;
+    }
+
+    void InitializeGpuDrivenPipelines(const SamplerDesc& defaultSamplerDesc, const SamplerDesc& cubeMapSamplerDesc)
+    {
+        s_SupportsGpuDrawing = QueryGpuDrawingCapabilities(s_GpuDrawingDisabledReason);
+        if (!s_SupportsGpuDrawing)
+            return;
+
+        s_GpuGraphicsRootSig = std::make_unique<RootSignature>(kNumGpuGraphicsRootBindings, 3);
+        s_GpuGraphicsRootSig->InitStaticSampler(10, defaultSamplerDesc, D3D12_SHADER_VISIBILITY_PIXEL);
+        s_GpuGraphicsRootSig->InitStaticSampler(11, SamplerShadowDesc, D3D12_SHADER_VISIBILITY_PIXEL);
+        s_GpuGraphicsRootSig->InitStaticSampler(12, cubeMapSamplerDesc, D3D12_SHADER_VISIBILITY_PIXEL);
+        (*s_GpuGraphicsRootSig)[kGpuVisibleBase].InitAsConstants(0, 1, D3D12_SHADER_VISIBILITY_VERTEX, 0);
+        (*s_GpuGraphicsRootSig)[kGpuGlobalCBV].InitAsConstantBuffer(1, D3D12_SHADER_VISIBILITY_ALL, 0);
+        (*s_GpuGraphicsRootSig)[kGpuObjectsSRV].InitAsBufferSRV(0, D3D12_SHADER_VISIBILITY_VERTEX, 2);
+        (*s_GpuGraphicsRootSig)[kGpuTransformsSRV].InitAsBufferSRV(1, D3D12_SHADER_VISIBILITY_VERTEX, 2);
+        (*s_GpuGraphicsRootSig)[kGpuVisibleIDsSRV].InitAsBufferSRV(2, D3D12_SHADER_VISIBILITY_VERTEX, 2);
+        (*s_GpuGraphicsRootSig)[kGpuMaterialsSRV].InitAsBufferSRV(3, D3D12_SHADER_VISIBILITY_PIXEL, 2);
+        (*s_GpuGraphicsRootSig)[kGpuTexturesTable].InitAsDescriptorRange(
+            D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, UINT_MAX, D3D12_SHADER_VISIBILITY_PIXEL, 1);
+        (*s_GpuGraphicsRootSig)[kGpuSamplersTable].InitAsDescriptorRange(
+            D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 0, UINT_MAX, D3D12_SHADER_VISIBILITY_PIXEL, 1);
+        (*s_GpuGraphicsRootSig)[kGpuCommonSRVsTable].InitAsDescriptorRange(
+            D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 10, kCommonTextureDescriptorCount, D3D12_SHADER_VISIBILITY_PIXEL, 0);
+
+        constexpr uint32_t kDirectTableMask =
+            (1u << kGpuTexturesTable) | (1u << kGpuSamplersTable) | (1u << kGpuCommonSRVsTable);
+        s_GpuGraphicsRootSig->Finalize(
+            L"GpuDrivenGraphicsRootSig",
+            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
+            kDirectTableMask);
+
+        s_CullRootSig = std::make_unique<RootSignature>(kNumGpuCullRootBindings, 0);
+        (*s_CullRootSig)[kCullConstantsCBV].InitAsConstantBuffer(0);
+        (*s_CullRootSig)[kCullObjectsSRV].InitAsBufferSRV(0);
+        (*s_CullRootSig)[kCullGroupsSRV].InitAsBufferSRV(1);
+        (*s_CullRootSig)[kCullTransformsSRV].InitAsBufferSRV(2);
+        (*s_CullRootSig)[kCullVisibleIDsUAV].InitAsBufferUAV(0);
+        (*s_CullRootSig)[kCullInstanceCountsUAV].InitAsBufferUAV(1);
+        s_CullRootSig->Finalize(L"GpuCullRootSig");
+
+        s_CullPSO = std::make_unique<ComputePSO>(L"Renderer: Cull Instances CS");
+        s_CullPSO->SetRootSignature(*s_CullRootSig);
+        s_CullPSO->SetComputeShader(g_pCullInstancesCS, sizeof(g_pCullInstancesCS));
+        s_CullPSO->Finalize();
+
+        s_BuildRootSig = std::make_unique<RootSignature>(kNumGpuBuildRootBindings, 0);
+        (*s_BuildRootSig)[kBuildConstantsCBV].InitAsConstantBuffer(0);
+        (*s_BuildRootSig)[kBuildDrawItemsSRV].InitAsBufferSRV(0);
+        (*s_BuildRootSig)[kBuildBinRangesSRV].InitAsBufferSRV(1);
+        (*s_BuildRootSig)[kBuildTemplatesSRV].InitAsBufferSRV(2);
+        (*s_BuildRootSig)[kBuildInstanceCountsSRV].InitAsBufferSRV(3);
+        (*s_BuildRootSig)[kBuildArgsUAV].InitAsBufferUAV(0);
+        (*s_BuildRootSig)[kBuildCommandCountsUAV].InitAsBufferUAV(1);
+        s_BuildRootSig->Finalize(L"GpuBuildRootSig");
+
+        s_BuildPSO = std::make_unique<ComputePSO>(L"Renderer: Build Draw Commands CS");
+        s_BuildPSO->SetRootSignature(*s_BuildRootSig);
+        s_BuildPSO->SetComputeShader(g_pBuildDrawCommandsCS, sizeof(g_pBuildDrawCommandsCS));
+        s_BuildPSO->Finalize();
+    }
 
     D3D12_CPU_DESCRIPTOR_HANDLE GetMaterialSampler(uint32_t addressModes)
     {
@@ -263,7 +402,133 @@ void Renderer::Initialize(void)
     g_SSAOFullScreenID = g_SSAOFullScreen.GetVersionID();
     g_ShadowBufferID = g_ShadowBuffer.GetVersionID();
 
+    InitializeGpuDrivenPipelines(DefaultSamplerDesc, CubeMapSamplerDesc);
+
     s_Initialized = true;
+}
+
+bool Renderer::SupportsGpuDrawing(std::wstring* reasonOut)
+{
+    if (reasonOut != nullptr)
+    {
+        if (!s_Initialized)
+            *reasonOut = L"Renderer is not initialized.";
+        else
+            *reasonOut = s_SupportsGpuDrawing ? L"" : s_GpuDrawingDisabledReason;
+    }
+    return s_Initialized && s_SupportsGpuDrawing;
+}
+
+uint32_t Renderer::ResolveGpuPSO(Pass pass, const Mesh& mesh)
+{
+    ASSERT(s_Initialized && s_SupportsGpuDrawing, "GPU-driven drawing is not supported or initialized.");
+    ASSERT((mesh.psoFlags & (PSOFlags::kHasSkin | PSOFlags::kAlphaBlend)) == 0,
+        "Skinned and alpha-blended meshes are not supported by GPU-driven PSOs.");
+
+    uint32_t sourcePsoIdx = 0;
+    switch (pass)
+    {
+    case Pass::Depth:
+        sourcePsoIdx = SelectDepthSourcePSO(mesh.psoFlags, false);
+        break;
+    case Pass::Shadow:
+        sourcePsoIdx = SelectDepthSourcePSO(mesh.psoFlags, true);
+        break;
+    case Pass::Opaque:
+        sourcePsoIdx = SelectColorSourcePSO(mesh, true);
+        break;
+    default:
+        ASSERT(false, "Invalid Renderer::Pass value.");
+        return 0;
+    }
+
+    ASSERT(sourcePsoIdx < sm_PSOs.size(), "Source CPU PSO index out of range.");
+
+    const uint64_t cacheKey = (static_cast<uint64_t>(pass) << 32) | static_cast<uint64_t>(sourcePsoIdx);
+    auto found = s_GpuPsoCache.find(cacheKey);
+    if (found != s_GpuPsoCache.end())
+        return found->second;
+
+    GraphicsPSO gpuPso = sm_PSOs[sourcePsoIdx];
+    gpuPso.SetRootSignature(*s_GpuGraphicsRootSig);
+
+    if (pass == Pass::Depth || pass == Pass::Shadow)
+    {
+        if ((mesh.psoFlags & PSOFlags::kAlphaTest) == PSOFlags::kAlphaTest)
+        {
+            gpuPso.SetVertexShader(g_pGpuCutoutDepthVS, sizeof(g_pGpuCutoutDepthVS));
+            gpuPso.SetPixelShader(g_pGpuCutoutDepthPS, sizeof(g_pGpuCutoutDepthPS));
+        }
+        else
+        {
+            gpuPso.SetVertexShader(g_pGpuDepthOnlyVS, sizeof(g_pGpuDepthOnlyVS));
+        }
+    }
+    else
+    {
+        const bool hasTangent = (mesh.psoFlags & PSOFlags::kHasTangent) != 0;
+        const bool hasUV1 = (mesh.psoFlags & PSOFlags::kHasUV1) != 0;
+        if (hasTangent && hasUV1)
+        {
+            gpuPso.SetVertexShader(g_pGpuDefaultVS, sizeof(g_pGpuDefaultVS));
+            gpuPso.SetPixelShader(g_pGpuDefaultPS, sizeof(g_pGpuDefaultPS));
+        }
+        else if (hasTangent)
+        {
+            gpuPso.SetVertexShader(g_pGpuDefaultNoUV1VS, sizeof(g_pGpuDefaultNoUV1VS));
+            gpuPso.SetPixelShader(g_pGpuDefaultNoUV1PS, sizeof(g_pGpuDefaultNoUV1PS));
+        }
+        else if (hasUV1)
+        {
+            gpuPso.SetVertexShader(g_pGpuDefaultNoTangentVS, sizeof(g_pGpuDefaultNoTangentVS));
+            gpuPso.SetPixelShader(g_pGpuDefaultNoTangentPS, sizeof(g_pGpuDefaultNoTangentPS));
+        }
+        else
+        {
+            gpuPso.SetVertexShader(g_pGpuDefaultNoTangentNoUV1VS, sizeof(g_pGpuDefaultNoTangentNoUV1VS));
+            gpuPso.SetPixelShader(g_pGpuDefaultNoTangentNoUV1PS, sizeof(g_pGpuDefaultNoTangentNoUV1PS));
+        }
+    }
+
+    gpuPso.Finalize();
+
+    for (uint32_t i = 0; i < static_cast<uint32_t>(s_GpuPSOs.size()); ++i)
+    {
+        if (gpuPso.GetPipelineStateObject() == s_GpuPSOs[i].GetPipelineStateObject())
+        {
+            s_GpuPsoCache.emplace(cacheKey, i);
+            return i;
+        }
+    }
+
+    const uint32_t newId = static_cast<uint32_t>(s_GpuPSOs.size());
+    s_GpuPSOs.push_back(gpuPso);
+    s_GpuPsoCache.emplace(cacheKey, newId);
+    return newId;
+}
+
+const GraphicsPSO& Renderer::GetGpuPSO(uint32_t psoID)
+{
+    ASSERT(psoID < s_GpuPSOs.size(), "GPU PSO index out of range.");
+    return s_GpuPSOs[psoID];
+}
+
+const RootSignature& Renderer::GetGpuGraphicsRoot(void)
+{
+    ASSERT(s_GpuGraphicsRootSig != nullptr, "GPU graphics root signature is not initialized.");
+    return *s_GpuGraphicsRootSig;
+}
+
+const ComputePSO& Renderer::GetCullPSO(void)
+{
+    ASSERT(s_CullPSO != nullptr, "GPU cull compute PSO is not initialized.");
+    return *s_CullPSO;
+}
+
+const ComputePSO& Renderer::GetBuildPSO(void)
+{
+    ASSERT(s_BuildPSO != nullptr, "GPU build draw commands compute PSO is not initialized.");
+    return *s_BuildPSO;
 }
 
 void Renderer::UpdateGlobalDescriptors(void)
@@ -333,6 +598,15 @@ void Renderer::Shutdown(void)
     s_RadianceCubeMap = nullptr;
     s_IrradianceCubeMap = nullptr;
     s_SamplerPermutations.clear();
+    s_GpuPsoCache.clear();
+    s_GpuPSOs.clear();
+    s_BuildPSO.reset();
+    s_CullPSO.reset();
+    s_BuildRootSig.reset();
+    s_CullRootSig.reset();
+    s_GpuGraphicsRootSig.reset();
+    s_SupportsGpuDrawing = false;
+    s_GpuDrawingDisabledReason.clear();
     sm_PSOs.clear();
     Lighting::Shutdown();
     TextureManager::Shutdown();
@@ -803,10 +1077,8 @@ void MeshSorter::AddMesh( const Mesh& mesh, float distance,
     SortKey key;
     key.value = m_SortObjects.size();
 
-	bool alphaBlend = (mesh.psoFlags & PSOFlags::kAlphaBlend) == PSOFlags::kAlphaBlend;
+    bool alphaBlend = (mesh.psoFlags & PSOFlags::kAlphaBlend) == PSOFlags::kAlphaBlend;
     bool alphaTest = (mesh.psoFlags & PSOFlags::kAlphaTest) == PSOFlags::kAlphaTest;
-    bool skinned = (mesh.psoFlags & PSOFlags::kHasSkin) == PSOFlags::kHasSkin;
-    uint64_t depthPSO = (skinned ? 2 : 0) + (alphaTest ? 1 : 0);
 
     union float_or_int { float f; uint32_t u; } dist;
     dist.f = Max(distance, 0.0f);
@@ -817,15 +1089,15 @@ void MeshSorter::AddMesh( const Mesh& mesh, float distance,
 			return;
 
 		key.passID = kZPass;
-		key.psoIdx = depthPSO + 4;
+		key.psoIdx = SelectDepthSourcePSO(mesh.psoFlags, true);
         key.key = dist.u;
 		m_SortKeys.push_back(key.value);
 		m_PassCounts[kZPass]++;
 	}
-    else if (mesh.psoFlags & PSOFlags::kAlphaBlend)
+    else if (alphaBlend)
     {
         key.passID = kTransparent;
-        key.psoIdx = mesh.pso;
+        key.psoIdx = SelectColorSourcePSO(mesh, SeparateZPass);
         key.key = ~dist.u;
         m_SortKeys.push_back(key.value);
         m_PassCounts[kTransparent]++;
@@ -833,13 +1105,13 @@ void MeshSorter::AddMesh( const Mesh& mesh, float distance,
     else if (SeparateZPass || alphaTest)
     {
         key.passID = kZPass;
-        key.psoIdx = depthPSO;
+        key.psoIdx = SelectDepthSourcePSO(mesh.psoFlags, false);
         key.key = dist.u;
         m_SortKeys.push_back(key.value);
         m_PassCounts[kZPass]++;
 
         key.passID = kOpaque;
-        key.psoIdx = mesh.pso + 1;
+        key.psoIdx = SelectColorSourcePSO(mesh, true);
         key.key = dist.u;
         m_SortKeys.push_back(key.value);
         m_PassCounts[kOpaque]++;
@@ -847,7 +1119,7 @@ void MeshSorter::AddMesh( const Mesh& mesh, float distance,
     else
     {
         key.passID = kOpaque;
-        key.psoIdx = mesh.pso;
+        key.psoIdx = SelectColorSourcePSO(mesh, false);
         key.key = dist.u;
         m_SortKeys.push_back(key.value);
         m_PassCounts[kOpaque]++;

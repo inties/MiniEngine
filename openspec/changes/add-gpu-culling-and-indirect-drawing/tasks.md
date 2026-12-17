@@ -2,7 +2,7 @@
 
 - [ ] 1.1 在 `Rendering/Renderer` 查询绑定层级、Wave 和实际 Shader Model 能力。在 `SceneRenderer` 接入 `Drawing Mode` 的请求值、实际路径和回退原因，按[设计第 9 节](design.md#schedule)确认程序初次运行仍走 CPU，禁用独立深度时不分配当帧间接工作。
 - [ ] 1.2 在 `Rendering/GpuDrivenRenderer.h/.cpp` 建立[第 3 节](design.md#objects)的 GPU 记录及视图、阶段所有权，和 Model 共用同一份材质记录定义，在 Application 工程登记。用编译期大小和偏移断言检查所有共享记录，特别是 32 字节 Object、64 字节 Material、256 字节 Transform 和 56 字节命令。
-- [ ] 1.3 在 `Core/RootSignature` 和 `Renderer` 实现[第 8 节](design.md#bindless)的新图形签名和直接表标记，槽 6、7 按无界范围（`UINT_MAX`）与 HLSL `Textures[]` / `Samplers[]` 对齐。检查新签名只排除槽 6、7、8 的动态暂存位图及表尺寸累加，原生范围不变，旧图形签名和计算签名的动态表仍能解析和提交。
+- [x] 1.3 在 `Core/RootSignature` 和 `Renderer` 实现[第 8 节](design.md#bindless)的新图形签名和直接表标记，槽 6、7 按无界范围（`UINT_MAX`）与 HLSL `Textures[]` / `Samplers[]` 对齐。检查新签名只排除槽 6、7、8 的动态暂存位图及表尺寸累加，原生范围不变，旧图形签名和计算签名的动态表仍能解析和提交。
 - [ ] 1.4 按[第 2 节](design.md#abi)创建四参数命令签名与模板打包函数。用实际 Mesh 的普通和深度视图解码 14 个 DWORD，核对两段地址的高低位、三个索引范围参数、零起始实例及字节 40 的占位，检查设备创建签名成功。
 
 ## 2. Bindless 与共享变换
@@ -10,7 +10,7 @@
 - [x] 2.1 在 `InitializeModelResources` 从初始化参数和堆偏移生成 Model 持有的运行时材质记录，完善销毁。对实际纹理、缺省贴图和复用的采样器逐槽比较旧表句柄与新表基址加相对下标得到的句柄，检查公共区偏移只扣一次。
 - [ ] 2.2 在 `SceneRenderer` 建立每实例节点区间，复用 `Renderer` 的 World 和 WorldIT 填充过程，正式场景改用一次 `ReserveUploadMemory(256*T)` 分配和一次区间拷贝（保留已知的 `T > 8,192` 超 2 MB 上传页限制）。检查同资产两实例的 CBV 地址、非零上传偏移和动画结果，在 CPU 模式抓帧确认没有旧逐模型重复上传。
 - [x] 2.3 在 `Rendering/Shaders` 实现 `GpuScene.hlsli`、普通及镂空深度变体和颜色变体，注册到 Model 工程。用编译结果核对[第 8 节](design.md#bindless)的各组寄存器、材质插值限定、纹理与采样器的非一致索引、VS 的实例寻址及深度和颜色的位置计算。
-- [ ] 2.4 在 `Renderer` 共用旧管线的选择规则，按阶段生成并去重 GPU PSO。检查四种颜色 Shader 配对、镂空裁切、双面、阴影偏置及颜色等深测试，核对 CPU 和 ModelViewer 仍引用原管线。
+- [x] 2.4 在 `Renderer` 共用旧管线的选择规则，按阶段生成并去重 GPU PSO。检查四种颜色 Shader 配对、镂空裁切、双面、阴影偏置及颜色等深测试，核对 CPU 和 ModelViewer 仍引用原管线。
 
 ## 3. 场景分组与阶段分批
 
