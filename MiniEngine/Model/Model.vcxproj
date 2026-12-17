@@ -106,6 +106,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\Rendering\Shaders\Common.hlsli" />
+    <None Include="..\Rendering\Shaders\GpuScene.hlsli" />
     <None Include="Shaders\FillLightGridCS.hlsli" />
     <None Include="Shaders\LightGrid.hlsli" />
     <None Include="Shaders\Lighting.hlsli" />
@@ -157,6 +158,39 @@
       <ShaderType>Vertex</ShaderType>
     </FxCompile>
     <FxCompile Include="..\Rendering\Shaders\DepthOnlyVS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthPS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthVS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1PS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1VS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentPS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentVS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1PS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1VS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultPS.hlsl">
+      <ShaderType>Pixel</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultVS.hlsl">
+      <ShaderType>Vertex</ShaderType>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDepthOnlyVS.hlsl">
       <ShaderType>Vertex</ShaderType>
     </FxCompile>
     <FxCompile Include="Shaders\FillLightGridCS_16.hlsl" />

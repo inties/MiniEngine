@@ -9,7 +9,7 @@
 
 - [x] 2.1 在 `InitializeModelResources` 从初始化参数和堆偏移生成 Model 持有的运行时材质记录，完善销毁。对实际纹理、缺省贴图和复用的采样器逐槽比较旧表句柄与新表基址加相对下标得到的句柄，检查公共区偏移只扣一次。
 - [ ] 2.2 在 `SceneRenderer` 建立每实例节点区间，复用 `Renderer` 的 World 和 WorldIT 填充过程，正式场景改用一次 `ReserveUploadMemory(256*T)` 分配和一次区间拷贝（保留已知的 `T > 8,192` 超 2 MB 上传页限制）。检查同资产两实例的 CBV 地址、非零上传偏移和动画结果，在 CPU 模式抓帧确认没有旧逐模型重复上传。
-- [ ] 2.3 在 `Rendering/Shaders` 实现 `GpuScene.hlsli`、普通及镂空深度变体和颜色变体，注册到 Model 工程。用编译结果核对[第 8 节](design.md#bindless)的各组寄存器、材质插值限定、纹理与采样器的非一致索引、VS 的实例寻址及深度和颜色的位置计算。
+- [x] 2.3 在 `Rendering/Shaders` 实现 `GpuScene.hlsli`、普通及镂空深度变体和颜色变体，注册到 Model 工程。用编译结果核对[第 8 节](design.md#bindless)的各组寄存器、材质插值限定、纹理与采样器的非一致索引、VS 的实例寻址及深度和颜色的位置计算。
 - [ ] 2.4 在 `Renderer` 共用旧管线的选择规则，按阶段生成并去重 GPU PSO。检查四种颜色 Shader 配对、镂空裁切、双面、阴影偏置及颜色等深测试，核对 CPU 和 ModelViewer 仍引用原管线。
 
 ## 3. 场景分组与阶段分批

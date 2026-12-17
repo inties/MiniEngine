@@ -13,15 +13,30 @@
 
 #include "Common.hlsli"
 
+#ifdef GPU_DRIVEN
+#include "GpuScene.hlsli"
+#endif
+
 #ifdef ENABLE_SKINNING
 //#undef ENABLE_SKINNING
 #endif
 
+#ifdef GPU_DRIVEN
+cbuffer DrawConstants : register(b0)
+{
+    uint visibleBase;
+};
+
+StructuredBuffer<GpuObject> Objects : register(t0, space2);
+ByteAddressBuffer Transforms : register(t1, space2);
+StructuredBuffer<uint> VisibleIDs : register(t2, space2);
+#else
 cbuffer MeshConstants : register(b0)
 {
     float4x4 WorldMatrix;   // Object to world
     float3x3 WorldIT;       // Object normal to world normal
 };
+#endif
 
 cbuffer GlobalConstants : register(b1)
 {
@@ -55,17 +70,29 @@ struct VSOutput
     float4 position : SV_POSITION;
 #ifdef ENABLE_ALPHATEST
     float2 uv0 : TEXCOORD0;
+#ifdef GPU_DRIVEN
+    nointerpolation uint materialID : TEXCOORD4;
+#endif
 #endif
 };
 
+#ifdef GPU_DRIVEN
+[RootSignature(GpuDriven_RootSig)]
+VSOutput main(VSInput vsInput, uint instanceID : SV_InstanceID)
+#else
 [RootSignature(Renderer_RootSig)]
 VSOutput main(VSInput vsInput)
+#endif
 {
     VSOutput vsOutput;
 
     float4 position = float4(vsInput.position, 1.0);
 
-#ifdef ENABLE_SKINNING
+#ifdef GPU_DRIVEN
+    uint objectID = VisibleIDs[visibleBase + instanceID];
+    GpuObject obj = Objects[objectID];
+    float4x4 WorldMatrix = LoadObjectWorldMatrix(Transforms, obj.transformIndex);
+#elif defined(ENABLE_SKINNING)
     // I don't like this hack.  The weights should be normalized already, but something is fishy.
     float4 weights = vsInput.jointWeights / dot(vsInput.jointWeights, 1);
 
@@ -84,6 +111,9 @@ VSOutput main(VSInput vsInput)
 
 #ifdef ENABLE_ALPHATEST
     vsOutput.uv0 = vsInput.uv0;
+#ifdef GPU_DRIVEN
+    vsOutput.materialID = obj.materialIndex;
+#endif
 #endif
 
     return vsOutput;
