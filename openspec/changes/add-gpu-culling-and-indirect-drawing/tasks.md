@@ -1,9 +1,9 @@
 ## 1. 间接绘制入口与命令协议
 
 - [ ] 1.1 在 `Rendering/Renderer` 查询绑定层级、Wave 和实际 Shader Model 能力。在 `SceneRenderer` 接入 `Drawing Mode` 的请求值、实际路径和回退原因，按[设计第 9 节](design.md#schedule)确认程序初次运行仍走 CPU，禁用独立深度时不分配当帧间接工作。
-- [ ] 1.2 在 `Rendering/GpuDrivenRenderer.h/.cpp` 建立[第 3 节](design.md#objects)的 GPU 记录及视图、阶段所有权，和 Model 共用同一份材质记录定义，在 Application 工程登记。用编译期大小和偏移断言检查所有共享记录，特别是 32 字节 Object、64 字节 Material、256 字节 Transform 和 56 字节命令。
+- [x] 1.2 在 `Rendering/GpuDrivenRenderer.h/.cpp` 建立[第 3 节](design.md#objects)的 GPU 记录及视图、阶段所有权，和 Model 共用同一份材质记录定义，在 Application 工程登记。用编译期大小和偏移断言检查所有共享记录，特别是 32 字节 Object、64 字节 Material、256 字节 Transform 和 56 字节命令。
 - [x] 1.3 在 `Core/RootSignature` 和 `Renderer` 实现[第 8 节](design.md#bindless)的新图形签名和直接表标记，槽 6、7 按无界范围（`UINT_MAX`）与 HLSL `Textures[]` / `Samplers[]` 对齐。检查新签名只排除槽 6、7、8 的动态暂存位图及表尺寸累加，原生范围不变，旧图形签名和计算签名的动态表仍能解析和提交。
-- [ ] 1.4 按[第 2 节](design.md#abi)创建四参数命令签名与模板打包函数。用实际 Mesh 的普通和深度视图解码 14 个 DWORD，核对两段地址的高低位、三个索引范围参数、零起始实例及字节 40 的占位，检查设备创建签名成功。
+- [x] 1.4 按[第 2 节](design.md#abi)创建四参数命令签名与模板打包函数。用实际 Mesh 的普通和深度视图解码 14 个 DWORD，核对两段地址的高低位、三个索引范围参数、零起始实例及字节 40 的占位，检查设备创建签名成功。
 
 ## 2. Bindless 与共享变换
 
@@ -14,22 +14,22 @@
 
 ## 3. 场景分组与阶段分批
 
-- [ ] 3.1 按[第 3 节](design.md#objects)遍历实例和变长 Mesh。分配去重的材质区间、预存 CPU 候选，构造阶段 PSO 已解析的组键。用真实多模型场景验证相同局部编号不会串材质或跨模型合组，混合透明和含蒙皮模型不会进入 GPU 集合。
-- [ ] 3.2 按 GroupID 拼接 Objects、Groups 并上传静态数据，检查每个对象的 transformIndex、materialIndex 和 groupID 均有效，全体组区间无交叠且覆盖 [0,N)，同一节点的多个 Mesh 可共用变换。
-- [ ] 3.3 按[第 4 节](design.md#bins)将代表 Mesh 的每个 Draw 分别展开到三个阶段，排序并生成 DrawItems、Templates、BinRanges 和 CPU 批次。检查各阶段容量和等于模板数，增加兼容材质不增加批次，新增不兼容管线有独立区间。
-- [ ] 3.4 按视图分配 ID 和实例计数缓冲，按阶段分配命令及批次计数。检查两视图不别名、所有字节范围可表示、零候选跳过分配，退出和重复初始化不引用已释放的几何或描述符。
+- [x] 3.1 按[第 3 节](design.md#objects)遍历实例和变长 Mesh。分配去重的材质区间、预存 CPU 候选，构造阶段 PSO 已解析的组键。用真实多模型场景验证相同局部编号不会串材质或跨模型合组，混合透明和含蒙皮模型不会进入 GPU 集合。
+- [x] 3.2 按 GroupID 拼接 Objects、Groups 并上传静态数据，检查每个对象的 transformIndex、materialIndex 和 groupID 均有效，全体组区间无交叠且覆盖 [0,N)，同一节点的多个 Mesh 可共用变换。
+- [x] 3.3 按[第 4 节](design.md#bins)将代表 Mesh 的每个 Draw 分别展开到三个阶段，排序并生成 DrawItems、Templates、BinRanges 和 CPU 批次。检查各阶段容量和等于模板数，增加兼容材质不增加批次，新增不兼容管线有独立区间。
+- [x] 3.4 按视图分配 ID 和实例计数缓冲，按阶段分配命令及批次计数。检查两视图不别名、所有字节范围可表示、零候选跳过分配，退出和重复初始化不引用已释放的几何或描述符。
 
 ## 4. GPU 命令生成与间接全绘制
 
-- [ ] 4.1 在 Model 工程登记 `BuildDrawCommandsCS`，实现[第 5 节](design.md#cull)和[第 6 节](design.md#wave)的计算绑定及按 BatchID 聚合的 Wave 预留。核对同 Wave 多批、同批多 Wave 时每个非空模板恰好写一条命令，除 DWORD 10 外与模板相同。
-- [ ] 4.2 实现按阶段清 CommandCounts、分段 Dispatch、资源屏障和 `Draw` 批循环。按[第 7 节](design.md#example)检查偏移单位，再用实际模型核对每次调用的 PSO、MaxCommandCount、参数起点和独立计数偏移，确认空批次不执行旧命令。
-- [ ] 4.3 按[第 12 节](design.md#accept)先以全体 ID 和每组容量驱动同一个 Build，连通主深度与主颜色。抓取真实场景的间接命令和 VS 输入，确认同几何多实例能取到各自变换、材质，depth 与 opaque 选择不同 VBV。
+- [x] 4.1 在 Model 工程登记 `BuildDrawCommandsCS`，实现[第 5 节](design.md#cull)和[第 6 节](design.md#wave)的计算绑定及按 BatchID 聚合的 Wave 预留。核对同 Wave 多批、同批多 Wave 时每个非空模板恰好写一条命令，除 DWORD 10 外与模板相同。
+- [x] 4.2 实现按阶段清 CommandCounts、分段 Dispatch、资源屏障和 `Draw` 批循环。按[第 7 节](design.md#example)检查偏移单位，再用实际模型核对每次调用的 PSO、MaxCommandCount、参数起点和独立计数偏移，确认空批次不执行旧命令。
+- [x] 4.3 按[第 12 节](design.md#accept)先以全体 ID 和每组容量驱动同一个 Build，连通主深度与主颜色。抓取真实场景的间接命令和 VS 输入，确认同几何多实例能取到各自变换、材质，depth 与 opaque 选择不同 VBV。
 
 ## 5. GPU 实例剔除和复用
 
-- [ ] 5.1 在 Model 工程登记 `CullInstancesCS`，按[第 5 节](design.md#cull)上传各视图矩阵及六平面，执行逐实例球测试。对照同姿态 CPU 判断，核对平移、非均匀缩放、相切和视图外对象的中心、半径及有符号距离。
-- [ ] 5.2 实现单例直写及多成员按 GroupID 的 Wave 预留，按视图清 InstanceCounts 并写 VisibleIDs。核对仅首尾成员可见、跨 Wave 大组、同 Wave 多组、尾部不足 64、全满转空再恢复时各组的有效 ID 集合及数量。
-- [ ] 5.3 以 `forceAll` 统一两种间接模式，移除 4.3 的临时全量输入。检查一次主 Cull 供深度与颜色两次 Build，阴影另一次 Cull 和 Build，主列表跨阴影保持有效。确认分段间不重清计数、首个消费者前已完成状态转换。
+- [x] 5.1 在 Model 工程登记 `CullInstancesCS`，按[第 5 节](design.md#cull)上传各视图矩阵及六平面，执行逐实例球测试。对照同姿态 CPU 判断，核对平移、非均匀缩放、相切和视图外对象的中心、半径及有符号距离。
+- [x] 5.2 实现单例直写及多成员按 GroupID 的 Wave 预留，按视图清 InstanceCounts 并写 VisibleIDs。核对仅首尾成员可见、跨 Wave 大组、同 Wave 多组、尾部不足 64、全满转空再恢复时各组的有效 ID 集合及数量。
+- [x] 5.3 以 `forceAll` 统一两种间接模式，移除 4.3 的临时全量输入。检查一次主 Cull 供深度与颜色两次 Build，阴影另一次 Cull 和 Build，主列表跨阴影保持有效。确认分段间不重清计数、首个消费者前已完成状态转换。
 
 ## 6. 多视图与 CPU 回退集成
 

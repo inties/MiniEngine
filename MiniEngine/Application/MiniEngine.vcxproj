@@ -81,6 +81,7 @@
     <ClCompile Include="ImageExport.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="PerformancePanel.cpp" Condition="'$(Configuration)'!='Release'" />
+    <ClCompile Include="..\Rendering\GpuDrivenRenderer.cpp" />
     <ClCompile Include="..\Rendering\SceneRenderer.cpp" />
     <ClCompile Include="..\Scene\Scene.cpp" />
     <ClCompile Include="..\Scene\SceneLoader.cpp" />
@@ -92,6 +93,7 @@
     <ClInclude Include="GM\Screenshot.h" />
     <ClInclude Include="ImageExport.h" />
     <ClInclude Include="PerformancePanel.h" />
+    <ClInclude Include="..\Rendering\GpuDrivenRenderer.h" />
     <ClInclude Include="..\Rendering\SceneRenderer.h" />
     <ClInclude Include="..\Scene\Scene.h" />
     <ClInclude Include="..\Scene\SceneLoader.h" />

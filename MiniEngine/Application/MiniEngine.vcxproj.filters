@@ -36,6 +36,9 @@
     <ClCompile Include="GM\Screenshot.cpp">
       <Filter>Application\GM</Filter>
     </ClCompile>
+    <ClCompile Include="..\Rendering\GpuDrivenRenderer.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="..\Rendering\SceneRenderer.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
@@ -64,6 +67,9 @@
     </ClInclude>
     <ClInclude Include="GM\Screenshot.h">
       <Filter>Application\GM</Filter>
+    </ClInclude>
+    <ClInclude Include="..\Rendering\GpuDrivenRenderer.h">
+      <Filter>Rendering</Filter>
     </ClInclude>
     <ClInclude Include="..\Rendering\SceneRenderer.h">
       <Filter>Rendering</Filter>
