@@ -2,7 +2,7 @@
 
 MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案为 `MiniEngine/MiniEngine.slnx`，生成 `MiniEngine.exe`。程序由 `Main.cpp` 注册 `EngineApp`，通过 `GameCore` 驱动主循环，并按 `Application`、`Scene`、`Model`、`Rendering`、`Core` 划分运行时职责。
 
-当前已实现的是**基于 CPU 逐视图视锥剔除与统一距离排序的多实例场景渲染**。应用启动时一次性配置 `ModelLoader` 并由 `SceneLoader` 加载整份 `.scene.json` 场景，所有实例在每帧完成一次 CPU 姿态求值与一次 GPU 变换上传，主视图和阴影视图各自对全场景实例统一收集与排序。`docs/gpu-driven-rendering.md` 中的 GPU Driven 剔除与间接绘制方案属于尚未实现的未来演进设计，不能等同于当前默认绘制路径。
+应用默认运行在 **CPU 逐视图视锥剔除与统一距离排序** 路径，同时支持在同一已加载场景中通过调试菜单切换至 **GPU 间接全绘制（`Indirect All`）** 与 **GPU 视锥剔除间接绘制（`GPU Cull`）**。应用启动时一次性配置 `ModelLoader` 并由 `SceneLoader` 加载整份 `.scene.json` 场景；所有实例在每帧完成一次 CPU 姿态求值，并将全场景节点变换按一次上传分配与单次缓冲拷贝同步到 GPU 共享变换缓冲，供 CPU 与 GPU 路径共同读取。
 
 ## 构建
 
@@ -66,6 +66,24 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 - `environment`：可选成对 `diffuse` / `specular` IBL 贴图路径及 `bias`；未指定贴图时沿用 `Textures/` 目录自动发现逻辑。
 - 加载校验：重复节点 ID、缺失父节点、层级环、非法缩放／四元数、越界动画索引、缺失模型或环境贴图均会报告场景文件及对应节点或资源路径，清理已创建的临时资源并停止启动，不呈现残缺画面也不发布 GM 就绪。
 
+## 绘制模式、缓存重建与 GPU 帧核验
+
+按 `Backspace` 打开调试菜单，进入 `Renderer` 分组可切换绘制模式或触发单帧核验（无需额外命令行参数）：
+
+- **`Renderer/Drawing Mode`**：包含 `CPU`（默认）、`Indirect All` 与 `GPU Cull` 三档。
+  - `CPU`：保留原有逐视图 CPU 视锥测试、统一距离排序与逐网格绘制。
+  - `Indirect All`：跳过六平面视锥判定，保留完整 GPU 分组压紧、命令模板构建、Bindless 材质访问与按管线批次的 `ExecuteIndirect` 路径，用于对照和排查间接绘制链。
+  - `GPU Cull`：主视图与太阳阴影视图各自在 GPU 上执行逐实例包围球视锥剔除与组内可见 ID 压紧，主深度与主不透明颜色复用主视图可见结果，阴影阶段使用独立阴影视图结果。
+- **回退与混合绘制边界**：
+  - 当设备不支持 D3D12 Resource Binding Tier 2+、HLSL Wave 操作或当前编译目标所需的 Shader Model（x64 为 6.2，ARM64 为 6.0），或关闭 `Renderer/Separate Z Pass`，或当前场景不含可由 GPU 绘制的不透明／镂空几何时，本帧自动回退到 `CPU` 路径，并在调试输出记录实际路径与回退原因。
+  - 含蒙皮的模型整体由 CPU 路径绘制；半透明混合（AlphaBlend）表面继续由 CPU 跨模型按距离从远到近排序绘制，与 GPU 不透明／镂空几何共享同一次清空的主深度图与太阳阴影图。
+- **源几何共享与缓存重建**：
+  - 现有有效 `.mini` 缓存可直接读取，不会被强制覆盖。
+  - glTF／GLB 中同一非蒙皮源网格被多个节点重复引用时，可在部署目录启动命令中传入 `-rebuild 1` 重新转换，使重复引用共享同一段普通顶点、深度顶点和索引范围，从而在 GPU 模式下合并为同一实例组并生成单条实例化命令。
+- **`Renderer/Verify GPU Frame`**：
+  - 在 `Indirect All` 或 `GPU Cull` 模式下按下触发后，仅对当前帧在帧末执行一次临时回读拷贝，在命令列表 `Finish()` 后单点等待该帧栅栏，并在 CPU 端复算各视图逐组可见对象集合与各阶段逐批命令多重集合，向调试输出和 `stderr` 打印结构化统计摘要（对象数、组数、模板数、可见实例数、实际命令数、间接调用数、PSO 切换数及 `PASS`/`FAIL` 结论；失败时附首个不匹配项详情）。
+  - 在 `CPU` 模式下触发会直接打印跳过原因，不执行回读或等待；开启 `SSAO::DebugDraw` 时仅核验主视图与主深度阶段。常规渲染帧不执行回读、诊断遍历或栅栏等待。
+
 ## 性能面板与 CSV 记录
 
 性能分析使用 `Profile`，它与 `Release` 使用相同的编译优化，保留 CPU 调试符号、GPU 对象名称和 PIX 标记。`Release` 不生成应用调试符号，不采集性能数据，也不支持 CSV 记录。
@@ -106,5 +124,7 @@ python -m pip install -r MiniEngine/Tools/gm/requirements.txt
 - **单视图排序容量**：`MeshSorter` 的 `SortKey.objectIdx` 为 16 位，单个视图排序器最多寻址 **65,536** 个收集对象（按全场景所有实例可见 Mesh 累计，而非 Draw 条数）。
 - **全局描述符堆上限**：全局纹理 SRV 堆上限 **4,096** 项，采样器堆上限 **2,048** 项；公共纹理（IBL、SSAO、阴影、灯光等）也占用额度，模型可用材质槽位受此共享上限约束。
 - **层级与包围体约定**：模型内部 `GraphNode` 遍历栈固定上限为 **32** 层（外层 `SceneNode` 不受此 32 层栈限制）；场景节点仅支持正数统一缩放，不支持任意非均匀缩放或超出模型静态包围体的形变剔除。
+- **全场景变换单次上传页上限（已知性能限制）**：正式场景每帧将全场景 `T` 个节点变换合并为一次 `ReserveUploadMemory(256 * T)` 与单次 `CopyBufferRegion`。由于 `LinearAllocator` 的 CPU 上传池页大小为 **2 MB**（对应 **8,192** 个 256 字节节点），单份 Bistro（6,006 节点）可复用池页；当多实例场景总节点数 `T > 8,192` 时，单次分配会落入 `AllocateLargePage` 并每帧创建与释放临时上传缓冲。
+- **GPU 间接绘制首版边界**：固定场景拓扑（节点可运动）；不透明与镂空几何在 GPU 模式下不保证严格全局距离顺序（半透明混合保持原有 CPU 距离排序）；不包含 HZB 遮挡剔除、LOD、流式增删或 Mesh Shader。
 - **既有模型与缓存限制**：GLB 内嵌图片、非均匀动画关键帧、`STEP` / `CUBICSPLINE` 插值及形态目标权重（morph weights）的支持仍保持原样；`.mini` 缓存复用逻辑仅比对主源文件和缓存时间戳，不追踪外部纹理依赖变化或同名不同扩展名冲突。
-- **渲染算法现状**：当前正式绘制路径为 CPU 逐视图剔除与排序提交；阴影视图会独立收集并将阴影视野内实例写入阴影深度缓冲，但既有 `DefaultPS.hlsl` 主画面不采样太阳阴影贴图的着色策略保持不变，`docs/gpu-driven-rendering.md` 中的 GPU Driven 间接绘制也尚未实现。
+- **渲染着色策略**：阴影视图会独立收集或剔除并将阴影视野内实例写入阴影深度缓冲，但既有 `DefaultPS.hlsl`（含 `GPU_DRIVEN` 变体）主画面不采样太阳阴影贴图的着色策略保持不变。
