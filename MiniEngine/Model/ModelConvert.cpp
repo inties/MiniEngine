@@ -139,26 +139,38 @@ void Renderer::CompileMesh(
 
         mesh->numDraws = (uint16_t)numDraws;
 
+        const uint32_t depthStride =
+            12u + ((mesh->psoFlags & PSOFlags::kAlphaTest) ? 4u : 0u) + ((mesh->psoFlags & PSOFlags::kHasSkin) ? 16u : 0u);
         uint32_t drawIdx = 0;
-        uint32_t curVertOffset = 0;
-        uint32_t curIndexOffset = 0;
+        uint32_t vbBytes = 0;
+        uint32_t depthBytes = 0;
+        uint32_t ibBytes = 0;
         for (auto& draw : iter.second)
         {
+            const uint32_t indexStride = draw->index32 ? 4u : 2u;
+            ASSERT(vbBytes % draw->vertexStride == 0);
+            ASSERT(depthBytes % depthStride == 0);
+            ASSERT(vbBytes / draw->vertexStride == depthBytes / depthStride,
+                "Color and depth vertex streams must stay aligned in vertex count.");
+            ASSERT(ibBytes % indexStride == 0);
+
             Mesh::Draw& d = mesh->draw[drawIdx++];
             d.primCount = draw->primCount;
-            d.baseVertex = curVertOffset;
-            d.startIndex = curIndexOffset;
-            std::memcpy(uploadMem + curVBOffset + curVertOffset, draw->VB->data(), draw->VB->size());
-            curVertOffset += (uint32_t)draw->VB->size() / draw->vertexStride;
-            std::memcpy(uploadMem + curDepthVBOffset, draw->DepthVB->data(), draw->DepthVB->size());
-            std::memcpy(uploadMem + curIBOffset + curIndexOffset, draw->IB->data(), draw->IB->size());
-            curIndexOffset += (uint32_t)draw->IB->size() >> (draw->index32 + 1);
+            d.baseVertex = vbBytes / draw->vertexStride;
+            d.startIndex = ibBytes / indexStride;
+
+            std::memcpy(uploadMem + curVBOffset + vbBytes, draw->VB->data(), draw->VB->size());
+            std::memcpy(uploadMem + curDepthVBOffset + depthBytes, draw->DepthVB->data(), draw->DepthVB->size());
+            std::memcpy(uploadMem + curIBOffset + ibBytes, draw->IB->data(), draw->IB->size());
+
+            vbBytes += static_cast<uint32_t>(draw->VB->size());
+            depthBytes += static_cast<uint32_t>(draw->DepthVB->size());
+            ibBytes += static_cast<uint32_t>(draw->IB->size());
         }
 
         curVBOffset += (uint32_t)vbSize;
         curDepthVBOffset += (uint32_t)vbDepthSize;
         curIBOffset += (uint32_t)Math::AlignUp(ibSize, 4);
-        curIndexOffset = Math::AlignUp(curIndexOffset, 4);
 
         meshList.push_back(mesh);
     }
@@ -167,12 +179,21 @@ void Renderer::CompileMesh(
 }
 
 
+struct CompiledMeshRange
+{
+    size_t firstMesh = 0;
+    size_t meshCount = 0;
+};
+
+using CompiledMeshCache = std::unordered_map<const glTF::Mesh*, CompiledMeshRange>;
+
 static uint32_t WalkGraph(
     std::vector<GraphNode>& sceneGraph,
     BoundingSphere& modelBSphere,
     AxisAlignedBox& modelBBox,
     std::vector<Mesh*>& meshList,
     std::vector<byte>& bufferMemory,
+    CompiledMeshCache& meshCache,
     const std::vector<glTF::Node*>& siblings,
     uint32_t curPos,
     const Matrix4& xform
@@ -211,9 +232,47 @@ static uint32_t WalkGraph(
 
         if (!curNode->pointsToCamera && curNode->mesh != nullptr)
         {
-            BoundingSphere sphereOS;
-            AxisAlignedBox boxOS;
-            CompileMesh(meshList, bufferMemory, *curNode->mesh, curPos, LocalXform, sphereOS, boxOS);
+            BoundingSphere sphereOS(kZero);
+            AxisAlignedBox boxOS(kZero);
+
+            if (curNode->mesh->skin < 0)
+            {
+                auto cached = meshCache.find(curNode->mesh);
+                if (cached != meshCache.end())
+                {
+                    const CompiledMeshRange range = cached->second;
+                    for (size_t m = 0; m < range.meshCount; ++m)
+                    {
+                        const Mesh* src = meshList[range.firstMesh + m];
+                        const size_t recordBytes = sizeof(Mesh) + sizeof(Mesh::Draw) * (src->numDraws - 1);
+                        Mesh* clone = static_cast<Mesh*>(std::malloc(recordBytes));
+                        std::memcpy(clone, src, recordBytes);
+                        clone->meshCBV = static_cast<uint16_t>(curPos);
+                        meshList.push_back(clone);
+                    }
+                    ComputeMeshObjectBounds(*curNode->mesh, LocalXform, sphereOS, boxOS);
+                }
+                else
+                {
+                    const size_t firstMesh = meshList.size();
+                    CompileMesh(meshList, bufferMemory, *curNode->mesh, curPos, LocalXform, sphereOS, boxOS);
+                    const size_t meshCount = meshList.size() - firstMesh;
+
+                    bool hasSkinnedMesh = false;
+                    for (size_t m = 0; m < meshCount; ++m)
+                    {
+                        if ((meshList[firstMesh + m]->psoFlags & PSOFlags::kHasSkin) != 0)
+                            hasSkinnedMesh = true;
+                    }
+                    if (!hasSkinnedMesh)
+                        meshCache.emplace(curNode->mesh, CompiledMeshRange{ firstMesh, meshCount });
+                }
+            }
+            else
+            {
+                CompileMesh(meshList, bufferMemory, *curNode->mesh, curPos, LocalXform, sphereOS, boxOS);
+            }
+
             modelBSphere = modelBSphere.Union(sphereOS);
             modelBBox.AddBoundingBox(boxOS);
         }
@@ -223,7 +282,7 @@ static uint32_t WalkGraph(
         if (curNode->children.size() > 0)
         {
             thisGraphNode.hasChildren = 1;
-            nextPos = WalkGraph(sceneGraph, modelBSphere, modelBBox, meshList, bufferMemory, curNode->children, nextPos, LocalXform);
+            nextPos = WalkGraph(sceneGraph, modelBSphere, modelBBox, meshList, bufferMemory, meshCache, curNode->children, nextPos, LocalXform);
         }
 
         // Are there more siblings?
@@ -455,7 +514,9 @@ bool Renderer::BuildModel(ModelData& model, const glTF::Asset& asset, int sceneI
 
     model.m_BoundingSphere = BoundingSphere(kZero);
     model.m_BoundingBox = AxisAlignedBox(kZero);
-    uint32_t numNodes = WalkGraph(model.m_SceneGraph, model.m_BoundingSphere, model.m_BoundingBox, model.m_Meshes, bufferMemory, scene->nodes, 0, Matrix4(kIdentity));
+    CompiledMeshCache meshCache;
+    uint32_t numNodes = WalkGraph(model.m_SceneGraph, model.m_BoundingSphere, model.m_BoundingBox,
+        model.m_Meshes, bufferMemory, meshCache, scene->nodes, 0, Matrix4(kIdentity));
     model.m_SceneGraph.resize(numNodes);
 
     BuildAnimations(model, asset);
