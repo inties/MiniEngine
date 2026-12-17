@@ -86,7 +86,7 @@ void RootSignature::InitStaticSampler(
     }
 }
 
-void RootSignature::Finalize(const std::wstring& name, D3D12_ROOT_SIGNATURE_FLAGS Flags)
+void RootSignature::Finalize(const std::wstring& name, D3D12_ROOT_SIGNATURE_FLAGS Flags, uint32_t directTableMask)
 {
     if (m_Finalized)
         return;
@@ -106,6 +106,7 @@ void RootSignature::Finalize(const std::wstring& name, D3D12_ROOT_SIGNATURE_FLAG
     size_t HashCode = Utility::HashState(&RootDesc.Flags);
     HashCode = Utility::HashState( RootDesc.pStaticSamplers, m_NumSamplers, HashCode );
 
+    uint32_t allTableMask = 0;
     for (UINT Param = 0; Param < m_NumParameters; ++Param)
     {
         const D3D12_ROOT_PARAMETER& RootParam = RootDesc.pParameters[Param];
@@ -118,18 +119,26 @@ void RootSignature::Finalize(const std::wstring& name, D3D12_ROOT_SIGNATURE_FLAG
             HashCode = Utility::HashState( RootParam.DescriptorTable.pDescriptorRanges,
                 RootParam.DescriptorTable.NumDescriptorRanges, HashCode );
 
-            // We keep track of sampler descriptor tables separately from CBV_SRV_UAV descriptor tables
-            if (RootParam.DescriptorTable.pDescriptorRanges->RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)
-                m_SamplerTableBitMap |= (1 << Param);
-            else
-                m_DescriptorTableBitMap |= (1 << Param);
+            const uint32_t paramBit = 1u << Param;
+            allTableMask |= paramBit;
 
-            for (UINT TableRange = 0; TableRange < RootParam.DescriptorTable.NumDescriptorRanges; ++TableRange)
-                m_DescriptorTableSize[Param] += RootParam.DescriptorTable.pDescriptorRanges[TableRange].NumDescriptors;
+            if ((directTableMask & paramBit) == 0)
+            {
+                // We keep track of sampler descriptor tables separately from CBV_SRV_UAV descriptor tables
+                if (RootParam.DescriptorTable.pDescriptorRanges->RangeType == D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER)
+                    m_SamplerTableBitMap |= paramBit;
+                else
+                    m_DescriptorTableBitMap |= paramBit;
+
+                for (UINT TableRange = 0; TableRange < RootParam.DescriptorTable.NumDescriptorRanges; ++TableRange)
+                    m_DescriptorTableSize[Param] += RootParam.DescriptorTable.pDescriptorRanges[TableRange].NumDescriptors;
+            }
         }
         else
             HashCode = Utility::HashState( &RootParam, 1, HashCode );
     }
+
+    ASSERT((directTableMask & ~allTableMask) == 0, "directTableMask may only reference descriptor table root parameters");
 
     ID3D12RootSignature** RSRef = nullptr;
     bool firstCompile = false;
