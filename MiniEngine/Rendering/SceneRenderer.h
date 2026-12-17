@@ -34,6 +34,7 @@ private:
     D3D12_RECT m_MainScissor = {};
     ShadowCamera m_SunShadowCamera;
     SceneTransforms m_SceneTransforms;
+    GpuDrivenRenderer m_GpuDrivenRenderer;
 
     bool m_HasLoggedMode = false;
     DrawingMode m_LastRequestedMode = DrawingMode::CPU;

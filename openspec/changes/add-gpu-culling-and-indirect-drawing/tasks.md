@@ -1,6 +1,6 @@
 ## 1. 间接绘制入口与命令协议
 
-- [ ] 1.1 在 `Rendering/Renderer` 查询绑定层级、Wave 和实际 Shader Model 能力。在 `SceneRenderer` 接入 `Drawing Mode` 的请求值、实际路径和回退原因，按[设计第 9 节](design.md#schedule)确认程序初次运行仍走 CPU，禁用独立深度时不分配当帧间接工作。
+- [x] 1.1 在 `Rendering/Renderer` 查询绑定层级、Wave 和实际 Shader Model 能力。在 `SceneRenderer` 接入 `Drawing Mode` 的请求值、实际路径和回退原因，按[设计第 9 节](design.md#schedule)确认程序初次运行仍走 CPU，禁用独立深度时不分配当帧间接工作。
 - [x] 1.2 在 `Rendering/GpuDrivenRenderer.h/.cpp` 建立[第 3 节](design.md#objects)的 GPU 记录及视图、阶段所有权，和 Model 共用同一份材质记录定义，在 Application 工程登记。用编译期大小和偏移断言检查所有共享记录，特别是 32 字节 Object、64 字节 Material、256 字节 Transform 和 56 字节命令。
 - [x] 1.3 在 `Core/RootSignature` 和 `Renderer` 实现[第 8 节](design.md#bindless)的新图形签名和直接表标记，槽 6、7 按无界范围（`UINT_MAX`）与 HLSL `Textures[]` / `Samplers[]` 对齐。检查新签名只排除槽 6、7、8 的动态暂存位图及表尺寸累加，原生范围不变，旧图形签名和计算签名的动态表仍能解析和提交。
 - [x] 1.4 按[第 2 节](design.md#abi)创建四参数命令签名与模板打包函数。用实际 Mesh 的普通和深度视图解码 14 个 DWORD，核对两段地址的高低位、三个索引范围参数、零起始实例及字节 40 的占位，检查设备创建签名成功。
@@ -33,10 +33,10 @@
 
 ## 6. 多视图与 CPU 回退集成
 
-- [ ] 6.1 按[第 10 节](design.md#api)在 Renderer 抽出共享的单球视锥测试 `IntersectMeshSphere` 与单网格 CPU 提交，GPU 模式只访问预存的 CPU 子集。检查所有透明跨模型进入同一排序器，含蒙皮模型只由 CPU 绘制，GPU 对象没有再被 CPU 全量测试或重复提交。
+- [x] 6.1 按[第 10 节](design.md#api)在 Renderer 抽出共享的单球视锥测试 `IntersectMeshSphere` 与单网格 CPU 提交，GPU 模式只访问预存的 CPU 子集。检查所有透明跨模型进入同一排序器，含蒙皮模型只由 CPU 绘制，GPU 对象没有再被 CPU 全量测试或重复提交。
 - [x] 6.2 提取阴影阶段的目标准备与结束，使 GPU 和 CPU 共写一次清空的阴影图。用主相机外的投影物及混合回退模型单独检查阴影深度、偏置、裁剪区和最终读状态，复核独立查看器仍能完成原阴影流程。
-- [ ] 6.3 按[第 9 节](design.md#schedule)完成 `SceneRenderer::Render` 的实际顺序、视图常量和描述符重绑。多次切换三档模式、SSAO 调试及独立深度，核对主深度、颜色、天空盒、透明和后处理，验证无 CPU Draw 时也有完整图形状态。
-- [ ] 6.4 接入[第 10 节](design.md#api)的生命周期与异常退出路径。验证无支持对象、设备能力不足或管线前提不符时不提交间接命令，资产加载错误依旧可见，调试层无在途对象销毁或资源状态错误。
+- [x] 6.3 按[第 9 节](design.md#schedule)完成 `SceneRenderer::Render` 的实际顺序、视图常量和描述符重绑。多次切换三档模式、SSAO 调试及独立深度，核对主深度、颜色、天空盒、透明和后处理，验证无 CPU Draw 时也有完整图形状态。
+- [x] 6.4 接入[第 10 节](design.md#api)的生命周期与异常退出路径。验证无支持对象、设备能力不足或管线前提不符时不提交间接命令，资产加载错误依旧可见，调试层无在途对象销毁或资源状态错误。
 
 ## 7. 源几何共享与实例化覆盖
 

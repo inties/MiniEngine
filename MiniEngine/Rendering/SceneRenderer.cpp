@@ -141,6 +141,12 @@ bool SceneRenderer::Initialize(const Scene& scene, std::wstring& errorOut)
         m_SceneTransforms.gpuBuffer.Create(L"Scene Transforms", m_SceneTransforms.totalNodeCount, sizeof(MeshConstants));
     }
 
+    if (!m_GpuDrivenRenderer.Initialize(scene, m_SceneTransforms, errorOut))
+    {
+        Shutdown();
+        return false;
+    }
+
     m_HasLoggedMode = false;
     m_LastFallbackReason.clear();
 
@@ -149,6 +155,7 @@ bool SceneRenderer::Initialize(const Scene& scene, std::wstring& errorOut)
 
 void SceneRenderer::Shutdown()
 {
+    m_GpuDrivenRenderer.Shutdown();
     m_SceneTransforms.Destroy();
     m_HasLoggedMode = false;
     m_LastFallbackReason.clear();
@@ -232,26 +239,10 @@ void SceneRenderer::Render(const Scene& scene)
 
     const DrawingMode requestedMode = static_cast<DrawingMode>(static_cast<int32_t>(s_DrawingMode));
     const bool separateZPass = static_cast<bool>(Renderer::SeparateZPass);
-    DrawingMode effectiveMode = DrawingMode::CPU;
     std::wstring fallbackReason;
-    if (requestedMode != DrawingMode::CPU)
-    {
-        if (!Renderer::SupportsGpuDrawing(&fallbackReason))
-        {
-            effectiveMode = DrawingMode::CPU;
-        }
-        else if (!separateZPass)
-        {
-            effectiveMode = DrawingMode::CPU;
-            fallbackReason = L"Renderer/Separate Z Pass is disabled.";
-        }
-        else
-        {
-            effectiveMode = DrawingMode::CPU;
-            fallbackReason = L"GpuDrivenRenderer is not yet integrated.";
-        }
-    }
+    const DrawingMode effectiveMode = m_GpuDrivenRenderer.ResolveMode(requestedMode, separateZPass, &fallbackReason);
     LogModeStateIfChanged(requestedMode, effectiveMode, fallbackReason);
+    const bool useGpuPath = (effectiveMode != DrawingMode::CPU);
 
     // Upload all scene node transforms in one allocation and one CopyBufferRegion per frame.
     // Known limitation: T > 8,192 nodes (> 2 MB LinearAllocator page) falls into AllocateLargePage.
@@ -297,8 +288,7 @@ void SceneRenderer::Render(const Scene& scene)
         globals.SunDirection = sunDirection;
         globals.SunIntensity = sun.GetRadiance();
 
-        gfxContext.TransitionResource(g_SceneDepthBuffer, D3D12_RESOURCE_STATE_DEPTH_WRITE, true);
-        gfxContext.ClearDepth(g_SceneDepthBuffer);
+        const bool needColor = !SSAO::DebugDraw;
 
         MeshSorter sorter(MeshSorter::kDefault);
         sorter.SetCamera(camera);
@@ -307,18 +297,36 @@ void SceneRenderer::Render(const Scene& scene)
         sorter.SetDepthStencilTarget(g_SceneDepthBuffer);
         sorter.AddRenderTarget(g_SceneColorBuffer);
 
-        SubmitAllInstancesCpu(sorter, scene);
+        {
+            ScopedTimer _prof(L"CPU Collect & Sort Main", gfxContext);
+            if (useGpuPath)
+                m_GpuDrivenRenderer.SubmitCpuSubset(sorter, scene, m_SceneTransforms, false);
+            else
+                SubmitAllInstancesCpu(sorter, scene);
+            sorter.Sort();
+        }
 
-        sorter.Sort();
+        if (useGpuPath)
+            m_GpuDrivenRenderer.PrepareMain(gfxContext, camera, m_SceneTransforms, effectiveMode, needColor);
+
+        gfxContext.TransitionResource(g_SceneDepthBuffer, D3D12_RESOURCE_STATE_DEPTH_WRITE, true);
+        gfxContext.ClearDepth(g_SceneDepthBuffer);
 
         {
             ScopedTimer _prof(L"Depth Pre-Pass", gfxContext);
-            sorter.RenderMeshes(MeshSorter::kZPass, gfxContext, globals);
+            if (useGpuPath)
+            {
+                gfxContext.SetDepthStencilTarget(g_SceneDepthBuffer.GetDSV());
+                gfxContext.SetViewportAndScissor(viewport, scissor);
+                ScopedTimer _gpuProf(L"GPU Draw Depth", gfxContext);
+                m_GpuDrivenRenderer.Draw(gfxContext, Renderer::Pass::Depth, camera, m_SceneTransforms, globals);
+            }
+            sorter.RenderPreparedMeshes(MeshSorter::kZPass, gfxContext, globals);
         }
 
         SSAO::Render(gfxContext, camera);
 
-        if (!SSAO::DebugDraw)
+        if (needColor)
         {
             ScopedTimer _outerprof(L"Main Render", gfxContext);
 
@@ -329,10 +337,32 @@ void SceneRenderer::Render(const Scene& scene)
                 shadowSorter.SetCamera(m_SunShadowCamera);
                 shadowSorter.SetDepthStencilTarget(g_ShadowBuffer);
 
-                SubmitAllInstancesCpu(shadowSorter, scene);
+                {
+                    ScopedTimer _cpuProf(L"CPU Collect & Sort Shadow", gfxContext);
+                    if (useGpuPath)
+                        m_GpuDrivenRenderer.SubmitCpuSubset(shadowSorter, scene, m_SceneTransforms, true);
+                    else
+                        SubmitAllInstancesCpu(shadowSorter, scene);
+                    shadowSorter.Sort();
+                }
 
-                shadowSorter.Sort();
-                shadowSorter.RenderMeshes(MeshSorter::kZPass, gfxContext, globals);
+                if (useGpuPath)
+                    m_GpuDrivenRenderer.PrepareShadow(gfxContext, m_SunShadowCamera, m_SceneTransforms, effectiveMode);
+
+                D3D12_VIEWPORT shadowViewport = {};
+                D3D12_RECT shadowScissor = {};
+                Renderer::BeginShadow(gfxContext, g_ShadowBuffer, shadowViewport, shadowScissor);
+                shadowSorter.SetViewport(shadowViewport);
+                shadowSorter.SetScissor(shadowScissor);
+
+                if (useGpuPath)
+                {
+                    ScopedTimer _gpuProf(L"GPU Draw Shadow", gfxContext);
+                    m_GpuDrivenRenderer.Draw(gfxContext, Renderer::Pass::Shadow, m_SunShadowCamera, m_SceneTransforms, globals);
+                }
+
+                shadowSorter.RenderPreparedMeshes(MeshSorter::kZPass, gfxContext, globals);
+                Renderer::EndShadow(gfxContext, g_ShadowBuffer);
             }
 
             gfxContext.TransitionResource(g_SceneColorBuffer, D3D12_RESOURCE_STATE_RENDER_TARGET, true);
@@ -343,15 +373,25 @@ void SceneRenderer::Render(const Scene& scene)
 
                 gfxContext.TransitionResource(g_SSAOFullScreen, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
                 gfxContext.TransitionResource(g_SceneDepthBuffer, D3D12_RESOURCE_STATE_DEPTH_READ);
+                gfxContext.FlushResourceBarriers();
                 gfxContext.SetRenderTarget(g_SceneColorBuffer.GetRTV(), g_SceneDepthBuffer.GetDSV_DepthReadOnly());
                 gfxContext.SetViewportAndScissor(viewport, scissor);
 
-                sorter.RenderMeshes(MeshSorter::kOpaque, gfxContext, globals);
+                if (useGpuPath)
+                {
+                    ScopedTimer _gpuProf(L"GPU Draw Opaque", gfxContext);
+                    m_GpuDrivenRenderer.Draw(gfxContext, Renderer::Pass::Opaque, camera, m_SceneTransforms, globals);
+                }
+
+                sorter.RenderPreparedMeshes(MeshSorter::kOpaque, gfxContext, globals);
             }
 
             Renderer::DrawSkybox(gfxContext, camera, viewport, scissor);
 
-            sorter.RenderMeshes(MeshSorter::kTransparent, gfxContext, globals);
+            {
+                ScopedTimer _prof(L"Render Transparent", gfxContext);
+                sorter.RenderPreparedMeshes(MeshSorter::kTransparent, gfxContext, globals);
+            }
         }
     }
 
