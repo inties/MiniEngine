@@ -31,6 +31,7 @@ class DescriptorHeap;
 class Model;
 class ModelInstance;
 struct GlobalConstants;
+struct MeshConstants;
 struct Mesh;
 struct Joint;
 struct ModelRenderInitData;
@@ -130,10 +131,30 @@ namespace Renderer
     bool InitializeModelResources(Model& model, const ModelRenderInitData& initData, std::wstring& errorOut);
 
     // Per-instance GPU transform buffer preparation and per-frame upload.
+    void FillNodeConstants(const ModelInstance& instance, MeshConstants* dst);
     void InitializeInstanceBuffers(const ModelInstance& instance);
     void UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance);
 
+    void FillViewConstants(GlobalConstants& globals, const Math::BaseCamera& camera);
+    void BeginShadow(GraphicsContext& context, DepthBuffer& shadowBuffer, D3D12_VIEWPORT& viewport, D3D12_RECT& scissor);
+    void EndShadow(GraphicsContext& context, DepthBuffer& shadowBuffer);
+
     class MeshSorter;
+
+    bool IntersectMeshSphere(
+        const float localBounds[4],
+        const Math::AffineTransform& nodeWorld,
+        const Math::AffineTransform& viewMat,
+        const Math::Frustum& viewFrustum,
+        float* outDistance = nullptr);
+
+    void SubmitMesh(
+        MeshSorter& sorter,
+        const Model& model,
+        const Mesh& mesh,
+        D3D12_GPU_VIRTUAL_ADDRESS instanceMeshConstantsBase,
+        const Math::AffineTransform* nodeWorlds,
+        const Joint* skeleton);
 
     // Culls and submits visible meshes of a single model/instance into the active view sorter.
     void SubmitModel(
@@ -188,6 +209,7 @@ namespace Renderer
 
         void Sort();
 
+        void RenderPreparedMeshes(DrawPass pass, GraphicsContext& context, const GlobalConstants& globals);
         void RenderMeshes(DrawPass pass, GraphicsContext& context, GlobalConstants& globals);
 
     private:

@@ -799,6 +799,61 @@ bool Renderer::InitializeModelResources(Model& model, const ModelRenderInitData&
     return true;
 }
 
+void Renderer::FillNodeConstants(const ModelInstance& instance, MeshConstants* dst)
+{
+    const Model* model = instance.GetModel();
+    if (model == nullptr || model->m_NumNodes == 0)
+        return;
+
+    const AffineTransform* nodeWorlds = instance.GetNodeWorldTransforms();
+    ASSERT(nodeWorlds != nullptr && dst != nullptr);
+
+    const uint32_t numNodes = model->m_NumNodes;
+    for (uint32_t i = 0; i < numNodes; ++i)
+    {
+        const Matrix4 world(nodeWorlds[i]);
+        dst[i].World = world;
+        dst[i].WorldIT = InverseTranspose(world.Get3x3());
+    }
+}
+
+void Renderer::FillViewConstants(GlobalConstants& globals, const Math::BaseCamera& camera)
+{
+    globals.ViewProjMatrix = camera.GetViewProjMatrix();
+    globals.CameraPos = camera.GetPosition();
+    globals.IBLRange = s_SpecularIBLRange - s_SpecularIBLBias;
+    globals.IBLBias = s_SpecularIBLBias;
+}
+
+void Renderer::BeginShadow(GraphicsContext& context, DepthBuffer& shadowBuffer, D3D12_VIEWPORT& viewport, D3D12_RECT& scissor)
+{
+    context.TransitionResource(shadowBuffer, D3D12_RESOURCE_STATE_DEPTH_WRITE, true);
+    context.ClearDepth(shadowBuffer);
+    context.SetDepthStencilTarget(shadowBuffer.GetDSV());
+
+    if (viewport.Width == 0.0f)
+    {
+        viewport.TopLeftX = 0.0f;
+        viewport.TopLeftY = 0.0f;
+        viewport.Width = static_cast<float>(shadowBuffer.GetWidth());
+        viewport.Height = static_cast<float>(shadowBuffer.GetHeight());
+        viewport.MinDepth = 0.0f;
+        viewport.MaxDepth = 1.0f;
+
+        scissor.left = 1;
+        scissor.right = static_cast<LONG>(shadowBuffer.GetWidth()) - 2;
+        scissor.top = 1;
+        scissor.bottom = static_cast<LONG>(shadowBuffer.GetHeight()) - 2;
+    }
+
+    context.SetViewportAndScissor(viewport, scissor);
+}
+
+void Renderer::EndShadow(GraphicsContext& context, DepthBuffer& shadowBuffer)
+{
+    context.TransitionResource(shadowBuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+}
+
 void Renderer::InitializeInstanceBuffers(const ModelInstance& instance)
 {
     static_assert((_alignof(MeshConstants) & 255) == 0, "CBVs need 256 byte alignment");
@@ -831,17 +886,8 @@ void Renderer::UploadModelInstance(GraphicsContext& gfxContext, const ModelInsta
     if (buffers.meshConstantsGPU.GetResource() == nullptr)
         return;
 
-    const AffineTransform* nodeWorlds = instance.GetNodeWorldTransforms();
-    ASSERT(nodeWorlds != nullptr);
-
     MeshConstants* cb = reinterpret_cast<MeshConstants*>(buffers.meshConstantsCPU.Map());
-    const uint32_t numNodes = model->m_NumNodes;
-    for (uint32_t i = 0; i < numNodes; ++i)
-    {
-        const Matrix4 world(nodeWorlds[i]);
-        cb[i].World = world;
-        cb[i].WorldIT = InverseTranspose(world.Get3x3());
-    }
+    FillNodeConstants(instance, cb);
     buffers.meshConstantsCPU.Unmap();
 
     gfxContext.TransitionResource(buffers.meshConstantsGPU, D3D12_RESOURCE_STATE_COPY_DEST, true);
@@ -850,6 +896,55 @@ void Renderer::UploadModelInstance(GraphicsContext& gfxContext, const ModelInsta
         buffers.meshConstantsCPU.GetResource(), 0,
         buffers.meshConstantsCPU.GetBufferSize());
     gfxContext.TransitionResource(buffers.meshConstantsGPU, D3D12_RESOURCE_STATE_GENERIC_READ);
+}
+
+bool Renderer::IntersectMeshSphere(
+    const float localBounds[4],
+    const AffineTransform& nodeWorld,
+    const AffineTransform& viewMat,
+    const Frustum& viewFrustum,
+    float* outDistance)
+{
+    Scalar scaleXSqr = LengthSquare((Vector3)nodeWorld.GetX());
+    Scalar scaleYSqr = LengthSquare((Vector3)nodeWorld.GetY());
+    Scalar scaleZSqr = LengthSquare((Vector3)nodeWorld.GetZ());
+    Scalar sphereScale = Sqrt(Max(Max(scaleXSqr, scaleYSqr), scaleZSqr));
+
+    BoundingSphere sphereLS(reinterpret_cast<const XMFLOAT4*>(localBounds));
+    BoundingSphere sphereWS(nodeWorld * sphereLS.GetCenter(), sphereScale * sphereLS.GetRadius());
+    BoundingSphere sphereVS(viewMat * sphereWS.GetCenter(), sphereWS.GetRadius());
+
+    if (!viewFrustum.IntersectSphere(sphereVS))
+        return false;
+
+    if (outDistance != nullptr)
+        *outDistance = -sphereVS.GetCenter().GetZ() - sphereVS.GetRadius();
+    return true;
+}
+
+void Renderer::SubmitMesh(
+    MeshSorter& sorter,
+    const Model& model,
+    const Mesh& mesh,
+    D3D12_GPU_VIRTUAL_ADDRESS instanceMeshConstantsBase,
+    const AffineTransform* nodeWorlds,
+    const Joint* skeleton)
+{
+    ASSERT(nodeWorlds != nullptr);
+    const Frustum& frustum = sorter.GetViewFrustum();
+    const AffineTransform& viewMat = (const AffineTransform&)sorter.GetViewMatrix();
+
+    float distance = 0.0f;
+    if (IntersectMeshSphere(mesh.bounds, nodeWorlds[mesh.meshCBV], viewMat, frustum, &distance))
+    {
+        sorter.AddMesh(
+            mesh,
+            distance,
+            instanceMeshConstantsBase + sizeof(MeshConstants) * mesh.meshCBV,
+            model.m_MaterialConstants.GetGpuVirtualAddress() + sizeof(MaterialConstants) * mesh.materialCBV,
+            model.m_DataBuffer.GetGpuVirtualAddress(),
+            skeleton);
+    }
 }
 
 void Renderer::SubmitModel(
@@ -862,35 +957,11 @@ void Renderer::SubmitModel(
     if (model.m_NumMeshes == 0 || sphereTransforms == nullptr)
         return;
 
-    const Frustum& frustum = sorter.GetViewFrustum();
-    const AffineTransform& viewMat = (const AffineTransform&)sorter.GetViewMatrix();
     const D3D12_GPU_VIRTUAL_ADDRESS meshConstantsBase = meshConstants.GetGpuVirtualAddress();
-    const D3D12_GPU_VIRTUAL_ADDRESS materialConstantsBase = model.m_MaterialConstants.GetGpuVirtualAddress();
-    const D3D12_GPU_VIRTUAL_ADDRESS dataBufferBase = model.m_DataBuffer.GetGpuVirtualAddress();
 
     model.ForEachMesh([&](const Mesh& mesh)
     {
-        const AffineTransform& sphereXform = sphereTransforms[mesh.meshCBV];
-        Scalar scaleXSqr = LengthSquare((Vector3)sphereXform.GetX());
-        Scalar scaleYSqr = LengthSquare((Vector3)sphereXform.GetY());
-        Scalar scaleZSqr = LengthSquare((Vector3)sphereXform.GetZ());
-        Scalar sphereScale = Sqrt(Max(Max(scaleXSqr, scaleYSqr), scaleZSqr));
-
-        BoundingSphere sphereLS((const XMFLOAT4*)mesh.bounds);
-        BoundingSphere sphereWS = BoundingSphere(sphereXform * sphereLS.GetCenter(), sphereScale * sphereLS.GetRadius());
-        BoundingSphere sphereVS = BoundingSphere(viewMat * sphereWS.GetCenter(), sphereWS.GetRadius());
-
-        if (frustum.IntersectSphere(sphereVS))
-        {
-            float distance = -sphereVS.GetCenter().GetZ() - sphereVS.GetRadius();
-            sorter.AddMesh(
-                mesh,
-                distance,
-                meshConstantsBase + sizeof(MeshConstants) * mesh.meshCBV,
-                materialConstantsBase + sizeof(MaterialConstants) * mesh.materialCBV,
-                dataBufferBase,
-                skeleton);
-        }
+        SubmitMesh(sorter, model, mesh, meshConstantsBase, sphereTransforms, skeleton);
     });
 }
 
@@ -1135,10 +1206,10 @@ void MeshSorter::Sort()
     std::sort(m_SortKeys.begin(), m_SortKeys.end(), Cmp);
 }
 
-void MeshSorter::RenderMeshes(
+void MeshSorter::RenderPreparedMeshes(
     DrawPass pass,
     GraphicsContext& context,
-    GlobalConstants& globals)
+    const GlobalConstants& globals)
 {
 	ASSERT(m_DSV != nullptr);
 
@@ -1152,35 +1223,12 @@ void MeshSorter::RenderMeshes(
     // Set common textures
     context.SetDescriptorTable(kCommonSRVs, m_CommonTextures);
 
-    // Set common shader constants
-	globals.ViewProjMatrix = m_Camera->GetViewProjMatrix();
-	globals.CameraPos = m_Camera->GetPosition();
-    globals.IBLRange = s_SpecularIBLRange - s_SpecularIBLBias;
-    globals.IBLBias = s_SpecularIBLBias;
-	context.SetDynamicConstantBufferView(kCommonCBV, sizeof(GlobalConstants), &globals);
+    // Set common shader constants on a view-local copy so camera fields never leak across views.
+    GlobalConstants viewGlobals = globals;
+    Renderer::FillViewConstants(viewGlobals, *m_Camera);
+	context.SetDynamicConstantBufferView(kCommonCBV, sizeof(GlobalConstants), &viewGlobals);
 
-	if (m_BatchType == kShadows)
-	{
-		context.TransitionResource(*m_DSV, D3D12_RESOURCE_STATE_DEPTH_WRITE, true);
-		context.ClearDepth(*m_DSV);
-		context.SetDepthStencilTarget(m_DSV->GetDSV());
-
-		if (m_Viewport.Width == 0)
-		{
-			m_Viewport.TopLeftX = 0.0f;
-			m_Viewport.TopLeftY = 0.0f;
-			m_Viewport.Width = (float)m_DSV->GetWidth();
-			m_Viewport.Height = (float)m_DSV->GetHeight();
-			m_Viewport.MaxDepth = 1.0f;
-			m_Viewport.MinDepth = 0.0f;
-
-			m_Scissor.left = 1;
-			m_Scissor.right = m_DSV->GetWidth() - 2;
-			m_Scissor.top = 1;
-			m_Scissor.bottom = m_DSV->GetHeight() - 2;
-		}
-	}
-	else
+	if (m_BatchType == kDefault)
 	{
 		for (uint32_t i = 0; i < m_NumRTVs; ++i)
 		{
@@ -1285,9 +1333,23 @@ void MeshSorter::RenderMeshes(
             ++m_CurrentDraw;
         }
     }
+}
 
-	if (m_BatchType == kShadows)
-	{
-		context.TransitionResource(*m_DSV, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-	}
+void MeshSorter::RenderMeshes(
+    DrawPass pass,
+    GraphicsContext& context,
+    GlobalConstants& globals)
+{
+    ASSERT(m_DSV != nullptr);
+
+    if (m_BatchType == kShadows)
+    {
+        Renderer::BeginShadow(context, *m_DSV, m_Viewport, m_Scissor);
+        RenderPreparedMeshes(pass, context, globals);
+        Renderer::EndShadow(context, *m_DSV);
+    }
+    else
+    {
+        RenderPreparedMeshes(pass, context, globals);
+    }
 }
