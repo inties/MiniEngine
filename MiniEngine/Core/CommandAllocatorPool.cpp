@@ -60,9 +60,11 @@ ID3D12CommandAllocator * CommandAllocatorPool::RequestAllocator(uint64_t Complet
     if (pAllocator == nullptr)
     {
         ASSERT_SUCCEEDED(m_Device->CreateCommandAllocator(m_cCommandListType, MY_IID_PPV_ARGS(&pAllocator)));
+#ifndef RELEASE
         wchar_t AllocatorName[32];
         swprintf(AllocatorName, 32, L"CommandAllocator %zu", m_AllocatorPool.size());
         pAllocator->SetName(AllocatorName);
+#endif
         m_AllocatorPool.push_back(pAllocator);
     }
 

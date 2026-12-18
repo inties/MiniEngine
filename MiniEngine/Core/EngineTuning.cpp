@@ -646,20 +646,29 @@ static CallbackTrigger Load("Load Settings", StartLoadFunc, nullptr);
 
 void EngineTuning::Display( GraphicsContext& Context, float x, float y, float w, float h )
 {
+#ifdef RELEASE
+    if (!sm_IsVisible)
+        return;
+#else
     GraphRenderer::RenderGraphs(Context, GraphRenderer::GraphType::Profile);
+#endif
 
     TextContext Text(Context);
     Text.Begin();
 
+#ifndef RELEASE
     EngineProfiling::DisplayFrameRate(Text);
+#endif
 
     Text.ResetCursor( x, y );
 
+#ifndef RELEASE
     if (!sm_IsVisible)
     {
         EngineProfiling::Display(Text, x, y, w, h);
         return;
     }
+#endif
 
     s_ScrollTopTrigger = y + h * 0.2f;
     s_ScrollBottomTrigger = y + h * 0.8f;
@@ -677,7 +686,9 @@ void EngineTuning::Display( GraphicsContext& Context, float x, float y, float w,
 
     VariableGroup::sm_RootGroup.Display( Text, x, sm_SelectedVariable );
     
+#ifndef RELEASE
     EngineProfiling::DisplayPerfGraph(Context);
+#endif
 
     Text.End();
     Context.SetScissor(0, 0, g_DisplayWidth, g_DisplayHeight);

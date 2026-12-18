@@ -148,7 +148,9 @@ void GraphicsPSO::Finalize()
         ASSERT(m_PSODesc.DepthStencilState.DepthEnable != (m_PSODesc.DSVFormat == DXGI_FORMAT_UNKNOWN));
         ASSERT_SUCCEEDED( g_Device->CreateGraphicsPipelineState(&m_PSODesc, MY_IID_PPV_ARGS(&m_PSO)) );
         s_GraphicsPSOHashMap[HashCode].Attach(m_PSO);
+#ifndef RELEASE
         m_PSO->SetName(m_Name);
+#endif
     }
     else
     {
@@ -187,7 +189,9 @@ void ComputePSO::Finalize()
     {
         ASSERT_SUCCEEDED( g_Device->CreateComputePipelineState(&m_PSODesc, MY_IID_PPV_ARGS(&m_PSO)) );
         s_ComputePSOHashMap[HashCode].Attach(m_PSO);
+#ifndef RELEASE
         m_PSO->SetName(m_Name);
+#endif
     }
     else
     {

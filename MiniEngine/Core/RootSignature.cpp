@@ -158,7 +158,11 @@ void RootSignature::Finalize(const std::wstring& name, D3D12_ROOT_SIGNATURE_FLAG
         ASSERT_SUCCEEDED( g_Device->CreateRootSignature(1, pOutBlob->GetBufferPointer(), pOutBlob->GetBufferSize(),
             MY_IID_PPV_ARGS(&m_Signature)) );
 
+#ifndef RELEASE
         m_Signature->SetName(name.c_str());
+#else
+        (void)name;
+#endif
 
         s_RootSignatureHashMap[HashCode].Attach(m_Signature);
         ASSERT(*RSRef == m_Signature);

@@ -65,7 +65,9 @@ void Texture::Create2D( size_t RowPitchBytes, size_t Width, size_t Height, DXGI_
     ASSERT_SUCCEEDED(g_Device->CreateCommittedResource(&HeapProps, D3D12_HEAP_FLAG_NONE, &texDesc,
         m_UsageState, nullptr, MY_IID_PPV_ARGS(m_pResource.ReleaseAndGetAddressOf())));
 
+#ifndef RELEASE
     m_pResource->SetName(L"Texture");
+#endif
 
     D3D12_SUBRESOURCE_DATA texResource;
     texResource.pData = InitialData;
@@ -111,7 +113,9 @@ void Texture::CreateCube( size_t RowPitchBytes, size_t Width, size_t Height, DXG
     ASSERT_SUCCEEDED(g_Device->CreateCommittedResource(&HeapProps, D3D12_HEAP_FLAG_NONE, &texDesc,
         m_UsageState, nullptr, MY_IID_PPV_ARGS(m_pResource.ReleaseAndGetAddressOf())));
 
+#ifndef RELEASE
     m_pResource->SetName(L"Texture");
+#endif
 
     D3D12_SUBRESOURCE_DATA texResource;
     texResource.pData = InitialData;

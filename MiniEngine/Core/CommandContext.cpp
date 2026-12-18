@@ -21,14 +21,12 @@
 #include "UploadBuffer.h"
 #include "ReadbackBuffer.h"
 
-#if defined(RELEASE) && !defined(USE_PIX)
-#define USE_PIX
-#endif
-
+#ifndef RELEASE
 #pragma warning(push)
 #pragma warning(disable:4100) // unreferenced formal parameters in PIXCopyEventArguments() (WinPixEventRuntime.1.0.200127001)
 #include <pix3.h>
 #pragma warning(pop)
+#endif
 
 using namespace Graphics;
 
@@ -82,9 +80,13 @@ void CommandContext::DestroyAllContexts(void)
 CommandContext& CommandContext::Begin( const std::wstring ID )
 {
     CommandContext* NewContext = g_ContextManager.AllocateContext(D3D12_COMMAND_LIST_TYPE_DIRECT);
+#ifndef RELEASE
     NewContext->SetID(ID);
     if (ID.length() > 0)
         EngineProfiling::BeginBlock(ID, NewContext);
+#else
+    (void)ID;
+#endif
     return *NewContext;
 }
 
@@ -92,9 +94,13 @@ ComputeContext& ComputeContext::Begin(const std::wstring& ID, bool Async)
 {
     ComputeContext& NewContext = g_ContextManager.AllocateContext(
         Async ? D3D12_COMMAND_LIST_TYPE_COMPUTE : D3D12_COMMAND_LIST_TYPE_DIRECT)->GetComputeContext();
+#ifndef RELEASE
     NewContext.SetID(ID);
     if (ID.length() > 0)
         EngineProfiling::BeginBlock(ID, &NewContext);
+#else
+    (void)ID;
+#endif
     return NewContext;
 }
 
@@ -139,8 +145,10 @@ uint64_t CommandContext::Finish( bool WaitForCompletion )
 
     FlushResourceBarriers();
 
+#ifndef RELEASE
     if (m_ID.length() > 0)
         EngineProfiling::EndBlock(this);
+#endif
 
     ASSERT(m_CurrentAllocator != nullptr);
 
@@ -598,6 +606,7 @@ void CommandContext::InitializeBuffer( GpuBuffer& Dest, const UploadBuffer& Src,
     InitContext.Finish(true);
 }
 
+#ifndef RELEASE
 void CommandContext::PIXBeginEvent(const wchar_t* label)
 {
 	::PIXBeginEvent(m_CommandList, 0, label);
@@ -612,3 +621,4 @@ void CommandContext::PIXSetMarker(const wchar_t* label)
 {
 	::PIXSetMarker(m_CommandList, 0, label);
 }
+#endif

@@ -505,7 +505,9 @@ void ParticleEffectManager::Initialize( uint32_t MaxDisplayWidth, uint32_t MaxDi
     ID3D12Resource* tex = nullptr;
     ASSERT_SUCCEEDED( g_Device->CreateCommittedResource( &HeapProps, D3D12_HEAP_FLAG_NONE,
         &TexDesc, D3D12_RESOURCE_STATE_COPY_DEST, nullptr, MY_IID_PPV_ARGS(&tex)) );
+#ifndef RELEASE
     tex->SetName(L"Particle TexArray");
+#endif
     TextureArray = GpuResource(tex, D3D12_RESOURCE_STATE_COPY_DEST);
     tex->Release();
 

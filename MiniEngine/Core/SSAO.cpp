@@ -364,10 +364,12 @@ void SSAO::Render( GraphicsContext& GfxContext, const float* ProjMat, float Near
         // Flush the ZPrePass and wait for it on the compute queue
         g_CommandManager.GetComputeQueue().StallForFence(GfxContext.Flush());
     }
+#ifndef RELEASE
     else
     {
         EngineProfiling::BeginBlock(L"Generate SSAO", &GfxContext);
     }
+#endif
 
     ComputeContext& Context = AsyncCompute ? ComputeContext::Begin(L"Async SSAO", true) : GfxContext.GetComputeContext();
     Context.SetRootSignature(s_RootSignature);
@@ -519,8 +521,10 @@ void SSAO::Render( GraphicsContext& GfxContext, const float* ProjMat, float Near
 
     if (AsyncCompute)
         Context.Finish();
+#ifndef RELEASE
     else
         EngineProfiling::EndBlock(&GfxContext);
+#endif
 
     if (DebugDraw)
     {

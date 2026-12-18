@@ -862,7 +862,9 @@ static HRESULT CreateD3DResources( _In_ ID3D12Device* d3dDevice,
                     }
                     else
                     {
+#ifndef RELEASE
                         tex->SetName(L"DDS Texture (1D)");
+#endif
                         tex->Release();
                     }
                 }
@@ -920,7 +922,9 @@ static HRESULT CreateD3DResources( _In_ ID3D12Device* d3dDevice,
                     }
                     else
                     {
+#ifndef RELEASE
                         tex->SetName(L"DDS Texture (2D)");
+#endif
                         tex->Release();
                     }
                 }
@@ -954,7 +958,9 @@ static HRESULT CreateD3DResources( _In_ ID3D12Device* d3dDevice,
                     }
                     else
                     {
+#ifndef RELEASE
                         tex->SetName(L"DDS Texture (3D)");
+#endif
                         tex->Release();
                     }
                 }
@@ -1287,10 +1293,12 @@ HRESULT CreateDDSTextureFromMemory(
                                        forceSRGB, texture, textureView );
     if ( SUCCEEDED(hr) )
     {
+#ifndef RELEASE
         if (texture != nullptr && *texture != nullptr)
         {
             (*texture)->SetName(L"DDSTextureLoader");
         }
+#endif
 
         if ( alphaMode )
             *alphaMode = GetAlphaMode( header );
@@ -1343,8 +1351,10 @@ HRESULT CreateDDSTextureFromFile(
     if ( alphaMode )
         *alphaMode = GetAlphaMode( header );
 
+#ifndef RELEASE
     if (SUCCEEDED(hr))
         (*texture)->SetName(fileName);
+#endif
 
     return hr;
 }

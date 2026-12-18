@@ -163,8 +163,10 @@ void EngineApp::Startup()
     controller->SetMoveSpeed(Max(speed, 0.01f));
     m_CameraController.reset(controller);
 
+#ifndef RELEASE
     m_Performance.Initialize();
     m_PerformanceInitialized = true;
+#endif
 
     if (!m_GM.Initialize(activeCamera))
         Utility::Printf("Could not start the local GM service.\n");
@@ -173,11 +175,13 @@ void EngineApp::Startup()
 void EngineApp::Cleanup()
 {
     m_GM.Shutdown();
+#ifndef RELEASE
     if (m_PerformanceInitialized)
     {
         m_Performance.Shutdown();
         m_PerformanceInitialized = false;
     }
+#endif
     m_CameraController.reset();
     m_SceneRenderer.Shutdown();
     m_Scene.Clear();
@@ -190,15 +194,19 @@ bool EngineApp::IsDone()
     return m_StartupFailed || IGameApp::IsDone();
 }
 
+#ifndef RELEASE
 void EngineApp::RenderUI(GraphicsContext& context)
 {
     m_Performance.Render(context);
 }
+#endif
 
 void EngineApp::Update(float deltaT)
 {
+#ifndef RELEASE
     m_Performance.Update();
     ScopedTimer _prof(L"Update State");
+#endif
 
     if (GameInput::IsFirstPressed(GameInput::kLShoulder))
         DebugZoom.Decrement();

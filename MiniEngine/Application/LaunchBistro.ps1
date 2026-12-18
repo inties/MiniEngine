@@ -22,6 +22,11 @@ if (!(Test-Path -LiteralPath $bistroModel)) {
 
 Push-Location -LiteralPath $appDirectory
 try {
+    if ($Configuration -eq 'Release') {
+        if ($RecordCsv) { throw 'CSV recording requires -Configuration Profile.' }
+        & $app -scene Bistro.scene.json -speed 5
+        return
+    }
     $profileDirectory = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\tmp\miniengine-profile'))
     & $app -scene Bistro.scene.json -speed 5 -profile-dir $profileDirectory -profile-csv ([int]$RecordCsv.IsPresent)
 }

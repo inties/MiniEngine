@@ -75,10 +75,14 @@ void CommandQueue::Create(ID3D12Device* pDevice)
     QueueDesc.Type = m_Type;
     QueueDesc.NodeMask = 1;
     pDevice->CreateCommandQueue(&QueueDesc, MY_IID_PPV_ARGS(&m_CommandQueue));
+#ifndef RELEASE
     m_CommandQueue->SetName(L"CommandListManager::m_CommandQueue");
+#endif
 
     ASSERT_SUCCEEDED(pDevice->CreateFence(0, D3D12_FENCE_FLAG_NONE, MY_IID_PPV_ARGS(&m_pFence)));
+#ifndef RELEASE
     m_pFence->SetName(L"CommandListManager::m_pFence");
+#endif
     m_pFence->Signal((uint64_t)m_Type << 56);
 
     m_FenceEventHandle = CreateEvent(nullptr, false, false, nullptr);
@@ -112,7 +116,9 @@ void CommandListManager::CreateNewCommandList( D3D12_COMMAND_LIST_TYPE Type, ID3
     }
     
     ASSERT_SUCCEEDED( m_Device->CreateCommandList(1, Type, *Allocator, nullptr, MY_IID_PPV_ARGS(List)) );
+#ifndef RELEASE
     (*List)->SetName(L"CommandList");
+#endif
 }
 
 uint64_t CommandQueue::ExecuteCommandList( ID3D12CommandList* List )

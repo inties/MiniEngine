@@ -46,7 +46,7 @@ namespace Utility
         Print(buffer);
     }
 
-#ifndef RELEASE
+#ifdef _DEBUG
     inline void PrintSubMessage( const char* format, ... )
     {
         Print("--> ");
@@ -102,7 +102,7 @@ namespace Utility
 
 #define HALT( ... ) ERROR( __VA_ARGS__ ) __debugbreak();
 
-#ifdef RELEASE
+#ifndef _DEBUG
 
     #define ASSERT( isTrue, ... ) (void)(isTrue)
     #define WARN_ONCE_IF( isTrue, ... ) (void)(isTrue)
@@ -111,7 +111,7 @@ namespace Utility
     #define DEBUGPRINT( msg, ... ) do {} while(0)
     #define ASSERT_SUCCEEDED( hr, ... ) (void)(hr)
 
-#else	// !RELEASE
+#else	// _DEBUG
 
     #define STRINGIFY(x) #x
     #define STRINGIFY_BUILTIN(x) STRINGIFY(x)

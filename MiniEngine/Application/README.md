@@ -12,7 +12,7 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 .\MiniEngine\Application\Build.ps1 [-Configuration Release|Profile|Debug]
 ```
 
-脚本通过 `vswhere` 定位 MSBuild，并显式传入对应 `VcpkgConfiguration`，将产物输出到 `MiniEngine/Build/x64/<Configuration>/Output/MiniEngine/MiniEngine.exe`，同时复制共享 IBL 贴图到输出目录下的 `Textures/`。
+脚本通过 `vswhere` 定位 MSBuild，并显式传入对应 `VcpkgConfiguration`，将产物输出到 `MiniEngine/Build/x64/<Configuration>/Output/MiniEngine/MiniEngine.exe`，同时从 `Assets/Textures/` 复制共享 IBL 贴图到输出目录下的 `Textures/`。
 
 开发构建保留场景文件中的相对模型路径（如 `../Bistro/prepared/bistro.gltf`）。输出目录下的 `Assets/` 分两部分部署。
 
@@ -37,7 +37,7 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 - `-rebuild <0|1>`：强制重新执行源模型（`.gltf` / `.glb` / `.h3d`）到 `.mini` 的转换；同一模型在单次整场加载中最多重建一次。
 - `-eye x,y,z`、`-target x,y,z`：覆盖场景或默认相机的初始位置与朝向。
 - `-speed <数值>`：调整自由飞行速度（默认每秒 5 个场景单位）。
-- `-profile-dir <路径>`、`-profile-csv <0|1>`：指定性能 CSV 目录（默认 `tmp/miniengine-profile/`）以及是否启动即记录。
+- `-profile-dir <路径>`、`-profile-csv <0|1>`：仅 Profile 和 Debug 生效，指定性能 CSV 目录（默认 `tmp/miniengine-profile/`）以及是否启动即记录。
 - `-gm-console <0|1>`：控制初始化 GM 服务后是否自动打开独立的 GM 控制台窗口（默认 `1` 开启；传 `0` 关闭自动弹窗，本机 GM 服务仍保持开启）。
 
 ## 交互控制
@@ -51,7 +51,7 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 | 左 Shift | 切换到慢速移动，再按恢复 |
 | F8 | 显示／隐藏性能面板，隐藏后继续采集和记录 |
 | F9 | 开始／停止 CSV 记录 |
-| Backspace | 打开／关闭调试菜单（Profile 构建下可启用 `Display Profiler`） |
+| Backspace | 打开／关闭调试菜单（Profile 和 Debug 构建下可启用 `Display Profiler`） |
 | Esc | 退出 |
 
 自由飞行不带碰撞检测，相机、自由飞行控制器和 GM 绑定 `Scene` 持有的同一活动相机。
@@ -68,10 +68,12 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 
 ## 性能面板与 CSV 记录
 
-性能面板在 `Release` 和 `Profile` 构建中均可用，默认显示在画面右侧，按帧采集 CPU work、GPU gfx、真实帧间隔、进程内存和显存使用量，并绘制最近 512 帧曲线。
+性能分析使用 `Profile`，它与 `Release` 使用相同的编译优化，保留 CPU 调试符号、GPU 对象名称和 PIX 标记。`Release` 不生成应用调试符号，不采集性能数据，也不支持 CSV 记录。
+
+性能面板在 `Profile` 和 `Debug` 构建中可用，默认显示在画面右侧，按帧采集 CPU work、GPU gfx、真实帧间隔、进程内存和显存使用量，并绘制最近 512 帧曲线。
 
 - CSV 默认保存在仓库的 `tmp/miniengine-profile/`，文件名为 `MiniEngine-YYYYMMDD-HHMMSS-mmm-PID.csv`。
-- 启动即记录可运行 `.\MiniEngine\Application\LaunchBistro.ps1 -RecordCsv`；运行期间可按 F9 启停，正常退出时自动刷出末尾待完成帧。
+- 启动即记录可运行 `.\MiniEngine\Application\LaunchBistro.ps1 -Configuration Profile -RecordCsv`；运行期间可按 F9 启停，正常退出时自动刷出末尾待完成帧。
 - 若需分阶段计时树，使用 `.\MiniEngine\Application\LaunchBistro.ps1 -Configuration Profile` 并在调试菜单开启 `Display Profiler`。
 
 ## GM 控制台

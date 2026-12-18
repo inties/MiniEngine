@@ -29,7 +29,7 @@
 // Unfortunately the api restricts the minimum size of a placed buffer resource to 64k
 #define MIN_PLACED_BUFFER_SIZE (64 * 1024)
 
-#if defined(PROFILE) || defined(_DEBUG)
+#if defined(_DEBUG)
 #define INCREASE_BUDDY_COUNTER(A, B) (A = A + B);
 #define DECREASE_BUDDY_COUNTER(A, B) (A = A - B);
 #else
@@ -142,7 +142,7 @@ private:
     size_t AllocateBlock(UINT order);
     void DeallocateBlock(size_t offset, UINT order);
 
-#if defined(PROFILE) || defined(_DEBUG)
+#if defined(_DEBUG)
     size_t m_SpaceUsed;
     size_t m_InternalFragmentation;
 #endif

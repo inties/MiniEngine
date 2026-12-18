@@ -3,7 +3,6 @@
 ## 开发入口
 
 - `MiniEngine/MiniEngine.slnx`：正式主解决方案，生成 `MiniEngine.exe`；构建、启动和场景文件说明见 [Application 说明](MiniEngine/Application/README.md)。
-- `MiniEngine/ModelViewer/ModelViewer.slnx`：独立模型查看示例入口；基础用法见 [MiniEngine 说明](MiniEngine/readme.md)。
 
 ## 目录职责
 
@@ -15,7 +14,8 @@
 | `MiniEngine/Model/` | 模型资产（`Model`、`ModelInstance`）、CPU 动画求值、统一去重加载（`ModelLoader`）以及 glTF / H3D 离线转换与旧 Sponza 兼容路径。 |
 | `MiniEngine/Core/` | DirectX 12 基础设施、资源与命令管理、输入、相机、性能统计和基础着色器。 |
 | `MiniEngine/GM/` | 本机命名管道 GM 服务与协议库。 |
-| `MiniEngine/ModelViewer/` | 独立模型查看示例和共享环境贴图。Sponza 场景资源由本地提供。 |
+| `Archive/ModelViewer/` | 历史模型查看示例和专用渲染代码，不参与构建。 |
+| `Assets/Textures/` | 正式应用使用的 IBL 环境贴图。 |
 | `MiniEngine/ModelConverter/`、`MiniEngine/Tools/` | 模型转换、GM 命令行工具、字体生成和项目模板等辅助工具。 |
 | `MiniEngine/PropertySheets/` | MiniEngine 共用的 MSBuild 编译与着色器设置。 |
 | `Packages/` | 由 NuGet 提供的本地依赖包；MiniEngine 项目包含对该目录的相对引用。 |

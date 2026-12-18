@@ -294,7 +294,7 @@ void Graphics::Initialize(bool RequireDXRSupport)
         ASSERT_SUCCEEDED(D3D12CreateDevice(pAdapter.Get(), D3D_FEATURE_LEVEL_11_0, MY_IID_PPV_ARGS(&pDevice)));
         g_Device = pDevice.Detach();
     }
-#ifndef RELEASE
+#ifdef _DEBUG
     else
     {
         bool DeveloperModeEnabled = false;
@@ -409,12 +409,16 @@ void Graphics::Initialize(bool RequireDXRSupport)
 
     Display::Initialize();
 
+#ifndef RELEASE
     GpuTimeManager::Initialize(4096);
+#endif
     TemporalEffects::Initialize();
     PostEffects::Initialize();
     SSAO::Initialize();
     TextRenderer::Initialize();
+#ifndef RELEASE
     GraphRenderer::Initialize();
+#endif
     ParticleEffectManager::Initialize(3840, 2160);
 }
 
@@ -424,7 +428,9 @@ void Graphics::Shutdown( void )
 
     CommandContext::DestroyAllContexts();
     g_CommandManager.Shutdown();
+#ifndef RELEASE
     GpuTimeManager::Shutdown();
+#endif
     PSO::DestroyAll();
     RootSignature::DestroyAll();
     DescriptorAllocator::DestroyAll();
@@ -435,7 +441,9 @@ void Graphics::Shutdown( void )
     PostEffects::Shutdown();
     SSAO::Shutdown();
     TextRenderer::Shutdown();
+#ifndef RELEASE
     GraphRenderer::Shutdown();
+#endif
     ParticleEffectManager::Shutdown();
     Display::Shutdown();
 

@@ -61,7 +61,7 @@ BuddyAllocator::BuddyAllocator(kBuddyAllocationStrategy allocationStrategy, D3D1
     , m_maxBlockSize(maxBlockSize)
     , m_minBlockSize(MinBlockSize)
     , m_pBackingHeap(nullptr)
-#if defined(PROFILE) || defined(_DEBUG)
+#if defined(_DEBUG)
     , m_SpaceUsed(0)
     , m_InternalFragmentation(0)
 #endif

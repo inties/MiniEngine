@@ -60,6 +60,14 @@ namespace EngineProfiling
     bool IsPaused();
 }
 
+#ifdef RELEASE
+class ScopedTimer
+{
+public:
+    ScopedTimer(const wchar_t*) {}
+    ScopedTimer(const wchar_t*, CommandContext&) {}
+};
+#else
 class ScopedTimer
 {
 public:
@@ -79,3 +87,4 @@ public:
 private:
     CommandContext* m_Context;
 };
+#endif

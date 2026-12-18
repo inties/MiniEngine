@@ -122,7 +122,9 @@ LinearAllocationPage* LinearAllocatorPageManager::CreateNewPage( size_t PageSize
     ASSERT_SUCCEEDED( g_Device->CreateCommittedResource(&HeapProps, D3D12_HEAP_FLAG_NONE,
         &ResourceDesc, DefaultUsage, nullptr, MY_IID_PPV_ARGS(&pBuffer)) );
 
+#ifndef RELEASE
     pBuffer->SetName(L"LinearAllocator Page");
+#endif
 
     return new LinearAllocationPage(pBuffer, DefaultUsage);
 }

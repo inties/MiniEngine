@@ -516,9 +516,13 @@ void Display::Present(void)
 
     UINT PresentInterval = s_EnableVSync ? std::min(4, (int)Round(s_FrameTime * 60.0f)) : 0;
 
+#ifndef RELEASE
     EngineProfiling::MarkPresentStart();
+#endif
     s_SwapChain1->Present(PresentInterval, 0);
+#ifndef RELEASE
     EngineProfiling::MarkPresentEnd();
+#endif
 
     g_CurrentBuffer = (g_CurrentBuffer + 1) % SWAP_CHAIN_BUFFER_COUNT;
 

@@ -79,7 +79,9 @@ void CommandSignature::Finalize( const RootSignature* RootSignature )
     ASSERT_SUCCEEDED( g_Device->CreateCommandSignature(&CommandSignatureDesc, pRootSig,
         MY_IID_PPV_ARGS(&m_Signature)) );
 
+#ifndef RELEASE
     m_Signature->SetName(L"CommandSignature");
+#endif
 
     m_Finalized = TRUE;
 }

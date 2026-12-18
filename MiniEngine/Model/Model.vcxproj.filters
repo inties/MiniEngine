@@ -4,9 +4,6 @@
     <ClCompile Include="ModelH3D.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="SponzaRenderer.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="..\Rendering\Renderer.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
@@ -59,9 +56,6 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="SponzaRenderer.h">
-      <Filter>Source Files</Filter>
-    </ClInclude>
     <ClInclude Include="..\Rendering\Renderer.h">
       <Filter>Rendering</Filter>
     </ClInclude>
@@ -127,12 +121,6 @@
     <FxCompile Include="..\Rendering\Shaders\SkyboxVS.hlsl">
       <Filter>Rendering\Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DepthViewerPS.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Shaders\DepthViewerVS.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
     <FxCompile Include="Shaders\FillLightGridCS_8.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
@@ -143,12 +131,6 @@
       <Filter>Shaders</Filter>
     </FxCompile>
     <FxCompile Include="Shaders\FillLightGridCS_32.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Shaders\ModelViewerPS.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Shaders\ModelViewerVS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
     <FxCompile Include="..\Rendering\Shaders\CutoutDepthVS.hlsl">
