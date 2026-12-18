@@ -14,10 +14,12 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 
 脚本通过 `vswhere` 定位 MSBuild，并显式传入对应 `VcpkgConfiguration`，将产物输出到 `MiniEngine/Build/x64/<Configuration>/Output/MiniEngine/MiniEngine.exe`，同时复制共享 IBL 贴图到输出目录下的 `Textures/`。
 
-构建后会用 `robocopy` 增量把运行时资源复制到输出目录的 `Assets/`，保持与仓库 `Assets/` 相同的相对结构，使场景文件里相对场景目录的模型路径（如 `../Bistro/prepared/bistro.gltf`）在部署后依然有效：
+开发构建保留场景文件中的相对模型路径（如 `../Bistro/prepared/bistro.gltf`）。输出目录下的 `Assets/` 分两部分部署。
 
-- `Assets/Scenes/*.scene.json`。
-- `Assets/Bistro/prepared/`（需先运行 `python Assets/Bistro/prepare.py`）以及 `Assets/Bistro/source/*.bin`（`prepared` 的 glTF 引用其几何与动画数据）。
+- `Scenes/` 由 `robocopy` 从当前工作副本的 `Assets/Scenes/` 增量复制 `*.scene.json`。
+- `Bistro/` 是指向主仓库 `E:\repos\DirectX-Graphics-Samples\Assets\Bistro` 的目录联接（Junction）。首次使用时在主仓库根目录运行 `python Assets/Bistro/prepare.py`。各配置和工作副本共享模型、纹理及生成的缓存。主仓库移动后需更新 `MiniEngine.vcxproj` 的 `SharedAssetsDir`。
+
+已有正确联接时构建会复用它。若输出目录的 `Assets/Bistro` 是旧的实体目录或指向其他位置，构建会停止，需先将该目录或联接移出输出目录再构建。通过联接修改或删除文件会直接影响主仓库。单独拷走可执行文件和联接无法在缺少主仓库资产的机器上运行。
 
 ## 启动与命令行参数
 

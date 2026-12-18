@@ -131,19 +131,25 @@
   <!-- Deploy runtime assets next to the exe, keeping the Assets/ layout so scene-relative model paths resolve. -->
   <PropertyGroup>
     <RepoAssetsDir>$(MSBuildThisFileDirectory)..\..\Assets\</RepoAssetsDir>
+    <SharedAssetsDir>E:\repos\DirectX-Graphics-Samples\Assets\</SharedAssetsDir>
   </PropertyGroup>
   <Target Name="DeployAssets" AfterTargets="Build">
     <Exec Command="robocopy &quot;$(RepoAssetsDir)Scenes&quot; &quot;$(OutDir)Assets\Scenes&quot; *.scene.json /NJH /NJS /NP /NDL" IgnoreExitCode="true">
       <Output TaskParameter="ExitCode" PropertyName="ScenesCopyExit" />
     </Exec>
-    <Exec Condition="Exists('$(RepoAssetsDir)Bistro\prepared')" Command="robocopy &quot;$(RepoAssetsDir)Bistro\prepared&quot; &quot;$(OutDir)Assets\Bistro\prepared&quot; /E /NJH /NJS /NP /NDL" IgnoreExitCode="true">
-      <Output TaskParameter="ExitCode" PropertyName="BistroCopyExit" />
-    </Exec>
-    <!-- prepared/bistro.gltf references ../source/*.bin for geometry and animation. -->
-    <Exec Condition="Exists('$(RepoAssetsDir)Bistro\source')" Command="robocopy &quot;$(RepoAssetsDir)Bistro\source&quot; &quot;$(OutDir)Assets\Bistro\source&quot; *.bin /NJH /NJS /NP /NDL" IgnoreExitCode="true">
-      <Output TaskParameter="ExitCode" PropertyName="BistroSourceCopyExit" />
-    </Exec>
-    <Error Condition="$(ScenesCopyExit) &gt;= 8 Or ('$(BistroCopyExit)' != '' And $(BistroCopyExit) &gt;= 8) Or ('$(BistroSourceCopyExit)' != '' And $(BistroSourceCopyExit) &gt;= 8)" Text="Copying runtime assets failed (robocopy exit code $(ScenesCopyExit)/$(BistroCopyExit))." />
+    <Error Condition="$(ScenesCopyExit) &gt;= 8" Text="Copying scenes failed (robocopy exit code $(ScenesCopyExit))." />
+    <Error Condition="!Exists('$(SharedAssetsDir)Bistro')" Text="Missing shared directory: $(SharedAssetsDir)Bistro" />
+    <PropertyGroup>
+      <LinkBistro>
+      $ErrorActionPreference = 'Stop';
+      $path = '$(OutDir)Assets\Bistro';
+      $target = '$(SharedAssetsDir)Bistro';
+      $item = Get-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue;
+      if (!$item) { New-Item -ItemType Junction -Path $path -Target $target | Out-Null }
+      elseif ($item.LinkType -ne 'Junction' -or $item.Target -notcontains $target) { throw ('Move existing path aside before rebuilding: ' + $path) }
+      </LinkBistro>
+    </PropertyGroup>
+    <Exec Command="powershell.exe -NoProfile -NonInteractive -Command &quot;$(LinkBistro.Replace('%0D',' ').Replace('%0A',' '))&quot;" />
   </Target>
   <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
     <PropertyGroup>
