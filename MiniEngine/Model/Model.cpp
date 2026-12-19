@@ -82,10 +82,8 @@ void ModelInstance::EvaluatePose()
     if (m_Model == nullptr || m_Model->m_NumNodes == 0)
         return;
 
-    static const size_t kMaxStackDepth = 32;
-
     size_t stackIdx = 0;
-    Matrix4 matrixStack[kMaxStackDepth];
+    Matrix4 matrixStack[kMaxModelGraphStackDepth];
     Matrix4 ParentMatrix = Matrix4((AffineTransform)m_Locator);
 
     if (m_AnimGraph)
@@ -122,7 +120,7 @@ void ModelInstance::EvaluatePose()
         {
             if (Node->hasSibling)
             {
-                ASSERT(stackIdx < kMaxStackDepth, "Overflowed the matrix stack");
+                ASSERT(stackIdx < kMaxModelGraphStackDepth, "Overflowed the matrix stack");
                 matrixStack[stackIdx++] = ParentMatrix;
             }
             ParentMatrix = xform;

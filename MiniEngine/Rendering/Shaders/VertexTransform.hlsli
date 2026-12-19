@@ -3,17 +3,7 @@
 
 #include "ObjectAccess.hlsli"
 
-cbuffer GlobalConstants : register(b1)
-{
-    float4x4 ViewProjMatrix;
-    float4x4 SunShadowMatrix;
-    float3 ViewerPos;
-    float3 SunDirection;
-    float3 SunIntensity;
-    float _pad;
-    float IBLRange;
-    float IBLBias;
-}
+#include "ModelShaderInterface.hlsli"
 
 #ifdef ENABLE_SKINNING
 struct Joint

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "../Core/Math/Matrix4.h"
+#include "../Core/VectorMath.h"
 #include "../Model/Material.h"
 
 #include <array>

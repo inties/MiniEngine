@@ -141,7 +141,8 @@ bool CpuRenderer::Initialize(const RenderScene& data, std::wstring& error)
             id = ResolvePSO(key);
             return id != kInvalidPipeline;
         };
-        if (!prepare(RenderPass::Depth, true, pipelines.depth) ||
+        if (!prepare(RenderPass::Depth, true, pipelines.depthWithPrepass) ||
+            !prepare(RenderPass::Depth, false, pipelines.depthWithoutPrepass) ||
             !prepare(RenderPass::Shadow, true, pipelines.shadow) ||
             !prepare(RenderPass::Opaque, false, pipelines.opaqueWrite) ||
             !prepare(RenderPass::Opaque, true, pipelines.opaqueEqual) ||
@@ -169,10 +170,9 @@ void CpuRenderer::Prepare(const Scene& scene, const RenderScene& data, const Ren
     {
         const RenderItem& item = data.items[i];
         const Geometry& geometry = data.geometries[item.geometryIndex];
-        const RenderMaterial& material = data.materials[item.materialIndex];
         const CpuItemPipelines& pipelines = m_Pipelines[i];
         const uint32_t active[] = {
-            options.separateZ || material.alpha == AlphaMode::Mask ? pipelines.depth : kInvalidPipeline,
+            options.separateZ ? pipelines.depthWithPrepass : pipelines.depthWithoutPrepass,
             options.needColor ? (options.separateZ ? pipelines.opaqueEqual : pipelines.opaqueWrite) : kInvalidPipeline,
             pipelines.shadow,
             options.needColor ? pipelines.transparent : kInvalidPipeline,

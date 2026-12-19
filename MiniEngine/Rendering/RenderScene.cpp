@@ -85,7 +85,7 @@ bool RenderScene::Initialize(const Scene& scene, GeometryUploads& uploads, std::
     if (!Renderer::PreflightMaterialTables(uniqueModels, error))
         return false;
 
-    std::vector<GpuMaterial> packedMaterials;
+    uint32_t materialCount = 0;
     items.reserve(static_cast<size_t>(itemCount));
     models.reserve(uniqueModels.size());
     for (uint32_t i = 0; i < instanceCount; ++i)
@@ -95,7 +95,8 @@ bool RenderScene::Initialize(const Scene& scene, GeometryUploads& uploads, std::
         if (mapping.resourceIndex == models.size())
         {
             auto resources = std::make_unique<ModelRenderResources>();
-            resources->materialBase = static_cast<uint32_t>(materials.size());
+            resources->materialBase = materialCount;
+            materialCount += static_cast<uint32_t>(model.materialConstants.size());
             if (model.geometryBytes != 0)
             {
                 const auto upload = uploads.find(&model);
@@ -107,16 +108,6 @@ bool RenderScene::Initialize(const Scene& scene, GeometryUploads& uploads, std::
                 }
                 resources->geometryBuffer.Create(L"Model geometry", model.geometryBytes, 1, *upload->second);
                 uploads.erase(upload);
-            }
-
-            for (size_t m = 0; m < model.materialConstants.size(); ++m)
-            {
-                const MaterialConstantData& values = model.materialConstants[m];
-                const auto tables = Renderer::AllocateMaterialTables(model.materialTextures[m], model.textures);
-                const AlphaMode alpha = (values.flags & kMaterialAlphaBlend) ? AlphaMode::Blend :
-                    (values.flags & kMaterialAlphaTest) ? AlphaMode::Mask : AlphaMode::Opaque;
-                materials.push_back({alpha, (values.flags & kMaterialTwoSided) != 0, tables.texture, tables.sampler});
-                packedMaterials.push_back({values, tables.texture - Renderer::kCommonTextureCount, tables.sampler, {}});
             }
 
             std::map<GeometryKey, std::vector<uint32_t>> geometryMap;
@@ -153,6 +144,22 @@ bool RenderScene::Initialize(const Scene& scene, GeometryUploads& uploads, std::
     {
         error = L"Geometry upload table contains models outside the loaded scene.";
         return false;
+    }
+
+    std::vector<GpuMaterial> packedMaterials;
+    packedMaterials.reserve(materialCount);
+    materials.reserve(materialCount);
+    for (const Model* model : uniqueModels)
+    {
+        for (size_t i = 0; i < model->materialConstants.size(); ++i)
+        {
+            const MaterialConstantData& values = model->materialConstants[i];
+            const auto tables = Renderer::AllocateMaterialTables(model->materialTextures[i], model->textures);
+            const AlphaMode alpha = (values.flags & kMaterialAlphaBlend) ? AlphaMode::Blend :
+                (values.flags & kMaterialAlphaTest) ? AlphaMode::Mask : AlphaMode::Opaque;
+            materials.push_back({alpha, (values.flags & kMaterialTwoSided) != 0, tables.texture, tables.sampler});
+            packedMaterials.push_back({values, tables.texture - Renderer::kCommonTextureCount, tables.sampler, {}});
+        }
     }
 
     if (!packedMaterials.empty())
@@ -200,6 +207,8 @@ void RenderScene::Shutdown()
 {
     items.clear();
     geometries.clear();
+    if (!materials.empty())
+        Renderer::ReleaseMaterialTables();
     materials.clear();
     models.clear();
     materialBuffer.Destroy();

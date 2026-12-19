@@ -23,7 +23,8 @@ public:
 private:
     struct CpuItemPipelines
     {
-        uint32_t depth = kInvalidPipeline;
+        uint32_t depthWithPrepass = kInvalidPipeline;
+        uint32_t depthWithoutPrepass = kInvalidPipeline;
         uint32_t shadow = kInvalidPipeline;
         uint32_t opaqueWrite = kInvalidPipeline;
         uint32_t opaqueEqual = kInvalidPipeline;

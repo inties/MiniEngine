@@ -63,6 +63,7 @@ bool AssimpModel::Load(const string& filename)
 	if (!rval)
 		return false;
 
+	m_SourceDirectory = Utility::GetBasePath(Utility::UTF8ToWideString(filename));
 	if (needToOptimize)
 		Optimize();
 
@@ -83,7 +84,7 @@ bool AssimpModel::Save(const string& filename) const
         case format_mini:
         {
             ModelConversion::ModelData model;
-            if (BuildModel(model) && ModelConversion::SaveModel(Utility::UTF8ToWideString(filename), model))
+            if (BuildModel(model, m_SourceDirectory) && ModelConversion::SaveModel(Utility::UTF8ToWideString(filename), model))
                 return true;
         }
     }

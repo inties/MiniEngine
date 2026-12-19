@@ -12,40 +12,13 @@
 //              Justin Saunders (ATG)
 
 #include "Common.hlsli"
+#include "ModelShaderInterface.hlsli"
 #include "MaterialEvaluation.hlsli"
 
 TextureCube<float3> radianceIBLTexture      : register(t10);
 TextureCube<float3> irradianceIBLTexture    : register(t11);
 Texture2D<float> texSSAO			        : register(t12);
 Texture2D<float> texSunShadow			    : register(t13);
-
-cbuffer GlobalConstants : register(b1)
-{
-    float4x4 ViewProj;
-    float4x4 SunShadowMatrix;
-    float3 ViewerPos;
-    float3 SunDirection;
-    float3 SunIntensity;
-    float _pad;
-    float IBLRange;
-    float IBLBias;
-}
-
-struct VSOutput
-{
-    float4 position : SV_POSITION;
-    float3 normal : NORMAL;
-#ifndef NO_TANGENT_FRAME
-    float4 tangent : TANGENT;
-#endif
-    float2 uv0 : TEXCOORD0;
-#ifndef NO_SECOND_UV
-    float2 uv1 : TEXCOORD1;
-#endif
-    float3 worldPos : TEXCOORD2;
-    float3 sunShadowCoord : TEXCOORD3;
-    nointerpolation uint materialID : TEXCOORD4;
-};
 
 // Numeric constants
 static const float PI = 3.14159265;
@@ -185,7 +158,7 @@ float3 Specular_IBL(SurfaceProperties Surface)
     return specular * radianceIBLTexture.SampleLevel(cubeMapSampler, reflect(-Surface.V, Surface.N), lod);
 }
 
-float4 main(VSOutput vsOutput) : SV_Target0
+float4 main(ColorVaryings vsOutput) : SV_Target0
 {
     const GpuMaterial material = LoadMaterial(vsOutput.materialID);
     float2 uv1 = vsOutput.uv0;

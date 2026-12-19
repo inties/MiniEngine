@@ -22,6 +22,7 @@
 #include "../Core/Utility.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <exception>
 #include <fstream>
@@ -256,13 +257,22 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
     {
         model->m_SceneGraph = std::make_unique<GraphNode[]>(header.numNodes);
         inFile.read(reinterpret_cast<char*>(model->m_SceneGraph.get()), uint64_t(header.numNodes) * sizeof(GraphNode));
+        uint32_t savedParents = 0;
         for (uint32_t i = 0; i < header.numNodes; ++i)
         {
-            if (model->m_SceneGraph[i].matrixIdx >= header.numNodes)
+            const GraphNode& node = model->m_SceneGraph[i];
+            const bool last = i + 1 == header.numNodes;
+            const bool endOfTree = !node.hasChildren && !node.hasSibling && savedParents == 0;
+            if (node.matrixIdx >= header.numNodes || last != endOfTree ||
+                (node.hasChildren && node.hasSibling && savedParents == kMaxModelGraphStackDepth))
             {
-                SetLoadError(errorOut, L"Node " + std::to_wstring(i) + L" has an invalid transform index in: " + filePath);
+                SetLoadError(errorOut, L"Node " + std::to_wstring(i) + L" has an invalid transform index or hierarchy in: " + filePath);
                 return nullptr;
             }
+            if (node.hasChildren && node.hasSibling)
+                ++savedParents;
+            else if (!node.hasChildren && !node.hasSibling && savedParents != 0)
+                --savedParents;
         }
     }
 
@@ -270,6 +280,14 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
     {
         model->m_MeshData = std::make_unique<uint8_t[]>(header.meshDataSize);
         inFile.read(reinterpret_cast<char*>(model->m_MeshData.get()), header.meshDataSize);
+    }
+
+    model->materialConstants.resize(header.numMaterials);
+    model->materialTextures.resize(header.numMaterials);
+    if (header.numMaterials > 0)
+    {
+        inFile.read(reinterpret_cast<char*>(model->materialConstants.data()), uint64_t(header.numMaterials) * sizeof(MaterialConstantData));
+        inFile.read(reinterpret_cast<char*>(model->materialTextures.data()), uint64_t(header.numMaterials) * sizeof(MaterialTextureData));
     }
 
     uint32_t meshOffset = 0;
@@ -302,6 +320,20 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
             return nullptr;
         }
 
+        constexpr uint8_t knownFlags = kHasPosition | kHasNormal | kHasTangent | kHasUV0 | kHasUV1 | kHasSkin;
+        constexpr uint8_t requiredFlags = kHasPosition | kHasNormal;
+        const auto flags = mesh.vertexFlags;
+        const uint32_t materialFlags = model->materialConstants[mesh.materialIndex].flags;
+        const bool cutout = (materialFlags & (kMaterialAlphaTest | kMaterialAlphaBlend)) == kMaterialAlphaTest;
+        const uint32_t colorStride = 16u + (flags & kHasTangent ? 4u : 0u) +
+            (flags & kHasUV0 ? 4u : 0u) + (flags & kHasUV1 ? 4u : 0u) + (skinned ? 16u : 0u);
+        const uint32_t depthStride = 12u + (cutout ? 4u : 0u) + (skinned ? 16u : 0u);
+        if ((flags & ~knownFlags) != 0 || (flags & requiredFlags) != requiredFlags ||
+            mesh.vbStride != colorStride || mesh.depthStride != depthStride)
+        {
+            meshError(L"invalid vertex format or stride");
+            return nullptr;
+        }
         const uint32_t indexStride = mesh.ibFormat == DXGI_FORMAT_R16_UINT ? 2u :
             mesh.ibFormat == DXGI_FORMAT_R32_UINT ? 4u : 0u;
         const auto validRange = [&](uint32_t offset, uint32_t size, uint32_t stride)
@@ -309,7 +341,9 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
             return size != 0 && stride != 0 && size % stride == 0 &&
                 uint64_t(offset) + size <= header.geometrySize;
         };
-        if (!validRange(mesh.vbOffset, mesh.vbSize, mesh.vbStride) ||
+        if (mesh.vbOffset % 4u != 0 || mesh.vbDepthOffset % 4u != 0 ||
+            indexStride == 0 || mesh.ibOffset % indexStride != 0 ||
+            !validRange(mesh.vbOffset, mesh.vbSize, mesh.vbStride) ||
             !validRange(mesh.vbDepthOffset, mesh.vbDepthSize, mesh.depthStride) ||
             !validRange(mesh.ibOffset, mesh.ibSize, indexStride) ||
             mesh.vbSize / mesh.vbStride != mesh.vbDepthSize / mesh.depthStride)
@@ -334,14 +368,6 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
     {
         SetLoadError(errorOut, L"Unexpected bytes at the end of mesh records in: " + filePath);
         return nullptr;
-    }
-
-    model->materialConstants.resize(header.numMaterials);
-    model->materialTextures.resize(header.numMaterials);
-    if (header.numMaterials > 0)
-    {
-        inFile.read(reinterpret_cast<char*>(model->materialConstants.data()), uint64_t(header.numMaterials) * sizeof(MaterialConstantData));
-        inFile.read(reinterpret_cast<char*>(model->materialTextures.data()), uint64_t(header.numMaterials) * sizeof(MaterialTextureData));
     }
 
     std::vector<char> strings(header.stringTableSize);
@@ -383,7 +409,8 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         for (uint32_t i = 0; i < header.numAnimations; ++i)
         {
             const AnimationSet& animation = model->m_Animations[i];
-            if (uint64_t(animation.firstCurve) + animation.numCurves > header.numAnimationCurves)
+            if (!std::isfinite(animation.duration) || animation.duration < 0.0f ||
+                uint64_t(animation.firstCurve) + animation.numCurves > header.numAnimationCurves)
             {
                 SetLoadError(errorOut, L"Animation " + std::to_wstring(i) + L" has an invalid curve range in: " + filePath);
                 return nullptr;
@@ -392,7 +419,16 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         for (uint32_t i = 0; i < header.numAnimationCurves; ++i)
         {
             const AnimationCurve& curve = model->m_CurveData[i];
-            if (curve.targetNode >= header.numNodes || curve.keyFrameOffset >= header.keyFrameDataSize)
+            const uint32_t stride = curve.keyFrameStride * 4u;
+            const uint32_t minStride = curve.targetPath == AnimationCurve::kRotation ?
+                (curve.keyFrameFormat == AnimationCurve::kFloat ? 16u :
+                    curve.keyFrameFormat >= AnimationCurve::kSNorm16 ? 8u : 4u) : 12u;
+            const double lastKey = double(curve.keyFrameOffset) + (double(curve.numSegments) + 1.0) * stride;
+            if (curve.targetNode >= header.numNodes || !std::isfinite(curve.numSegments) ||
+                curve.numSegments < 0.0f || !std::isfinite(curve.startTime) ||
+                !std::isfinite(curve.rangeScale) || stride < minStride || lastKey > header.keyFrameDataSize ||
+                curve.keyFrameFormat > AnimationCurve::kFloat ||
+                (curve.targetPath != AnimationCurve::kRotation && curve.keyFrameFormat != AnimationCurve::kFloat))
             {
                 SetLoadError(errorOut, L"Animation curve " + std::to_wstring(i) + L" has an invalid reference in: " + filePath);
                 return nullptr;
@@ -449,11 +485,6 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         CompileTextureOnDemand(sourceTexture, textureOptions[i]);
         const std::wstring ddsPath = Utility::RemoveExtension(sourceTexture) + L".dds";
         TextureRef texture = TextureManager::LoadDDSFromFile(ddsPath);
-        if (!texture.IsValid())
-        {
-            SetLoadError(errorOut, L"Could not load texture " + ddsPath + L" for model: " + filePath);
-            return nullptr;
-        }
         model->textures.push_back(texture);
     }
 

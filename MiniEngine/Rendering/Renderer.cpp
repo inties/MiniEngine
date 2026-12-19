@@ -16,6 +16,7 @@
 #include "RenderTypes.h"
 #include "../Model/Model.h"
 #include "../Core/BufferManager.h"
+#include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
 #include "../Core/PipelineState.h"
 #include "../Core/RootSignature.h"
@@ -36,6 +37,8 @@ namespace
     DescriptorHeap s_TextureHeap;
     DescriptorHeap s_SamplerHeap;
     DescriptorHandle m_CommonTextures;
+    uint32_t s_NextTexture = kCommonTextureCount;
+    uint32_t s_NextSampler = 0;
     std::unordered_map<uint32_t, uint32_t> s_SamplerPermutations;
     TextureRef s_RadianceCubeMap;
     TextureRef s_IrradianceCubeMap;
@@ -201,7 +204,7 @@ void Renderer::Shutdown()
 
     s_RadianceCubeMap = nullptr;
     s_IrradianceCubeMap = nullptr;
-    s_SamplerPermutations.clear();
+    ReleaseMaterialTables();
     s_SkyboxPSO = GraphicsPSO(L"Renderer: Skybox PSO");
     s_SkyboxRoot.reset();
     Lighting::Shutdown();
@@ -243,14 +246,12 @@ bool Renderer::PreflightMaterialTables(const std::vector<const Model*>& models, 
         }
     }
 
-    if (numMaterials * kNumTextures > kTextureHeapCapacity ||
-        !s_TextureHeap.HasAvailableSpace(static_cast<uint32_t>(numMaterials * kNumTextures)))
+    if (numMaterials * kNumTextures > kTextureHeapCapacity - s_NextTexture)
     {
         error = L"Scene texture descriptor heap capacity (4096) exceeded.";
         return false;
     }
-    if (newSamplers.size() * kNumTextures > kSamplerHeapCapacity ||
-        !s_SamplerHeap.HasAvailableSpace(static_cast<uint32_t>(newSamplers.size() * kNumTextures)))
+    if (newSamplers.size() * kNumTextures > kSamplerHeapCapacity - s_NextSampler)
     {
         error = L"Scene sampler descriptor heap capacity (2048) exceeded.";
         return false;
@@ -261,7 +262,9 @@ bool Renderer::PreflightMaterialTables(const std::vector<const Model*>& models, 
 Renderer::MaterialTables Renderer::AllocateMaterialTables(const MaterialTextureData& material,
     const std::vector<TextureRef>& textures)
 {
-    const DescriptorHandle texture = s_TextureHeap.Alloc(kNumTextures);
+    const uint32_t textureIndex = s_NextTexture;
+    const DescriptorHandle texture = s_TextureHeap[textureIndex];
+    s_NextTexture += kNumTextures;
     const D3D12_CPU_DESCRIPTOR_HANDLE defaults[kNumTextures] = {
         GetDefaultTexture(kWhiteOpaque2D), GetDefaultTexture(kWhiteOpaque2D), GetDefaultTexture(kWhiteOpaque2D),
         GetDefaultTexture(kBlackTransparent2D), GetDefaultTexture(kDefaultNormalMap),
@@ -279,7 +282,9 @@ Renderer::MaterialTables Renderer::AllocateMaterialTables(const MaterialTextureD
     auto sampler = s_SamplerPermutations.find(material.addressModes);
     if (sampler == s_SamplerPermutations.end())
     {
-        const DescriptorHandle table = s_SamplerHeap.Alloc(kNumTextures);
+        const uint32_t samplerIndex = s_NextSampler;
+        const DescriptorHandle table = s_SamplerHeap[samplerIndex];
+        s_NextSampler += kNumTextures;
         uint32_t modes = material.addressModes;
         for (uint32_t slot = 0; slot < kNumTextures; ++slot)
         {
@@ -287,9 +292,16 @@ Renderer::MaterialTables Renderer::AllocateMaterialTables(const MaterialTextureD
             modes >>= 4;
         }
         g_Device->CopyDescriptors(1, &table, &count, count, source, sourceCounts, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER);
-        sampler = s_SamplerPermutations.emplace(material.addressModes, s_SamplerHeap.GetOffsetOfHandle(table)).first;
+        sampler = s_SamplerPermutations.emplace(material.addressModes, samplerIndex).first;
     }
-    return {s_TextureHeap.GetOffsetOfHandle(texture), sampler->second};
+    return {textureIndex, sampler->second};
+}
+
+void Renderer::ReleaseMaterialTables()
+{
+    s_NextTexture = kCommonTextureCount;
+    s_NextSampler = 0;
+    s_SamplerPermutations.clear();
 }
 
 void Renderer::BindSceneHeaps(GraphicsContext& context)

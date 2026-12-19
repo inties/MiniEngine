@@ -23,6 +23,7 @@
 #include "../Core/Utility.h"
 #include "../Core/Math/Common.h"
 
+#include <atomic>
 #include <fstream>
 #include <map>
 #include <tuple>
@@ -448,7 +449,7 @@ void BuildAnimations(ModelData& model, const glTF::Asset& asset)
             curve.startTime = timeStamps[0];
 
             const float endTime = timeStamps[sampler.m_output->count - 1];
-            curve.rangeScale = curve.numSegments / (endTime - curve.startTime);
+            curve.rangeScale = endTime > curve.startTime ? curve.numSegments / (endTime - curve.startTime) : 0.0f;
 
             animSet.duration = std::max<float>(animSet.duration, endTime);
 
@@ -547,10 +548,6 @@ bool ModelConversion::BuildModel(ModelData& model, const glTF::Asset& asset, int
 
 bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& data)
 {
-    std::ofstream outFile(filePath, std::ios::out | std::ios::binary);
-    if (!outFile)
-        return false;
-
     FileHeader header;
     std::memcpy(header.id, "MINI", 4);
     header.version = kMiniFileVersion;
@@ -583,6 +580,14 @@ bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& d
     header.maxPos[1] = data.m_BoundingBox.GetMax().GetY();
     header.maxPos[2] = data.m_BoundingBox.GetMax().GetZ();
 
+    // Keep the previously published cache readable until the replacement is complete.
+    static std::atomic<uint32_t> saveSequence{0};
+    const std::wstring tempPath = filePath + L".tmp." + std::to_wstring(GetCurrentProcessId()) +
+        L"." + std::to_wstring(saveSequence.fetch_add(1, std::memory_order_relaxed));
+    std::ofstream outFile(tempPath, std::ios::out | std::ios::binary);
+    if (!outFile)
+        return false;
+
     outFile.write((char*)&header, sizeof(FileHeader));
     outFile.write((char*)data.m_GeometryData.data(), header.geometrySize);
     outFile.write((char*)data.m_SceneGraph.data(), header.numNodes * sizeof(GraphNode));
@@ -614,5 +619,9 @@ bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& d
     }
 
     outFile.close();
-    return static_cast<bool>(outFile);
+    if (outFile && MoveFileExW(tempPath.c_str(), filePath.c_str(), MOVEFILE_REPLACE_EXISTING))
+        return true;
+
+    DeleteFileW(tempPath.c_str());
+    return false;
 }

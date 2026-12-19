@@ -65,6 +65,8 @@ constexpr size_t Mesh::RecordSize(uint16_t drawCount)
 static_assert(offsetof(Mesh, draw) == 56);
 static_assert(sizeof(Mesh::Draw) == 12);
 
+constexpr uint32_t kMaxModelGraphStackDepth = 32;
+
 struct GraphNode // 96 bytes
 {
     Math::Matrix4 xform;

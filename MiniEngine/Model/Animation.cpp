@@ -107,7 +107,7 @@ void ModelInstance::UpdateAnimations(float deltaTime)
 
         if (anim.state == AnimationState::kLooping)
         {
-            anim.time = fmodf(anim.time, animation.duration);
+            anim.time = animation.duration > 0.0f ? fmodf(anim.time, animation.duration) : 0.0f;
         }
         else if (anim.time > animation.duration)
         {
@@ -121,15 +121,13 @@ void ModelInstance::UpdateAnimations(float deltaTime)
         for (uint32_t j = 0; j < animation.numCurves; ++j)
         {
             const AnimationCurve& curve = firstCurve[j];
-            ASSERT(curve.numSegments > 0);
-
             const float progress = Math::Clamp((anim.time - curve.startTime) * curve.rangeScale, 0.0f, curve.numSegments);
             const uint32_t segment = (uint32_t)progress;
             const float lerpT = progress - (float)segment;
 
             const size_t stride = curve.keyFrameStride * 4;
             const byte* key1 = m_Model->m_KeyFrameData.get() + curve.keyFrameOffset + stride * segment;
-            const byte* key2 = key1 + stride;
+            const byte* key2 = segment < uint32_t(curve.numSegments) ? key1 + stride : key1;
             GraphNode& node = animGraph[curve.targetNode];
 
             switch (curve.targetPath)

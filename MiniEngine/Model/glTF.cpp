@@ -20,6 +20,8 @@
 #include "../Core/FileUtility.h"
 
 #include <fstream>
+#include <cstring>
+#include <stdexcept>
 #include <iostream>
 
 using namespace glTF;
@@ -451,20 +453,21 @@ void glTF::Asset::ProcessBuffers( json& buffers, ByteArray chunk1bin )
     for (json::iterator it = buffers.begin(); it != buffers.end(); ++it)
     {
         json& thisBuffer = it.value();
+        const size_t byteLength = thisBuffer.at("byteLength");
 
         if (thisBuffer.find("uri") != thisBuffer.end())
         {
             const string& uri = thisBuffer.at("uri");
-            wstring filepath = m_basePath + wstring(uri.begin(), uri.end());
-
-            ByteArray ba = ReadFileSync(filepath);
-            ASSERT(ba->size() > 0, "Missing bin file %ws", filepath.c_str());
-            m_buffers.push_back(ba);
+            const wstring path = m_basePath + Utility::UTF8ToWideString(uri);
+            ByteArray data = ReadFileSync(path);
+            if (!data || data->size() < byteLength)
+                throw std::runtime_error("Missing or truncated glTF geometry buffer: " + uri);
+            m_buffers.push_back(std::move(data));
         }
         else
         {
-            ASSERT(it == buffers.begin(), "Only the 1st buffer allowed to be internal");
-            ASSERT(chunk1bin->size() > 0, "GLB chunk1 missing data or not a GLB file");
+            if (it != buffers.begin() || !chunk1bin || chunk1bin->size() < byteLength)
+                throw std::runtime_error("Invalid or truncated GLB geometry chunk.");
             m_buffers.push_back(chunk1bin);
         }
     }
@@ -689,43 +692,35 @@ void glTF::Asset::Parse(const std::wstring& filepath)
             uint32_t version;
             uint32_t length;
         } header;
-        glbFile.read((char*)&header, sizeof(GLBHeader));
-        if (strncmp(header.magic, "glTF", 4) != 0)
-        {
-            Utility::Printf("Error:  Invalid glTF binary format\n");
-            return;
-        }
-        if (header.version != 2)
-        {
-            Utility::Printf("Error:  Only glTF 2.0 is supported\n");
-            return;
-        }
+        glbFile.seekg(0, ios::end);
+        const auto fileSize = glbFile.tellg();
+        glbFile.seekg(0);
+        if (!glbFile.read(reinterpret_cast<char*>(&header), sizeof(header)) ||
+            std::streamoff(fileSize) < std::streamoff(header.length))
+            throw std::runtime_error("Missing or truncated GLB header or payload.");
+        if (strncmp(header.magic, "glTF", 4) != 0 || header.version != 2)
+            throw std::runtime_error("Invalid GLB header. Only glTF 2.0 is supported.");
 
-        uint32_t chunk0Length;
-        char chunk0Type[4];
-        glbFile.read((char*)&chunk0Length, 4);
-        glbFile.read((char*)&chunk0Type, 4);
-        if (strncmp(chunk0Type, "JSON", 4) != 0)
+        const auto readChunkLength = [&](const char* expectedType)
         {
-            Utility::Printf("Error: Expected chunk0 to contain JSON\n");
-            return;
-        }
-        gltfFile = make_shared<vector<byte>>( chunk0Length + 1 );
-        glbFile.read((char*)gltfFile->data(), chunk0Length);
-        (*gltfFile)[chunk0Length] = '\0';
+            uint32_t length;
+            char type[4];
+            if (!glbFile.read(reinterpret_cast<char*>(&length), sizeof(length)) ||
+                !glbFile.read(type, sizeof(type)) || std::memcmp(type, expectedType, sizeof(type)) != 0 ||
+                std::streamoff(glbFile.tellg()) + std::streamoff(length) > std::streamoff(header.length))
+                throw std::runtime_error("Invalid or truncated GLB chunk header.");
+            return length;
+        };
 
-        uint32_t chunk1Length;
-        char chunk1Type[4];
-        glbFile.read((char*)&chunk1Length, 4);
-        glbFile.read((char*)&chunk1Type, 4);
-        if (strncmp(chunk1Type, "BIN", 3) != 0)
-        {
-            Utility::Printf("Error: Expected chunk1 to contain BIN\n");
-            return;
-       }
+        const uint32_t jsonLength = readChunkLength("JSON");
+        gltfFile = make_shared<vector<byte>>(size_t(jsonLength) + 1u);
+        if (!glbFile.read(reinterpret_cast<char*>(gltfFile->data()), jsonLength))
+            throw std::runtime_error("Truncated GLB JSON chunk.");
 
-        chunk1Bin = make_shared<vector<byte>>(chunk1Length);
-        glbFile.read((char*)chunk1Bin->data(), chunk1Length);
+        const uint32_t binLength = readChunkLength("BIN\0");
+        chunk1Bin = make_shared<vector<byte>>(binLength);
+        if (!glbFile.read(reinterpret_cast<char*>(chunk1Bin->data()), binLength))
+            throw std::runtime_error("Truncated GLB geometry chunk.");
     }
     else 
     {

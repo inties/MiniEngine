@@ -88,6 +88,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="Shaders\VertexTransform.hlsli" />
+    <None Include="Shaders\ModelShaderInterface.hlsli" />
     <None Include="Shaders\MaterialEvaluation.hlsli" />
     <None Include="Shaders\MaterialAccess.hlsli" />
     <None Include="Shaders\ObjectAccess.hlsli" />

@@ -170,7 +170,7 @@ void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& in
     {
         ASSERT(inPrim.mode == 4, "Impossible primitive topology when lacking indices");
 
-        indexCount = vertexCount * 3;
+        indexCount = vertexCount;
         maxIndex = indexCount - 1;
         if (indexCount > 0xFFFF)
         {
