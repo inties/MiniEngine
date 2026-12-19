@@ -15,7 +15,7 @@
 #include "../Model/Model.h"
 #include "../Model/ModelLoader.h"
 #include "../Model/ConstantBuffers.h"
-#include "../Model/LightManager.h"
+#include "LightManager.h"
 #include "../Model/TextureConvert.h"
 #include "../Core/RootSignature.h"
 #include "../Core/PipelineState.h"
@@ -66,6 +66,8 @@
 using namespace Math;
 using namespace Graphics;
 using namespace Renderer;
+using ModelConversion::MaterialConstantData;
+using ModelConversion::MaterialTextureData;
 
 namespace Renderer
 {

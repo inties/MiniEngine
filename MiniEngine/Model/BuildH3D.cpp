@@ -9,7 +9,7 @@
 #include <locale>
 
 using namespace std;
-using namespace Renderer;
+using namespace ModelConversion;
 
 bool FileExists( const std::wstring& fileName )
 {
@@ -188,6 +188,7 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         material.index = mesh.materialIndex;
         
         glTF::Mesh gltfMesh;
+        gltfMesh.skin = -1;
         gltfMesh.primitives.resize(1);
 
         glTF::Primitive& prim = gltfMesh.primitives[0];
@@ -205,7 +206,7 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
 
         BoundingSphere sphereOS;
         AxisAlignedBox boxOS;
-        Renderer::CompileMesh(model.m_Meshes, model.m_GeometryData, gltfMesh, 0, Matrix4(kIdentity), sphereOS, boxOS); 
+        ModelConversion::CompileMesh(model.m_Meshes, model.m_GeometryData, gltfMesh, 0, Matrix4(kIdentity), sphereOS, boxOS);
         model.m_BoundingSphere = model.m_BoundingSphere.Union(sphereOS);
         model.m_BoundingBox.AddBoundingBox(boxOS);
     }

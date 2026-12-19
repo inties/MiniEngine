@@ -111,7 +111,7 @@ static void ComputePrimitiveBoundsFromPositions(
     ASSERT(outBoundsOS.GetRadius() > 0.0f);
 }
 
-void ComputeMeshObjectBounds(
+void ModelConversion::ComputeMeshObjectBounds(
     const glTF::Mesh& srcMesh,
     const Matrix4& localToObject,
     Math::BoundingSphere& boundingSphere,
@@ -155,7 +155,7 @@ void ComputeMeshObjectBounds(
     boundingBox = bboxOS;
 }
 
-void OptimizeMesh( Renderer::Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject )
+void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject )
 {
     ASSERT(inPrim.attributes[0] != nullptr, "Must have POSITION");
     uint32_t vertexCount = inPrim.attributes[0]->count;
@@ -290,7 +290,7 @@ void OptimizeMesh( Renderer::Primitive& outPrim, const glTF::Primitive& inPrim, 
     VBReader vbr;
     vbr.Initialize({InputElements.data(), (uint32_t)InputElements.size()});
 
-    for (uint32_t i = 0; i < Primitive::kNumAttribs; ++i)
+    for (uint32_t i = 0; i < glTF::Primitive::kNumAttribs; ++i)
     {
         Accessor* attrib = inPrim.attributes[i];
         if (attrib)

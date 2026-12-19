@@ -30,7 +30,7 @@ namespace glTF { class Asset; struct Mesh; }
 
 #define CURRENT_MINI_FILE_VERSION 13
 
-namespace Renderer
+namespace ModelConversion
 {
     using namespace Math;
 
@@ -110,9 +110,9 @@ struct ModelRenderInitData
 {
     const UploadBuffer* geometryUpload = nullptr;
     uint32_t geometrySize = 0;
-    const Renderer::MaterialConstantData* materialConstants = nullptr;
+    const ModelConversion::MaterialConstantData* materialConstants = nullptr;
     uint32_t numMaterials = 0;
-    const Renderer::MaterialTextureData* materialTextures = nullptr;
+    const ModelConversion::MaterialTextureData* materialTextures = nullptr;
     const std::wstring* textureNames = nullptr;
     const uint8_t* textureOptions = nullptr;
     uint32_t numTextures = 0;

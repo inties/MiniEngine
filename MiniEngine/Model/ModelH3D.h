@@ -15,12 +15,12 @@
 #pragma once
 
 #include "VectorMath.h"
-#include "TextureManager.h"
-#include "GpuBuffer.h"
-#include "DescriptorHeap.h"
+#include "Color.h"
+#include "Utility.h"
 #include "../Core/Math/BoundingBox.h"
+#include <string>
 
-namespace Renderer
+namespace ModelConversion
 {
     struct ModelData;
 }
@@ -170,7 +170,7 @@ public:
 		return LoadH3D(filename);
     }
 
-    bool BuildModel(Renderer::ModelData& model, const std::wstring& basePath=L"") const;
+    bool BuildModel(ModelConversion::ModelData& model, const std::wstring& basePath=L"") const;
 
     uint32_t GetMeshCount() const { return m_Header.meshCount; }
     const Mesh& GetMesh(uint32_t meshIdx) const
@@ -188,25 +188,6 @@ public:
 
 	const Math::AxisAlignedBox& GetBoundingBox() const { return m_Header.boundingBox; }
 
-    uint32_t GetVertexStride() const { return m_VertexStride; }
-    const D3D12_VERTEX_BUFFER_VIEW& GetVertexBuffer() const { return m_VertexBuffer; }
-    const D3D12_INDEX_BUFFER_VIEW& GetIndexBuffer() const { return m_IndexBuffer; }
-
-    DescriptorHandle GetSRVs(uint32_t materialIdx, uint32_t subIdx=0) const
-    {
-        return m_SRVs + (materialIdx * 6 + subIdx) * m_SRVDescriptorSize;
-    }
-
-    const TextureRef* GetMaterialTextures(uint32_t materialIdx) const
-    {
-        return m_TextureReferences.data() + materialIdx * 3;
-    }
-
-    void CreateVertexBufferSRV(D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle) const;
-    void CreateIndexBufferSRV(D3D12_CPU_DESCRIPTOR_HANDLE cpuHandle) const;
-
-//protected:
-
 	bool LoadH3D(const std::wstring& filename);
 	bool SaveH3D(const std::wstring& filename) const;
 
@@ -214,29 +195,10 @@ public:
 	void ComputeGlobalBoundingBox(Math::AxisAlignedBox& bbox) const;
 	void ComputeAllBoundingBoxes();
 
-    void LoadTextures(const std::wstring& basePath);
-
     Header m_Header;
     Mesh *m_pMesh;
     Material *m_pMaterial;
-    std::vector<TextureRef> m_TextureReferences;
 
-    DescriptorHandle m_SRVs;
-    uint32_t m_SRVDescriptorSize;
-
-    // These are used at runtime during rendering
-    ByteAddressBuffer m_GeometryBuffer;
-
-    D3D12_VERTEX_BUFFER_VIEW m_VertexBuffer;
-    D3D12_INDEX_BUFFER_VIEW m_IndexBuffer;
-    uint32_t m_VertexStride;
-
-    // optimized for depth-only rendering
-    D3D12_VERTEX_BUFFER_VIEW m_VertexBufferDepth;
-    D3D12_INDEX_BUFFER_VIEW m_IndexBufferDepth;
-    uint32_t m_VertexStrideDepth;
-
-    // These are allocated when constructing a model to be exported
     unsigned char* m_pVertexData;
     unsigned char* m_pIndexData;
     unsigned char* m_pVertexDataDepth;

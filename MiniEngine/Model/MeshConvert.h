@@ -20,7 +20,7 @@
 #include <cstdint>
 #include <string>
 
-namespace Renderer
+namespace ModelConversion
 {
     using namespace Math;
 
@@ -45,8 +45,8 @@ namespace Renderer
         };
         uint16_t vertexStride;
     };
-}
 
-void OptimizeMesh( Renderer::Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject );
-void ComputeMeshObjectBounds( const glTF::Mesh& srcMesh, const Math::Matrix4& localToObject,
-    Math::BoundingSphere& boundingSphere, Math::AxisAlignedBox& boundingBox );
+    void OptimizeMesh(Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject);
+    void ComputeMeshObjectBounds(const glTF::Mesh& srcMesh, const Math::Matrix4& localToObject,
+        Math::BoundingSphere& boundingSphere, Math::AxisAlignedBox& boundingBox);
+}

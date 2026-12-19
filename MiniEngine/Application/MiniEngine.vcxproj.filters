@@ -7,12 +7,6 @@
     <Filter Include="Application\GM">
       <UniqueIdentifier>{63A59E1C-5C8C-45B1-9B1F-57E20B1F1102}</UniqueIdentifier>
     </Filter>
-    <Filter Include="Rendering">
-      <UniqueIdentifier>{63A59E1C-5C8C-45B1-9B1F-57E20B1F1103}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Scene">
-      <UniqueIdentifier>{63A59E1C-5C8C-45B1-9B1F-57E20B1F1104}</UniqueIdentifier>
-    </Filter>
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="EngineApp.cpp">
@@ -36,21 +30,6 @@
     <ClCompile Include="GM\Screenshot.cpp">
       <Filter>Application\GM</Filter>
     </ClCompile>
-    <ClCompile Include="..\Rendering\GpuDrivenDiagnostics.cpp">
-      <Filter>Rendering</Filter>
-    </ClCompile>
-    <ClCompile Include="..\Rendering\GpuDrivenRenderer.cpp">
-      <Filter>Rendering</Filter>
-    </ClCompile>
-    <ClCompile Include="..\Rendering\SceneRenderer.cpp">
-      <Filter>Rendering</Filter>
-    </ClCompile>
-    <ClCompile Include="..\Scene\Scene.cpp">
-      <Filter>Scene</Filter>
-    </ClCompile>
-    <ClCompile Include="..\Scene\SceneLoader.cpp">
-      <Filter>Scene</Filter>
-    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="EngineApp.h">
@@ -70,24 +49,6 @@
     </ClInclude>
     <ClInclude Include="GM\Screenshot.h">
       <Filter>Application\GM</Filter>
-    </ClInclude>
-    <ClInclude Include="..\Rendering\GpuDrivenDiagnostics.h">
-      <Filter>Rendering</Filter>
-    </ClInclude>
-    <ClInclude Include="..\Rendering\GpuDrivenRenderer.h">
-      <Filter>Rendering</Filter>
-    </ClInclude>
-    <ClInclude Include="..\Rendering\SceneRenderer.h">
-      <Filter>Rendering</Filter>
-    </ClInclude>
-    <ClInclude Include="..\Scene\Scene.h">
-      <Filter>Scene</Filter>
-    </ClInclude>
-    <ClInclude Include="..\Scene\SceneLoader.h">
-      <Filter>Scene</Filter>
-    </ClInclude>
-    <ClInclude Include="..\Scene\SceneNode.h">
-      <Filter>Scene</Filter>
     </ClInclude>
   </ItemGroup>
 </Project>

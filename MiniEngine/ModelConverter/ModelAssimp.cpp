@@ -82,8 +82,8 @@ bool AssimpModel::Save(const string& filename) const
 
         case format_mini:
         {
-            Renderer::ModelData model;
-            if (BuildModel(model) && Renderer::SaveModel(Utility::UTF8ToWideString(filename), model))
+            ModelConversion::ModelData model;
+            if (BuildModel(model) && ModelConversion::SaveModel(Utility::UTF8ToWideString(filename), model))
                 return true;
         }
     }

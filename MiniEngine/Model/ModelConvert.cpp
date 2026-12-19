@@ -29,7 +29,7 @@
 
 using namespace DirectX;
 using namespace Math;
-using namespace Renderer;
+using namespace ModelConversion;
 using namespace Graphics;
 
 static inline Vector3 SafeNormalize(Vector3 x)
@@ -38,7 +38,7 @@ static inline Vector3 SafeNormalize(Vector3 x)
     return lenSq < 1e-10f ? Vector3(kXUnitVector) : x * RecipSqrt(lenSq);
 }
 
-void Renderer::CompileMesh(
+void ModelConversion::CompileMesh(
     std::vector<Mesh*>& meshList,
     std::vector<byte>& bufferMemory,
     glTF::Mesh& srcMesh,
@@ -498,7 +498,7 @@ void BuildSkins(ModelData& model, const glTF::Asset& asset)
     }
 }
 
-bool Renderer::BuildModel(ModelData& model, const glTF::Asset& asset, int sceneIdx)
+bool ModelConversion::BuildModel(ModelData& model, const glTF::Asset& asset, int sceneIdx)
 {
     BuildMaterials(model, asset);
 
@@ -524,7 +524,7 @@ bool Renderer::BuildModel(ModelData& model, const glTF::Asset& asset, int sceneI
     return true;
 }
 
-bool Renderer::SaveModel(const std::wstring& filePath, const ModelData& data)
+bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& data)
 {
     std::ofstream outFile(filePath, std::ios::out | std::ios::binary);
     if (!outFile)

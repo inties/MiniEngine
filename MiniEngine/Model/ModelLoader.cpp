@@ -27,7 +27,7 @@
 #include <sys/stat.h>
 
 using namespace Math;
-using namespace Renderer;
+using namespace ModelConversion;
 
 namespace
 {
