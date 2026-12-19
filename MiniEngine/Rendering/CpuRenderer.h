@@ -1,0 +1,41 @@
+#pragma once
+
+#include "RenderTypes.h"
+
+#include <string>
+#include <vector>
+
+class GraphicsContext;
+class Scene;
+struct RenderScene;
+
+class CpuRenderer
+{
+public:
+    bool Initialize(const RenderScene& data, std::wstring& error);
+    void Prepare(const Scene& scene, const RenderScene& data, const RenderView& view,
+        const FrameOptions& options, const std::vector<uint32_t>& directOnly);
+    void Draw(GraphicsContext& context, const Scene& scene, const RenderScene& data,
+        const RenderView& view, RenderPass pass) const;
+    void Shutdown();
+    static void ShutdownDeviceResources();
+
+private:
+    struct CpuItemPipelines
+    {
+        uint32_t depth = kInvalidPipeline;
+        uint32_t shadow = kInvalidPipeline;
+        uint32_t opaqueWrite = kInvalidPipeline;
+        uint32_t opaqueEqual = kInvalidPipeline;
+        uint32_t transparent = kInvalidPipeline;
+    };
+
+    struct CpuDrawItem
+    {
+        uint32_t itemIndex, psoIndex;
+        float distance;
+    };
+
+    std::vector<CpuItemPipelines> m_Pipelines;
+    std::array<std::vector<CpuDrawItem>, size_t(RenderPass::Count)> m_Draws;
+};

@@ -30,9 +30,9 @@
 
 ## 5. 对象分配与直接绘制
 
-- [ ] 5.1 在 SceneRenderer 实现整模型蒙皮和透明分流、设备能力判定、三种模式及逐帧回退。核对候选与 directOnly 互斥且并集为全量，公共资源错误停止启动，间接不可用时日志给出原因。
-- [ ] 5.2 实现 CpuItemPipelines、CpuDrawItem 与 CpuRenderer::Prepare。用同一收集函数处理全量与子集，检查空子集不会遍历全量，主视图和阴影分别剔除，准备阴影后主颜色及透明列表未变。
-- [ ] 5.3 实现阶段排序函数及 CpuRenderer::Draw，恢复骨骼区间绑定和每条 Draw 的直接提交。核对透明跨模型从远到近，等距稳定，空列表无状态副作用。移除 MeshSorter、旧单实例入口及 SubmitCpuSubset，检查正式工程无剩余调用。
+- [x] 5.1 在 SceneRenderer 实现整模型蒙皮和透明分流、设备能力判定、三种模式及逐帧回退。核对候选与 directOnly 互斥且并集为全量，公共资源错误停止启动，间接不可用时日志给出原因。
+- [x] 5.2 实现 CpuItemPipelines、CpuDrawItem 与 CpuRenderer::Prepare。用同一收集函数处理全量与子集，检查空子集不会遍历全量，主视图和阴影分别剔除，准备阴影后主颜色及透明列表未变。
+- [x] 5.3 实现阶段排序函数及 CpuRenderer::Draw，恢复骨骼区间绑定和每条 Draw 的直接提交。核对透明跨模型从远到近，等距稳定，空列表无状态副作用。移除 MeshSorter、旧单实例入口及 SubmitCpuSubset，检查正式工程无剩余调用。
 
 ## 6. 间接绘制与帧调度
 
