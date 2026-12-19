@@ -34,19 +34,15 @@ namespace ModelConversion
         Utility::ByteArray IB;
         Utility::ByteArray DepthVB;
         uint32_t primCount;
-        union
-        {
-            uint32_t hash;
-            struct {
-                uint32_t psoFlags : 16;
-                uint32_t index32 : 1;
-                uint32_t materialIdx : 15;
-            };
-        };
-        uint16_t vertexStride;
+        uint32_t materialIdx;
+        uint8_t vertexFlags;
+        uint8_t vertexStride;
+        uint8_t depthStride;
+        bool index32;
     };
 
-    void OptimizeMesh(Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject);
+    void OptimizeMesh(Primitive& outPrim, const glTF::Primitive& inPrim,
+        const Math::Matrix4& localToObject, bool skinned);
     void ComputeMeshObjectBounds(const glTF::Mesh& srcMesh, const Math::Matrix4& localToObject,
         Math::BoundingSphere& boundingSphere, Math::AxisAlignedBox& boundingBox);
 }

@@ -155,7 +155,8 @@ void ModelConversion::ComputeMeshObjectBounds(
     boundingBox = bboxOS;
 }
 
-void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject )
+void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& inPrim,
+    const Math::Matrix4& localToObject, bool skinned)
 {
     ASSERT(inPrim.attributes[0] != nullptr, "Must have POSITION");
     uint32_t vertexCount = inPrim.attributes[0]->count;
@@ -253,7 +254,7 @@ void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& in
     const bool HasUV1 = inPrim.attributes[glTF::Primitive::kTexcoord1] != nullptr;
     const bool HasJoints = inPrim.attributes[glTF::Primitive::kJoints0] != nullptr;
     const bool HasWeights = inPrim.attributes[glTF::Primitive::kWeights0] != nullptr;
-    const bool HasSkin = HasJoints && HasWeights;
+    const bool HasSkin = skinned && HasJoints && HasWeights;
     
     std::vector<D3D12_INPUT_ELEMENT_DESC> InputElements;
     InputElements.push_back({"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, glTF::Primitive::kPosition});
@@ -396,36 +397,30 @@ void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& in
     // Use VBWriter to generate a new, interleaved and compressed vertex buffer
     std::vector<D3D12_INPUT_ELEMENT_DESC> OutputElements;
 
-    outPrim.psoFlags = PSOFlags::kHasPosition | PSOFlags::kHasNormal;
+    outPrim.vertexFlags = kHasPosition | kHasNormal;
     OutputElements.push_back({"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
     OutputElements.push_back({"NORMAL", 0, DXGI_FORMAT_R10G10B10A2_UNORM, 0, D3D12_APPEND_ALIGNED_ELEMENT});
     if (tangent.get())
     {
         OutputElements.push_back({"TANGENT", 0, DXGI_FORMAT_R10G10B10A2_UNORM, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-        outPrim.psoFlags |= PSOFlags::kHasTangent;
+        outPrim.vertexFlags |= kHasTangent;
     }
     if (texcoord0.get())
     {
         OutputElements.push_back({"TEXCOORD", 0, DXGI_FORMAT_R16G16_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-        outPrim.psoFlags |= PSOFlags::kHasUV0;
+        outPrim.vertexFlags |= kHasUV0;
     }
     if (texcoord1.get())
     {
         OutputElements.push_back({"TEXCOORD", 1, DXGI_FORMAT_R16G16_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-        outPrim.psoFlags |= PSOFlags::kHasUV1;
+        outPrim.vertexFlags |= kHasUV1;
     }
     if (HasSkin)
     {
         OutputElements.push_back({ "BLENDINDICES", 0, DXGI_FORMAT_R16G16B16A16_UINT, 0, D3D12_APPEND_ALIGNED_ELEMENT });
         OutputElements.push_back({ "BLENDWEIGHT", 0, DXGI_FORMAT_R16G16B16A16_UNORM, 0, D3D12_APPEND_ALIGNED_ELEMENT });
-        outPrim.psoFlags |= PSOFlags::kHasSkin;
+        outPrim.vertexFlags |= kHasSkin;
     }
-    if (material.alphaBlend)
-        outPrim.psoFlags |= PSOFlags::kAlphaBlend;
-    if (material.alphaTest)
-        outPrim.psoFlags |= PSOFlags::kAlphaTest;
-    if (material.twoSided)
-        outPrim.psoFlags |= PSOFlags::kTwoSided;
 
     D3D12_INPUT_LAYOUT_DESC layout = {OutputElements.data(), (uint32_t)OutputElements.size()};
 
@@ -479,7 +474,9 @@ void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& in
     dvbw.Write( position.get(), "POSITION", 0, vertexCount );
     if (material.alphaTest)
     {
-        dvbw.Write(material.baseColorUV ? texcoord1.get() : texcoord0.get(), "TEXCOORD", 0, vertexCount);
+        const XMFLOAT2* cutoutUV = material.baseColorUV ? texcoord1.get() : texcoord0.get();
+        if (cutoutUV != nullptr)
+            dvbw.Write(cutoutUV, "TEXCOORD", 0, vertexCount);
     }
     if (HasSkin)
     {
@@ -487,10 +484,9 @@ void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& in
         dvbw.Write(weights.get(), "BLENDWEIGHT", 0, vertexCount);
     }
 
-    ASSERT(material.index < 0x8000, "Only 15-bit material indices allowed");
-
-    outPrim.vertexStride = (uint16_t)stride;
-    outPrim.index32 = b32BitIndices ? 1 : 0;
+    outPrim.vertexStride = static_cast<uint8_t>(stride);
+    outPrim.depthStride = static_cast<uint8_t>(depthStride);
+    outPrim.index32 = b32BitIndices;
     outPrim.materialIdx = material.index;
 
     outPrim.primCount = indexCount;

@@ -25,6 +25,7 @@
 
 #include <fstream>
 #include <map>
+#include <tuple>
 #include <unordered_map>
 
 using namespace DirectX;
@@ -38,20 +39,19 @@ static inline Vector3 SafeNormalize(Vector3 x)
     return lenSq < 1e-10f ? Vector3(kXUnitVector) : x * RecipSqrt(lenSq);
 }
 
-void ModelConversion::CompileMesh(
+bool ModelConversion::CompileMesh(
     std::vector<Mesh*>& meshList,
     std::vector<byte>& bufferMemory,
     glTF::Mesh& srcMesh,
     uint32_t matrixIdx,
+    int32_t skinIndex,
     const Matrix4& localToObject,
     BoundingSphere& boundingSphere,
     AxisAlignedBox& boundingBox
     )
 {
-    // We still have a lot of work to do.  Now that we know about all of the primitives in this mesh
-    // and have standardized their vertex buffer streams, we must set out to identify which primitives
-    // have the same vertex format and material.  These can share a PSO and Vertex/Index buffer views.
-    // There may be more than one draw call per group due to 16-bit indices.
+    if (matrixIdx > UINT16_MAX || skinIndex > UINT16_MAX)
+        return false;
 
     size_t totalVertexSize = 0;
     size_t totalDepthVertexSize = 0;
@@ -63,7 +63,13 @@ void ModelConversion::CompileMesh(
     std::vector<Primitive> primitives(srcMesh.primitives.size());
     for (uint32_t i = 0; i < primitives.size(); ++i)
     {
-        OptimizeMesh(primitives[i], srcMesh.primitives[i], localToObject);
+        const glTF::Primitive& src = srcMesh.primitives[i];
+        if (src.material == nullptr || src.material->index > UINT16_MAX ||
+            src.attributes[glTF::Primitive::kPosition] == nullptr)
+            return false;
+        OptimizeMesh(primitives[i], src, localToObject, skinIndex >= 0);
+        if (!primitives[i].VB || !primitives[i].IB || primitives[i].primCount == 0)
+            return false;
         sphereOS = sphereOS.Union(primitives[i].m_BoundsOS);
         bboxOS.AddBoundingBox(primitives[i].m_BBoxOS);
     }
@@ -71,17 +77,19 @@ void ModelConversion::CompileMesh(
     boundingSphere = sphereOS;
     boundingBox = bboxOS;
 
-    std::map<uint32_t, std::vector<Primitive*>> renderMeshes;
-    for (auto& prim : primitives)
+    using PrimitiveKey = std::tuple<uint32_t, bool, uint8_t>;
+    std::map<PrimitiveKey, std::vector<const Primitive*>> renderMeshes;
+    for (const Primitive& prim : primitives)
     {
-        uint32_t hash = prim.hash;
-        renderMeshes[hash].push_back(&prim);
+        renderMeshes[{prim.materialIdx, prim.index32, prim.vertexFlags}].push_back(&prim);
         totalVertexSize += prim.VB->size();
         totalDepthVertexSize += prim.DepthVB->size();
         totalIndexSize += Math::AlignUp(prim.IB->size(), 4);
     }
 
-    uint32_t totalBufferSize = (uint32_t)(totalVertexSize + totalDepthVertexSize + totalIndexSize);
+    const size_t totalBufferSize = totalVertexSize + totalDepthVertexSize + totalIndexSize;
+    if (bufferMemory.size() + totalBufferSize > UINT32_MAX)
+        return false;
 
     Utility::ByteArray stagingBuffer;
     stagingBuffer.reset(new std::vector<byte>(totalBufferSize));
@@ -94,7 +102,11 @@ void ModelConversion::CompileMesh(
     for (auto& iter : renderMeshes)
     {
         size_t numDraws = iter.second.size();
-        Mesh* mesh = (Mesh*)malloc(sizeof(Mesh) + sizeof(Mesh::Draw) * (numDraws - 1));
+        if (numDraws > UINT16_MAX)
+            return false;
+        Mesh* mesh = static_cast<Mesh*>(std::calloc(1, Mesh::RecordSize(static_cast<uint16_t>(numDraws))));
+        if (mesh == nullptr)
+            return false;
         size_t vbSize = 0;
         size_t vbDepthSize = 0;
         size_t ibSize = 0;
@@ -120,26 +132,21 @@ void ModelConversion::CompileMesh(
         mesh->vbDepthSize = (uint32_t)vbDepthSize;
         mesh->ibOffset = (uint32_t)bufferMemory.size() + curIBOffset;
         mesh->ibSize = (uint32_t)ibSize;
-        mesh->vbStride = (uint8_t)iter.second[0]->vertexStride;
-        mesh->ibFormat = uint8_t(iter.second[0]->index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT);
-        mesh->meshCBV = (uint16_t)matrixIdx;
-        mesh->materialCBV = iter.second[0]->materialIdx;
-        mesh->psoFlags = iter.second[0]->psoFlags;
-        mesh->pso = 0xFFFF;
-        if (srcMesh.skin >= 0)
+        const Primitive& firstDraw = *iter.second.front();
+        mesh->vbStride = firstDraw.vertexStride;
+        mesh->ibFormat = static_cast<uint8_t>(firstDraw.index32 ? DXGI_FORMAT_R32_UINT : DXGI_FORMAT_R16_UINT);
+        mesh->depthStride = firstDraw.depthStride;
+        mesh->vertexFlags = firstDraw.vertexFlags;
+        mesh->transformIndex = static_cast<uint16_t>(matrixIdx);
+        mesh->materialIndex = static_cast<uint16_t>(firstDraw.materialIdx);
+        if ((mesh->vertexFlags & kHasSkin) != 0)
         {
-            mesh->numJoints = 0xFFFF;
-            mesh->startJoint = (uint16_t)srcMesh.skin;
+            mesh->numJoints = UINT16_MAX;
+            mesh->startJoint = static_cast<uint16_t>(skinIndex);
         }
-        else
-        {
-            mesh->numJoints = 0;
-            mesh->startJoint = 0xFFFF;
-        }
+        mesh->numDraws = static_cast<uint16_t>(numDraws);
 
-        mesh->numDraws = (uint16_t)numDraws;
-
-        const uint32_t depthStride = mesh->GetDepthVertexStride();
+        const uint32_t depthStride = mesh->depthStride;
         uint32_t drawIdx = 0;
         uint32_t vbBytes = 0;
         uint32_t depthBytes = 0;
@@ -175,6 +182,7 @@ void ModelConversion::CompileMesh(
     }
 
     bufferMemory.insert(bufferMemory.end(), stagingBuffer->begin(), stagingBuffer->end());
+    return true;
 }
 
 
@@ -202,6 +210,9 @@ static uint32_t WalkGraph(
 
     for (size_t i = 0; i < numSiblings; ++i)
     {
+        if (curPos >= sceneGraph.size() || curPos > UINT16_MAX)
+            return UINT32_MAX;
+
         glTF::Node* curNode = siblings[i];
         GraphNode& thisGraphNode = sceneGraph[curPos];
         thisGraphNode.hasChildren = 0;
@@ -234,7 +245,7 @@ static uint32_t WalkGraph(
             BoundingSphere sphereOS(kZero);
             AxisAlignedBox boxOS(kZero);
 
-            if (curNode->mesh->skin < 0)
+            if (curNode->skinIndex < 0)
             {
                 auto cached = meshCache.find(curNode->mesh);
                 if (cached != meshCache.end())
@@ -243,10 +254,12 @@ static uint32_t WalkGraph(
                     for (size_t m = 0; m < range.meshCount; ++m)
                     {
                         const Mesh* src = meshList[range.firstMesh + m];
-                        const size_t recordBytes = sizeof(Mesh) + sizeof(Mesh::Draw) * (src->numDraws - 1);
+                        const size_t recordBytes = Mesh::RecordSize(src->numDraws);
                         Mesh* clone = static_cast<Mesh*>(std::malloc(recordBytes));
+                        if (clone == nullptr)
+                            return UINT32_MAX;
                         std::memcpy(clone, src, recordBytes);
-                        clone->meshCBV = static_cast<uint16_t>(curPos);
+                        clone->transformIndex = static_cast<uint16_t>(curPos);
                         meshList.push_back(clone);
                     }
                     ComputeMeshObjectBounds(*curNode->mesh, LocalXform, sphereOS, boxOS);
@@ -254,22 +267,15 @@ static uint32_t WalkGraph(
                 else
                 {
                     const size_t firstMesh = meshList.size();
-                    CompileMesh(meshList, bufferMemory, *curNode->mesh, curPos, LocalXform, sphereOS, boxOS);
-                    const size_t meshCount = meshList.size() - firstMesh;
-
-                    bool hasSkinnedMesh = false;
-                    for (size_t m = 0; m < meshCount; ++m)
-                    {
-                        if ((meshList[firstMesh + m]->psoFlags & PSOFlags::kHasSkin) != 0)
-                            hasSkinnedMesh = true;
-                    }
-                    if (!hasSkinnedMesh)
-                        meshCache.emplace(curNode->mesh, CompiledMeshRange{ firstMesh, meshCount });
+                    if (!CompileMesh(meshList, bufferMemory, *curNode->mesh, curPos, -1, LocalXform, sphereOS, boxOS))
+                        return UINT32_MAX;
+                    meshCache.emplace(curNode->mesh, CompiledMeshRange{ firstMesh, meshList.size() - firstMesh });
                 }
             }
-            else
+            else if (!CompileMesh(meshList, bufferMemory, *curNode->mesh, curPos,
+                curNode->skinIndex, LocalXform, sphereOS, boxOS))
             {
-                CompileMesh(meshList, bufferMemory, *curNode->mesh, curPos, LocalXform, sphereOS, boxOS);
+                return UINT32_MAX;
             }
 
             modelBSphere = modelBSphere.Union(sphereOS);
@@ -283,6 +289,9 @@ static uint32_t WalkGraph(
             thisGraphNode.hasChildren = 1;
             nextPos = WalkGraph(sceneGraph, modelBSphere, modelBBox, meshList, bufferMemory, meshCache, curNode->children, nextPos, LocalXform);
         }
+
+        if (nextPos == UINT32_MAX)
+            return UINT32_MAX;
 
         // Are there more siblings?
         if (i + 1 < numSiblings)
@@ -309,8 +318,6 @@ inline void SetTextureOptions(std::map<std::string, uint8_t>& optionsMap, glTF::
 
 void BuildMaterials(ModelData& model, const glTF::Asset& asset)
 {
-    static_assert((_alignof(MaterialConstants) & 255) == 0, "CBVs need 256 byte alignment");
-
     // Replace texture filename extensions with "DDS" in the string table
     model.m_TextureNames.resize(asset.m_images.size());
     for (size_t i = 0; i < asset.m_images.size(); ++i)
@@ -345,7 +352,7 @@ void BuildMaterials(ModelData& model, const glTF::Asset& asset)
 
         for (uint32_t ti = 0; ti < kNumTextures; ++ti)
         {
-            dstMat.stringIdx[ti] = 0xFFFF;
+            dstMat.stringIdx[ti] = kMissingTexture;
 
             if (srcMat.textures[ti] != nullptr)
             {
@@ -456,18 +463,17 @@ void BuildAnimations(ModelData& model, const glTF::Asset& asset)
     }
 }
 
-void BuildSkins(ModelData& model, const glTF::Asset& asset)
+bool BuildSkins(ModelData& model, const glTF::Asset& asset)
 {
-    size_t numSkins = asset.m_skins.size();
-    if (numSkins == 0)
-        return;
-
     std::vector<std::pair<uint16_t, uint16_t>> skinMap;
     skinMap.reserve(asset.m_skins.size());
 
     for (const glTF::Skin& skin : asset.m_skins)
     {
-        // Record offset and joint count
+        if (skin.joints.empty() || skin.joints.size() > UINT16_MAX ||
+            model.m_JointIndices.size() > UINT16_MAX)
+            return false;
+
         uint16_t numJoints = (uint16_t)skin.joints.size();
         uint16_t curOffset = (uint16_t)model.m_JointIndices.size();
         skinMap.push_back(std::make_pair(curOffset, numJoints));
@@ -475,15 +481,24 @@ void BuildSkins(ModelData& model, const glTF::Asset& asset)
         // Append remapped joint indices
         for (glTF::Node* joint : skin.joints)
         {
-            ASSERT(joint->linearIdx >= 0, "Skin joint not present in node hierarchy");
+            if (joint->linearIdx < 0 || joint->linearIdx > UINT16_MAX)
+                return false;
             model.m_JointIndices.push_back((uint16_t)joint->linearIdx);
         }
 
-        // Append IBMs
-        Matrix4* IBMstart = (Matrix4*)skin.inverseBindMatrices->dataPtr;
-        Matrix4* IBMend = IBMstart + skin.inverseBindMatrices->count;
-        ASSERT(skin.inverseBindMatrices->count == numJoints);
-        model.m_JointIBMs.insert(model.m_JointIBMs.end(), IBMstart, IBMend);
+        if (skin.inverseBindMatrices == nullptr)
+        {
+            model.m_JointIBMs.insert(model.m_JointIBMs.end(), numJoints, Matrix4(kIdentity));
+        }
+        else
+        {
+            if (skin.inverseBindMatrices->count != numJoints)
+                return false;
+            const size_t first = model.m_JointIBMs.size();
+            model.m_JointIBMs.resize(first + numJoints);
+            std::memcpy(model.m_JointIBMs.data() + first, skin.inverseBindMatrices->dataPtr,
+                numJoints * sizeof(Matrix4));
+        }
     }
 
     // Assign skinned meshes the proper joint offset and count
@@ -491,15 +506,21 @@ void BuildSkins(ModelData& model, const glTF::Asset& asset)
     {
         if (mesh->numJoints != 0)
         {
-            std::pair<uint16_t, uint16_t> offsetAndCount = skinMap[mesh->startJoint];
+            if (mesh->startJoint >= skinMap.size())
+                return false;
+            const auto offsetAndCount = skinMap[mesh->startJoint];
             mesh->startJoint = offsetAndCount.first;
             mesh->numJoints = offsetAndCount.second;
         }
     }
+    return true;
 }
 
 bool ModelConversion::BuildModel(ModelData& model, const glTF::Asset& asset, int sceneIdx)
 {
+    if (asset.m_materials.size() > UINT16_MAX + 1u || asset.m_images.size() > kMissingTexture)
+        return false;
+
     BuildMaterials(model, asset);
 
     // Generate scene graph and meshes
@@ -516,12 +537,12 @@ bool ModelConversion::BuildModel(ModelData& model, const glTF::Asset& asset, int
     CompiledMeshCache meshCache;
     uint32_t numNodes = WalkGraph(model.m_SceneGraph, model.m_BoundingSphere, model.m_BoundingBox,
         model.m_Meshes, bufferMemory, meshCache, scene->nodes, 0, Matrix4(kIdentity));
+    if (numNodes == UINT32_MAX)
+        return false;
     model.m_SceneGraph.resize(numNodes);
 
     BuildAnimations(model, asset);
-    BuildSkins(model, asset);
-
-    return true;
+    return BuildSkins(model, asset);
 }
 
 bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& data)
@@ -532,13 +553,16 @@ bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& d
 
     FileHeader header;
     std::memcpy(header.id, "MINI", 4);
-    header.version = CURRENT_MINI_FILE_VERSION;
+    header.version = kMiniFileVersion;
     header.numNodes = (uint32_t)data.m_SceneGraph.size();
     header.numMeshes = (uint32_t)data.m_Meshes.size();
     header.numMaterials = (uint32_t)data.m_MaterialConstants.size();
-    header.meshDataSize = 0;
+    uint64_t meshDataSize = 0;
     for (const Mesh* mesh : data.m_Meshes)
-        header.meshDataSize += (uint32_t)sizeof(Mesh) + (mesh->numDraws - 1) * (uint32_t)sizeof(Mesh::Draw);
+        meshDataSize += Mesh::RecordSize(mesh->numDraws);
+    if (meshDataSize > UINT32_MAX)
+        return false;
+    header.meshDataSize = static_cast<uint32_t>(meshDataSize);
     header.numTextures = (uint32_t)data.m_TextureNames.size();
     header.stringTableSize = 0;
     for (const std::string& str : data.m_TextureNames)
@@ -563,7 +587,7 @@ bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& d
     outFile.write((char*)data.m_GeometryData.data(), header.geometrySize);
     outFile.write((char*)data.m_SceneGraph.data(), header.numNodes * sizeof(GraphNode));
     for (const Mesh* mesh : data.m_Meshes)
-        outFile.write((char*)mesh, sizeof(Mesh) + (mesh->numDraws - 1) * sizeof(Mesh::Draw));
+        outFile.write((char*)mesh, Mesh::RecordSize(mesh->numDraws));
     outFile.write((char*)data.m_MaterialConstants.data(), header.numMaterials * sizeof(MaterialConstantData));
     outFile.write((char*)data.m_MaterialTextures.data(), header.numMaterials * sizeof(MaterialTextureData));
     for (uint32_t i = 0; i < header.numTextures; ++i)
@@ -589,5 +613,6 @@ bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& d
         outFile.write((char*)data.m_JointIBMs.data(), header.numJoints * sizeof(Matrix4));
     }
 
-    return true;
+    outFile.close();
+    return static_cast<bool>(outFile);
 }

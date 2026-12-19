@@ -19,6 +19,9 @@ bool FileExists( const std::wstring& fileName )
 
 bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
 {
+    if (m_Header.materialCount > UINT16_MAX + 1u)
+        return false;
+
     model.m_SceneGraph.resize(1);
 
     GraphNode& node = model.m_SceneGraph[0];
@@ -51,11 +54,11 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         const wstring emissiveFullPath = basePath + Utility::UTF8ToWideString(emissivePath);
         const wstring normalFullPath = basePath + Utility::UTF8ToWideString(normalPath);
 
-        textureData.stringIdx[kBaseColor] = 0xFFFF;
-        textureData.stringIdx[kMetallicRoughness] = 0xFFFF;
-        textureData.stringIdx[kOcclusion] = 0xFFFF;
-        textureData.stringIdx[kEmissive] = 0xFFFF;
-        textureData.stringIdx[kNormal] = 0xFFFF;
+        textureData.stringIdx[kBaseColor] = kMissingTexture;
+        textureData.stringIdx[kMetallicRoughness] = kMissingTexture;
+        textureData.stringIdx[kOcclusion] = kMissingTexture;
+        textureData.stringIdx[kEmissive] = kMissingTexture;
+        textureData.stringIdx[kNormal] = kMissingTexture;
 
         bool alphaTest = false;
         const string lowerCaseName = Utility::ToLower(baseColorPath);
@@ -74,6 +77,8 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         }
         else if (baseColorPath.size() > 0 && FileExists(baseColorFullPath))
         {
+            if (model.m_TextureNames.size() >= kMissingTexture)
+                return false;
             fileNameMap[baseColorPath] = (uint16_t)model.m_TextureNames.size();
             textureData.stringIdx[kBaseColor] = (uint16_t)model.m_TextureNames.size();
             model.m_TextureNames.push_back(baseColorPath);
@@ -88,6 +93,8 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         }
         else if (metallicRoughnessPath.size() > 0 && FileExists(metallicRoughnessFullPath))
         {
+            if (model.m_TextureNames.size() >= kMissingTexture)
+                return false;
             fileNameMap[metallicRoughnessPath] = (uint16_t)model.m_TextureNames.size();
             textureData.stringIdx[kMetallicRoughness] = (uint16_t)model.m_TextureNames.size();
             textureData.stringIdx[kOcclusion] = (uint16_t)model.m_TextureNames.size();
@@ -103,6 +110,8 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         }
         else if (emissivePath.size() > 0 && FileExists(emissiveFullPath))
         {
+            if (model.m_TextureNames.size() >= kMissingTexture)
+                return false;
             fileNameMap[emissivePath] = (uint16_t)model.m_TextureNames.size();
             textureData.stringIdx[kEmissive] = (uint16_t)model.m_TextureNames.size();
             model.m_TextureNames.push_back(emissivePath);
@@ -117,6 +126,8 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         }
         else if (normalPath.size() > 0 && FileExists(normalFullPath))
         {
+            if (model.m_TextureNames.size() >= kMissingTexture)
+                return false;
             fileNameMap[normalPath] = (uint16_t)model.m_TextureNames.size();
             textureData.stringIdx[kNormal] = (uint16_t)model.m_TextureNames.size();
             model.m_TextureNames.push_back(normalPath);
@@ -136,7 +147,7 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         constantData.normalTextureScale = 1.0f;
         constantData.flags = 0x3C000000;
         if (alphaTest)
-            constantData.flags |= 0x60; // twoSided + alphaTest
+            constantData.flags |= kMaterialTwoSided | kMaterialAlphaTest;
     }
 
     ASSERT(model.m_TextureOptions.size() == model.m_TextureNames.size());
@@ -154,6 +165,8 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
     for (uint32_t i = 0; i < m_Header.meshCount; ++i)
     {
         const Mesh& mesh = GetMesh(i);
+        if (mesh.materialIndex >= m_Header.materialCount)
+            return false;
 
         glTF::Accessor PosStream;
         PosStream.dataPtr = m_pVertexData + mesh.vertexDataByteOffset;
@@ -188,7 +201,6 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         material.index = mesh.materialIndex;
         
         glTF::Mesh gltfMesh;
-        gltfMesh.skin = -1;
         gltfMesh.primitives.resize(1);
 
         glTF::Primitive& prim = gltfMesh.primitives[0];
@@ -199,14 +211,17 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
         prim.material = &material;
         prim.attribMask = 0xB;
         prim.mode = D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
-        memcpy(prim.minPos, &mesh.boundingBox.GetMin(), 12);
-        memcpy(prim.maxPos, &mesh.boundingBox.GetMax(), 12);
+        AxisAlignedBox bounds;
+        ComputeMeshBoundingBox(i, bounds);
+        memcpy(prim.minPos, &bounds.GetMin(), 12);
+        memcpy(prim.maxPos, &bounds.GetMax(), 12);
         prim.minIndex = 0;
         prim.maxIndex = 0;
 
         BoundingSphere sphereOS;
         AxisAlignedBox boxOS;
-        ModelConversion::CompileMesh(model.m_Meshes, model.m_GeometryData, gltfMesh, 0, Matrix4(kIdentity), sphereOS, boxOS);
+        if (!CompileMesh(model.m_Meshes, model.m_GeometryData, gltfMesh, 0, -1, Matrix4(kIdentity), sphereOS, boxOS))
+            return false;
         model.m_BoundingSphere = model.m_BoundingSphere.Union(sphereOS);
         model.m_BoundingBox.AddBoundingBox(boxOS);
     }

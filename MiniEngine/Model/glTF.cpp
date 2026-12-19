@@ -61,7 +61,7 @@ void glTF::Asset::ProcessNodes( json& nodes )
         if (thisNode.find("skin") != thisNode.end())
         {
             ASSERT(node.mesh != nullptr);
-            node.mesh->skin = thisNode.at("skin");
+            node.skinIndex = thisNode.at("skin");
         }
 
         if (thisNode.find("children") != thisNode.end())
@@ -240,7 +240,6 @@ void glTF::Asset::ProcessMeshes( json& meshes, json& accessors )
         json& primitives = thisMesh.at("primitives");
 
         m_meshes[curMesh].primitives.resize(primitives.size());
-        m_meshes[curMesh].skin = -1;
 
         uint32_t curSubMesh = 0;
         for (json::iterator primIt = primitives.begin(); primIt != primitives.end(); ++primIt, ++curSubMesh)

@@ -73,10 +73,10 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="Animation.h" />
-    <ClInclude Include="ConstantBuffers.h" />
     <ClInclude Include="glTF.h" />
     <ClInclude Include="IndexOptimizePostTransform.h" />
     <ClInclude Include="json.hpp" />
+    <ClInclude Include="Material.h" />
     <ClInclude Include="MeshConvert.h" />
     <ClInclude Include="Model.h" />
     <ClInclude Include="ModelLoader.h" />

@@ -126,8 +126,7 @@ void EngineApp::Startup()
 
     Renderer::Initialize();
 
-    // Configure ModelLoader once for this load session and delegate the full scene load.
-    ModelLoader modelLoader(Renderer::InitializeModelResources, forceRebuild);
+    ModelLoader modelLoader(forceRebuild);
     std::wstring loadError;
     if (!SceneLoader::Load(scenePath, modelLoader, m_Scene, loadError))
     {
@@ -151,7 +150,7 @@ void EngineApp::Startup()
     }
 
     std::wstring rendererError;
-    if (!m_SceneRenderer.Initialize(m_Scene, rendererError))
+    if (!m_SceneRenderer.Initialize(m_Scene, modelLoader.TakeGeometryUploads(), rendererError))
     {
         FailStartup(rendererError.empty() ? L"Could not initialize SceneRenderer." : rendererError);
         return;
@@ -186,6 +185,7 @@ void EngineApp::Cleanup()
     m_SceneRenderer.Shutdown();
     m_Scene.Clear();
 
+    SceneRenderer::ShutdownDeviceResources();
     Renderer::Shutdown();
 }
 

@@ -44,10 +44,10 @@
     <ClInclude Include="json.hpp">
       <Filter>Source Files</Filter>
     </ClInclude>
-    <ClInclude Include="MeshConvert.h">
+    <ClInclude Include="Material.h">
       <Filter>Source Files</Filter>
     </ClInclude>
-    <ClInclude Include="ConstantBuffers.h">
+    <ClInclude Include="MeshConvert.h">
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="glTF.h">
