@@ -70,5 +70,5 @@ private:
     ReadbackBuffer m_ObjectsReadback;
     ReadbackBuffer m_GroupsReadback;
     ViewReadback m_ViewReadbacks[GpuDrivenRenderer::kViewCount];
-    PassReadback m_PassReadbacks[static_cast<uint32_t>(Renderer::Pass::Count)];
+    PassReadback m_PassReadbacks[kIndirectPasses.size()];
 };

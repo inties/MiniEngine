@@ -1,4 +1,5 @@
 #include "GpuDrivenDiagnostics.h"
+#include "RenderScene.h"
 
 #include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
@@ -17,7 +18,7 @@ using namespace Graphics;
 
 namespace
 {
-    constexpr uint32_t kPassCount = static_cast<uint32_t>(Renderer::Pass::Count);
+    constexpr uint32_t kPassCount = static_cast<uint32_t>(kIndirectPasses.size());
 
     void EmitDiagnosticLine(const std::wstring& line)
     {
@@ -31,13 +32,13 @@ namespace
         return (view == GpuDrivenRenderer::kViewShadow) ? L"Shadow" : L"Main";
     }
 
-    const wchar_t* PassName(Renderer::Pass pass)
+    const wchar_t* PassName(RenderPass pass)
     {
         switch (pass)
         {
-        case Renderer::Pass::Depth: return L"Depth";
-        case Renderer::Pass::Opaque: return L"Opaque";
-        case Renderer::Pass::Shadow: return L"Shadow";
+        case RenderPass::Depth: return L"Depth";
+        case RenderPass::Opaque: return L"Opaque";
+        case RenderPass::Shadow: return L"Shadow";
         default: return L"Unknown";
         }
     }
@@ -83,12 +84,12 @@ namespace
     std::wstring FormatCommandWords(const IndirectDrawCommand& cmd)
     {
         std::wostringstream ss;
-        ss << L"[vb=" << cmd.words[IndirectDrawCommand::kWordVisibleBase]
-           << L", idxCount=" << cmd.words[IndirectDrawCommand::kWordIndexCount]
-           << L", instCount=" << cmd.words[IndirectDrawCommand::kWordInstanceCount]
-           << L", startIdx=" << cmd.words[IndirectDrawCommand::kWordStartIndex]
-           << L", baseVtx=" << static_cast<int32_t>(cmd.words[IndirectDrawCommand::kWordBaseVertex])
-           << L", startInst=" << cmd.words[IndirectDrawCommand::kWordStartInstance] << L"]";
+        ss << L"[vb=" << cmd.words[INDIRECT_DRAW_VISIBLE_BASE_WORD]
+           << L", idxCount=" << cmd.words[INDIRECT_DRAW_ARGUMENTS_WORD]
+           << L", instCount=" << cmd.words[INDIRECT_DRAW_INSTANCE_COUNT_WORD]
+           << L", startIdx=" << cmd.words[INDIRECT_DRAW_ARGUMENTS_WORD + 2u]
+           << L", baseVtx=" << static_cast<int32_t>(cmd.words[INDIRECT_DRAW_ARGUMENTS_WORD + 3u])
+           << L", startInst=" << cmd.words[INDIRECT_DRAW_ARGUMENTS_WORD + 4u] << L"]";
         return ss.str();
     }
 
@@ -136,7 +137,7 @@ namespace
 
     std::vector<AffineTransform> FlattenNodeWorldTransforms(const Scene& scene, const SceneTransforms& transforms)
     {
-        std::vector<AffineTransform> allNodeWorlds(transforms.totalNodeCount, AffineTransform(kIdentity));
+        std::vector<AffineTransform> allNodeWorlds(transforms.nodeCount, AffineTransform(kIdentity));
         const uint32_t instanceCount = scene.GetInstanceCount();
         for (uint32_t i = 0; i < instanceCount; ++i)
         {
@@ -145,7 +146,7 @@ namespace
             if (model == nullptr || model->m_NumNodes == 0)
                 continue;
             const AffineTransform* nodeWorlds = instance.GetNodeWorldTransforms();
-            const uint32_t base = transforms.transformBase[i];
+            const uint32_t base = transforms.base[i];
             for (uint32_t n = 0; n < model->m_NumNodes; ++n)
                 allNodeWorlds[base + n] = nodeWorlds[n];
         }
@@ -199,7 +200,7 @@ namespace
         visibleInstancesOut = 0;
         nonEmptyGroupsOut = 0;
 
-        const AffineTransform& viewMat = reinterpret_cast<const AffineTransform&>(camera.GetViewMatrix());
+        const AffineTransform viewMat(camera.GetViewMatrix());
         const Frustum& viewFrustum = camera.GetViewSpaceFrustum();
 
         for (uint32_t objID = 0; objID < objectCount; ++objID)
@@ -234,7 +235,7 @@ namespace
             }
 
             const bool keep = (effectiveMode == DrawingMode::IndirectAll) ||
-                Renderer::IntersectMeshSphere(obj.localSphere, allNodeWorlds[obj.transformIndex], viewMat, viewFrustum);
+                IntersectMeshSphere(BoundingSphere(XMFLOAT4(obj.localSphere)), allNodeWorlds[obj.transformIndex], viewMat, viewFrustum);
             if (keep)
                 expectedVisibleOut[obj.groupID].push_back(objID);
         }
@@ -321,7 +322,7 @@ namespace
     }
 
     void VerifyCommandVsIndirection(
-        Renderer::Pass passId,
+        RenderPass passId,
         uint32_t batchIdx,
         uint32_t cmdIdx,
         const IndirectDrawCommand& cmd,
@@ -332,8 +333,8 @@ namespace
         uint32_t groupCount,
         FailureRecorder& failure)
     {
-        const uint32_t visibleBase = cmd.words[IndirectDrawCommand::kWordVisibleBase];
-        const uint32_t instCount = cmd.words[IndirectDrawCommand::kWordInstanceCount];
+        const uint32_t visibleBase = cmd.words[INDIRECT_DRAW_VISIBLE_BASE_WORD];
+        const uint32_t instCount = cmd.words[INDIRECT_DRAW_INSTANCE_COUNT_WORD];
         if (instCount == 0 || static_cast<uint64_t>(visibleBase) + instCount > objectCount)
         {
             std::wostringstream ss;
@@ -378,7 +379,7 @@ namespace
     };
 
     void VerifySinglePass(
-        Renderer::Pass passId,
+        RenderPass passId,
         uint32_t templateCount,
         const std::vector<PipelineBatch>& batches,
         const DrawItem* drawItems,
@@ -438,7 +439,7 @@ namespace
             if (expInstances > 0)
             {
                 IndirectDrawCommand expectedCmd = templates[t];
-                expectedCmd.words[IndirectDrawCommand::kWordInstanceCount] = expInstances;
+                expectedCmd.words[INDIRECT_DRAW_INSTANCE_COUNT_WORD] = expInstances;
                 expectedBatchCmds[item.batchID].push_back(expectedCmd);
             }
         }
@@ -524,7 +525,10 @@ void GpuDrivenFrameVerifier::RecordCopies(
         return;
 
     const bool viewActive[GpuDrivenRenderer::kViewCount] = { true, includeShadowAndColor };
-    const bool passActive[kPassCount] = { true, includeShadowAndColor, includeShadowAndColor };
+    bool passActive[kPassCount] = {};
+    for (uint32_t p = 0; p < kPassCount; ++p)
+        passActive[p] = (kIndirectPasses[p] == RenderPass::Depth || includeShadowAndColor) &&
+            resources.passes[p].templateCount != 0;
 
     // Pre-validate every required buffer before creating any ReadbackBuffer or recording
     // any CopyBufferRegion so a missing resource never leaves partial GPU copies in flight.
@@ -545,9 +549,9 @@ void GpuDrivenFrameVerifier::RecordCopies(
     for (uint32_t p = 0; p < kPassCount; ++p)
     {
         const auto& srcPass = resources.passes[p];
-        if (!passActive[p] || srcPass.templateCount == 0 || srcPass.batchCount == 0)
+        if (!passActive[p])
             continue;
-        if (srcPass.batches == nullptr ||
+        if (srcPass.batchCount == 0 || srcPass.batches == nullptr ||
             !HasValidDiagnosticBuffer(srcPass.drawItems) ||
             !HasValidDiagnosticBuffer(srcPass.binRanges) ||
             !HasValidDiagnosticBuffer(srcPass.templates) ||
@@ -587,7 +591,7 @@ void GpuDrivenFrameVerifier::RecordCopies(
         dstPass.active = passActive[p];
         dstPass.templateCount = srcPass.templateCount;
         dstPass.batches.clear();
-        if (!passActive[p] || srcPass.templateCount == 0 || srcPass.batchCount == 0)
+        if (!passActive[p])
             continue;
 
         dstPass.batches.assign(srcPass.batches, srcPass.batches + srcPass.batchCount);
@@ -674,7 +678,7 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
     PassVerificationStats passStats[kPassCount] = {};
     for (uint32_t p = 0; p < kPassCount; ++p)
     {
-        const Renderer::Pass passId = static_cast<Renderer::Pass>(p);
+        const RenderPass passId = kIndirectPasses[p];
         PassReadback& passRB = m_PassReadbacks[p];
         if (!passRB.active)
             continue;
@@ -732,7 +736,7 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
                 continue;
             const auto& st = passStats[p];
             std::wostringstream ps;
-            ps << L"  Pass " << PassName(static_cast<Renderer::Pass>(p))
+            ps << L"  Pass " << PassName(kIndirectPasses[p])
                << L": templates=" << st.templates
                << L", candidateBatches=" << st.candidateBatches
                << L", nonEmptyBatches=" << st.nonEmptyBatches
