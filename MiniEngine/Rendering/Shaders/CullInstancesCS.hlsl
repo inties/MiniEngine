@@ -1,12 +1,5 @@
+#include "SceneData.hlsli"
 #include "GpuScene.hlsli"
-
-#define CullInstances_RootSig \
-    "CBV(b0), " \
-    "SRV(t0), " \
-    "SRV(t1), " \
-    "SRV(t2), " \
-    "UAV(u0), " \
-    "UAV(u1)"
 
 cbuffer CullConstants : register(b0)
 {
@@ -23,7 +16,7 @@ cbuffer CullConstants : register(b0)
 
 StructuredBuffer<GpuObject> Objects         : register(t0);
 StructuredBuffer<InstanceGroup> Groups      : register(t1);
-ByteAddressBuffer Transforms                : register(t2);
+StructuredBuffer<TransformData> Transforms                : register(t2);
 RWByteAddressBuffer VisibleIDs              : register(u0);
 RWByteAddressBuffer InstanceCounts          : register(u1);
 
@@ -34,8 +27,11 @@ float3 TransformAffinePoint(float4 c0, float4 c1, float4 c2, float4 c3, float3 p
 
 bool IntersectsViewFrustum(GpuObject obj)
 {
-    float4 w0, w1, w2, w3;
-    LoadObjectWorldColumns(Transforms, obj.transformIndex, w0, w1, w2, w3);
+    const TransformData transform = Transforms[obj.transformIndex];
+    const float4 w0 = transform.world[0];
+    const float4 w1 = transform.world[1];
+    const float4 w2 = transform.world[2];
+    const float4 w3 = transform.world[3];
 
     float3 centerWS = TransformAffinePoint(w0, w1, w2, w3, obj.localSphere.xyz);
     float scale2 = max(dot(w0.xyz, w0.xyz), max(dot(w1.xyz, w1.xyz), dot(w2.xyz, w2.xyz)));
@@ -51,7 +47,6 @@ bool IntersectsViewFrustum(GpuObject obj)
     return true;
 }
 
-[RootSignature(CullInstances_RootSig)]
 [numthreads(64, 1, 1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 {

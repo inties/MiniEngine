@@ -1,13 +1,5 @@
 #include "GpuScene.hlsli"
-
-#define BuildDrawCommands_RootSig \
-    "CBV(b0), " \
-    "SRV(t0), " \
-    "SRV(t1), " \
-    "SRV(t2), " \
-    "SRV(t3), " \
-    "UAV(u0), " \
-    "UAV(u1)"
+#include "../IndirectDrawLayout.h"
 
 cbuffer BuildConstants : register(b0)
 {
@@ -24,7 +16,6 @@ ByteAddressBuffer InstanceCounts            : register(t3);
 RWByteAddressBuffer Args                    : register(u0);
 RWByteAddressBuffer CommandCounts           : register(u1);
 
-[RootSignature(BuildDrawCommands_RootSig)]
 [numthreads(64, 1, 1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 {
@@ -39,13 +30,13 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 
     BinRange bin = BinRanges[item.batchID];
     uint local = WaveReserveOne(CommandCounts, item.batchID);
-    uint dst = kIndirectCommandByteStride * (bin.firstCommand + local);
-    uint src = kIndirectCommandByteStride * templateIdx;
+    uint dst = INDIRECT_DRAW_BYTE_STRIDE * (bin.firstCommand + local);
+    uint src = INDIRECT_DRAW_BYTE_STRIDE * templateIdx;
 
     [unroll]
-    for (uint word = 0u; word < kIndirectCommandWordCount; ++word)
+    for (uint word = 0u; word < INDIRECT_DRAW_WORD_COUNT; ++word)
     {
-        uint value = (word == kIndirectCommandInstanceCountWord) ? instances : Templates.Load(src + 4u * word);
+        uint value = (word == INDIRECT_DRAW_INSTANCE_COUNT_WORD) ? instances : Templates.Load(src + 4u * word);
         Args.Store(dst + 4u * word, value);
     }
 }

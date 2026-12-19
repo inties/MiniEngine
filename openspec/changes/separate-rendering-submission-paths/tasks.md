@@ -22,11 +22,11 @@
 
 ## 4. 公共着色与管线规则
 
-- [ ] 4.1 按设计第 7 节拆出 SceneData、ObjectAccess、MaterialAccess，同步 GpuScene、模型 VS/PS 与 Cull 的缓冲声明。验证 CPU 由根地址读第 0 项，GPU 经可见编号读取同一资源，直接变体不引入无界数组。
-- [ ] 4.2 提取公共位置变换和 MaterialEvaluation，保留现有宏壳文件。编译四组颜色变体、蒙皮、纯深度和镂空变体，核对公共算法无 GPU_DRIVEN 分支，法线、UV、裁切各有单一实现。
-- [ ] 4.3 在 MeshPipeline 实现 SelectPipeline、SelectVertexView、ConfigureMeshState。按设计第 4 节逐项核对两种深度策略下的参与条件、顶点布局、目标格式、混合、深度、偏置和双面状态。
-- [ ] 4.4 按设计第 7.2 节分别建立 CPU、GPU、天空盒、Cull 和 Build 的 C++ 签名与槽位，移除相应 HLSL 签名。核对可见性、表掩码、静态采样器及 Core 上限，检查实际 PSO 创建时无绑定错误。
-- [ ] 4.5 各提交器以私有 ResolvePSO 从公共规则建立实际管线和稳定编号。检查无 CPU 管线复制、外部数组读取、8 位截断或编号相邻假设，场景加载后切换模式和深度策略不创建管线。
+- [x] 4.1 按设计第 7 节拆出 SceneData、ObjectAccess、MaterialAccess，同步 GpuScene、模型 VS/PS 与 Cull 的缓冲声明。验证 CPU 由根地址读第 0 项，GPU 经可见编号读取同一资源，直接变体不引入无界数组。
+- [x] 4.2 提取公共位置变换和 MaterialEvaluation，保留现有宏壳文件。编译四组颜色变体、蒙皮、纯深度和镂空变体，核对公共算法无 GPU_DRIVEN 分支，法线、UV、裁切各有单一实现。
+- [x] 4.3 在 MeshPipeline 实现 SelectPipeline、SelectVertexView、ConfigureMeshState。按设计第 4 节逐项核对两种深度策略下的参与条件、顶点布局、目标格式、混合、深度、偏置和双面状态。
+- [x] 4.4 按设计第 7.2 节分别建立 CPU、GPU、天空盒、Cull 和 Build 的 C++ 签名与槽位，移除相应 HLSL 签名。核对可见性、表掩码、静态采样器及 Core 上限，检查实际 PSO 创建时无绑定错误。
+- [x] 4.5 各提交器以私有 ResolvePSO 从公共规则建立实际管线和稳定编号。检查无 CPU 管线复制、外部数组读取、8 位截断或编号相邻假设，场景加载后切换模式和深度策略不创建管线。
 
 ## 5. 对象分配与直接绘制
 
