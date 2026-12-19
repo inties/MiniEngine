@@ -100,6 +100,9 @@
     <None Include="..\Rendering\Shaders\Common.hlsli">
       <Filter>Rendering\Shaders</Filter>
     </None>
+    <None Include="..\Rendering\Shaders\GpuScene.hlsli">
+      <Filter>Rendering\Shaders</Filter>
+    </None>
     <None Include="Shaders\FillLightGridCS.hlsli">
       <Filter>Shaders</Filter>
     </None>
@@ -112,6 +115,12 @@
     <None Include="packages.config" />
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="..\Rendering\Shaders\BuildDrawCommandsCS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\CullInstancesCS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
     <FxCompile Include="..\Rendering\Shaders\DefaultVS.hlsl">
       <Filter>Rendering\Shaders</Filter>
     </FxCompile>
@@ -179,6 +188,39 @@
       <Filter>Rendering\Shaders</Filter>
     </FxCompile>
     <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1SkinVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthPS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1PS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1VS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentPS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1PS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1VS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultPS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDefaultVS.hlsl">
+      <Filter>Rendering\Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="..\Rendering\Shaders\GpuDepthOnlyVS.hlsl">
       <Filter>Rendering\Shaders</Filter>
     </FxCompile>
   </ItemGroup>

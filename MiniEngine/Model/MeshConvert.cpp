@@ -70,6 +70,91 @@ static DXGI_FORMAT AccessorFormat(const Accessor& accessor)
     }
 }
 
+static void ComputePrimitiveBoundsFromPositions(
+    const XMFLOAT3* positions,
+    uint32_t vertexCount,
+    const float minPos[3],
+    const float maxPos[3],
+    const Matrix4& localToObject,
+    Math::BoundingSphere* outBoundsLS,
+    AxisAlignedBox* outBBoxLS,
+    Math::BoundingSphere& outBoundsOS,
+    AxisAlignedBox& outBBoxOS)
+{
+    Vector3 sphereCenterLS = (Vector3(*(const XMFLOAT3*)minPos) + Vector3(*(const XMFLOAT3*)maxPos)) * 0.5f;
+    Scalar maxRadiusLSSq(kZero);
+
+    // Object space bounds
+    Vector3 sphereCenterOS = Vector3(localToObject * Vector4(sphereCenterLS));
+    Scalar maxRadiusOSSq(kZero);
+
+    if (outBBoxLS != nullptr)
+        *outBBoxLS = AxisAlignedBox(kZero);
+    outBBoxOS = AxisAlignedBox(kZero);
+
+    for (uint32_t v = 0; v < vertexCount; ++v)
+    {
+        Vector3 positionLS = Vector3(positions[v]);
+        if (outBoundsLS != nullptr)
+            maxRadiusLSSq = Max(maxRadiusLSSq, LengthSquare(sphereCenterLS - positionLS));
+        if (outBBoxLS != nullptr)
+            outBBoxLS->AddPoint(positionLS);
+
+        Vector3 positionOS = Vector3(localToObject * Vector4(positionLS));
+        maxRadiusOSSq = Max(maxRadiusOSSq, LengthSquare(sphereCenterOS - positionOS));
+        outBBoxOS.AddPoint(positionOS);
+    }
+
+    if (outBoundsLS != nullptr)
+        *outBoundsLS = Math::BoundingSphere(sphereCenterLS, Sqrt(maxRadiusLSSq));
+    outBoundsOS = Math::BoundingSphere(sphereCenterOS, Sqrt(maxRadiusOSSq));
+    ASSERT(outBoundsOS.GetRadius() > 0.0f);
+}
+
+void ComputeMeshObjectBounds(
+    const glTF::Mesh& srcMesh,
+    const Matrix4& localToObject,
+    Math::BoundingSphere& boundingSphere,
+    AxisAlignedBox& boundingBox)
+{
+    Math::BoundingSphere sphereOS(kZero);
+    AxisAlignedBox bboxOS(kZero);
+
+    for (const glTF::Primitive& inPrim : srcMesh.primitives)
+    {
+        if (inPrim.indices != nullptr && inPrim.mode != 4)
+            continue;
+
+        const Accessor* posAttrib = inPrim.attributes[glTF::Primitive::kPosition];
+        ASSERT(posAttrib != nullptr, "Must have POSITION");
+        const uint32_t vertexCount = posAttrib->count;
+
+        const D3D12_INPUT_ELEMENT_DESC posElement =
+        {
+            "POSITION", 0, AccessorFormat(*posAttrib), 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0
+        };
+
+        VBReader vbr;
+        ASSERT_SUCCEEDED(vbr.Initialize({ &posElement, 1 }));
+        ASSERT_SUCCEEDED(vbr.AddStream(posAttrib->dataPtr, vertexCount, 0, posAttrib->stride));
+
+        std::unique_ptr<XMFLOAT3[]> positions(new XMFLOAT3[vertexCount]);
+        ASSERT_SUCCEEDED(vbr.Read(positions.get(), "POSITION", 0, vertexCount));
+
+        Math::BoundingSphere primSphereOS(kZero);
+        AxisAlignedBox primBBoxOS(kZero);
+        ComputePrimitiveBoundsFromPositions(
+            positions.get(), vertexCount, inPrim.minPos, inPrim.maxPos,
+            localToObject, nullptr, nullptr, primSphereOS, primBBoxOS);
+
+        sphereOS = sphereOS.Union(primSphereOS);
+        bboxOS.AddBoundingBox(primBBoxOS);
+    }
+
+    boundingSphere = sphereOS;
+    boundingBox = bboxOS;
+}
+
 void OptimizeMesh( Renderer::Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject )
 {
     ASSERT(inPrim.attributes[0] != nullptr, "Must have POSITION");
@@ -225,36 +310,10 @@ void OptimizeMesh( Renderer::Primitive& outPrim, const glTF::Primitive& inPrim, 
     normal.reset(new XMFLOAT3[vertexCount]);
 
     ASSERT_SUCCEEDED(vbr.Read(position.get(), "POSITION", 0, vertexCount));
-    {
-        // Local space bounds
-        Vector3 sphereCenterLS = (Vector3(*(XMFLOAT3*)inPrim.minPos) + Vector3(*(XMFLOAT3*)inPrim.maxPos)) * 0.5f;
-        Scalar maxRadiusLSSq(kZero);
-
-        // Object space bounds
-        // (This would be expressed better with an AffineTransform * Vector3)
-        Vector3 sphereCenterOS = Vector3(localToObject * Vector4(sphereCenterLS));
-        Scalar maxRadiusOSSq(kZero);
-
-        outPrim.m_BBoxLS = AxisAlignedBox(kZero);
-        outPrim.m_BBoxOS = AxisAlignedBox(kZero);
-
-        for (uint32_t v = 0; v < vertexCount/*maxIndex*/; ++v)
-        {
-            Vector3 positionLS = Vector3(position[v]);
-            maxRadiusLSSq = Max(maxRadiusLSSq, LengthSquare(sphereCenterLS - positionLS));
-
-            outPrim.m_BBoxLS.AddPoint(positionLS);
-
-            Vector3 positionOS = Vector3(localToObject * Vector4(positionLS));
-            maxRadiusOSSq = Max(maxRadiusOSSq, LengthSquare(sphereCenterOS - positionOS));
-
-            outPrim.m_BBoxOS.AddPoint(positionOS);
-        }
-
-        outPrim.m_BoundsLS = Math::BoundingSphere(sphereCenterLS, Sqrt(maxRadiusLSSq));
-        outPrim.m_BoundsOS = Math::BoundingSphere(sphereCenterOS, Sqrt(maxRadiusOSSq));
-        ASSERT(outPrim.m_BoundsOS.GetRadius() > 0.0f);
-    }
+    ComputePrimitiveBoundsFromPositions(
+        position.get(), vertexCount, inPrim.minPos, inPrim.maxPos,
+        localToObject, &outPrim.m_BoundsLS, &outPrim.m_BBoxLS,
+        outPrim.m_BoundsOS, outPrim.m_BBoxOS);
 
     if (HasNormals)
     {

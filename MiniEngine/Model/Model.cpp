@@ -30,6 +30,7 @@ void Model::Destroy()
     m_MeshData = nullptr;
     m_SceneGraph = nullptr;
     textures.clear();
+    m_GpuMaterials.clear();
     m_KeyFrameData = nullptr;
     m_CurveData = nullptr;
     m_Animations = nullptr;

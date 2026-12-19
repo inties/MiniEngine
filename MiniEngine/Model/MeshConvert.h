@@ -48,3 +48,5 @@ namespace Renderer
 }
 
 void OptimizeMesh( Renderer::Primitive& outPrim, const glTF::Primitive& inPrim, const Math::Matrix4& localToObject );
+void ComputeMeshObjectBounds( const glTF::Mesh& srcMesh, const Math::Matrix4& localToObject,
+    Math::BoundingSphere& boundingSphere, Math::AxisAlignedBox& boundingBox );

@@ -13,6 +13,13 @@
 
 #include "Common.hlsli"
 
+#ifdef GPU_DRIVEN
+#include "GpuScene.hlsli"
+
+StructuredBuffer<GpuMaterial> Materials     : register(t3, space2);
+Texture2D<float4> Textures[]                : register(t0, space1);
+SamplerState Samplers[]                     : register(s0, space1);
+#else
 Texture2D<float4> baseColorTexture          : register(t0);
 Texture2D<float3> metallicRoughnessTexture  : register(t1);
 Texture2D<float1> occlusionTexture          : register(t2);
@@ -24,12 +31,14 @@ SamplerState metallicRoughnessSampler       : register(s1);
 SamplerState occlusionSampler               : register(s2);
 SamplerState emissiveSampler                : register(s3);
 SamplerState normalSampler                  : register(s4);
+#endif
 
 TextureCube<float3> radianceIBLTexture      : register(t10);
 TextureCube<float3> irradianceIBLTexture    : register(t11);
 Texture2D<float> texSSAO			        : register(t12);
 Texture2D<float> texSunShadow			    : register(t13);
 
+#ifndef GPU_DRIVEN
 cbuffer MaterialConstants : register(b0)
 {
     float4 baseColorFactor;
@@ -38,6 +47,7 @@ cbuffer MaterialConstants : register(b0)
     float2 metallicRoughnessFactor;
     uint flags;
 }
+#endif
 
 cbuffer GlobalConstants : register(b1)
 {
@@ -64,6 +74,9 @@ struct VSOutput
 #endif
     float3 worldPos : TEXCOORD2;
     float3 sunShadowCoord : TEXCOORD3;
+#ifdef GPU_DRIVEN
+    nointerpolation uint materialID : TEXCOORD4;
+#endif
 };
 
 // Numeric constants
@@ -77,9 +90,12 @@ static const uint OCCLUSION = 2;
 static const uint EMISSIVE = 3;
 static const uint NORMAL = 4;
 #ifdef NO_SECOND_UV
-#define UVSET( offset ) vsOutput.uv0
+#define UVSET_FLAGS( matFlags, offset ) vsOutput.uv0
 #else
-#define UVSET( offset ) lerp(vsOutput.uv0, vsOutput.uv1, (flags >> offset) & 1)
+#define UVSET_FLAGS( matFlags, offset ) lerp(vsOutput.uv0, vsOutput.uv1, ((matFlags) >> (offset)) & 1)
+#endif
+#ifndef GPU_DRIVEN
+#define UVSET( offset ) UVSET_FLAGS(flags, offset)
 #endif
 
 struct SurfaceProperties
@@ -216,7 +232,17 @@ float3 Specular_IBL(SurfaceProperties Surface)
     return specular * radianceIBLTexture.SampleLevel(cubeMapSampler, reflect(-Surface.V, Surface.N), lod);
 }
 
+#ifdef GPU_DRIVEN
+float4 SampleMaterialTexture(GpuMaterial mat, uint slot, float2 uv)
+{
+    return Textures[NonUniformResourceIndex(mat.textureBase + slot)].Sample(
+        Samplers[NonUniformResourceIndex(mat.samplerBase + slot)], uv);
+}
+
+float3 ComputeNormal(VSOutput vsOutput, GpuMaterial mat)
+#else
 float3 ComputeNormal(VSOutput vsOutput)
+#endif
 {
     float3 normal = normalize(vsOutput.normal);
 
@@ -229,26 +255,47 @@ float3 ComputeNormal(VSOutput vsOutput)
     float3x3 tangentFrame = float3x3(tangent, bitangent, normal);
 
     // Read normal map and convert to SNORM (TODO:  convert all normal maps to R8G8B8A8_SNORM?)
+#ifdef GPU_DRIVEN
+    normal = SampleMaterialTexture(mat, NORMAL, UVSET_FLAGS(mat.flags, NORMAL)).rgb * 2.0 - 1.0;
+
+    // glTF spec says to normalize N before and after scaling, but that's excessive
+    normal = normalize(normal * float3(mat.normalTextureScale, mat.normalTextureScale, 1));
+#else
     normal = normalTexture.Sample(normalSampler, UVSET(NORMAL)) * 2.0 - 1.0;
 
     // glTF spec says to normalize N before and after scaling, but that's excessive
     normal = normalize(normal * float3(normalTextureScale, normalTextureScale, 1));
+#endif
 
     // Multiply by transpose (reverse order)
     return mul(normal, tangentFrame);
 #endif
 }
 
+#ifdef GPU_DRIVEN
+[RootSignature(GpuDriven_RootSig)]
+#else
 [RootSignature(Renderer_RootSig)]
+#endif
 float4 main(VSOutput vsOutput) : SV_Target0
 {
     // Load and modulate textures
+#ifdef GPU_DRIVEN
+    GpuMaterial mat = Materials[vsOutput.materialID];
+    float4 baseColor = mat.baseColorFactor * SampleMaterialTexture(mat, BASECOLOR, UVSET_FLAGS(mat.flags, BASECOLOR));
+    float2 metallicRoughness = mat.metallicRoughnessFactor *
+        SampleMaterialTexture(mat, METALLICROUGHNESS, UVSET_FLAGS(mat.flags, METALLICROUGHNESS)).bg;
+    float occlusion = SampleMaterialTexture(mat, OCCLUSION, UVSET_FLAGS(mat.flags, OCCLUSION)).r;
+    float3 emissive = mat.emissiveFactor * SampleMaterialTexture(mat, EMISSIVE, UVSET_FLAGS(mat.flags, EMISSIVE)).rgb;
+    float3 normal = ComputeNormal(vsOutput, mat);
+#else
     float4 baseColor = baseColorFactor * baseColorTexture.Sample(baseColorSampler, UVSET(BASECOLOR));
     float2 metallicRoughness = metallicRoughnessFactor * 
         metallicRoughnessTexture.Sample(metallicRoughnessSampler, UVSET(METALLICROUGHNESS)).bg;
     float occlusion = occlusionTexture.Sample(occlusionSampler, UVSET(OCCLUSION));
     float3 emissive = emissiveFactor * emissiveTexture.Sample(emissiveSampler, UVSET(EMISSIVE));
     float3 normal = ComputeNormal(vsOutput);
+#endif
 
     SurfaceProperties Surface;
     Surface.N = normal;
