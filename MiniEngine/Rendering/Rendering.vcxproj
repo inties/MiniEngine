@@ -63,22 +63,35 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="IndirectDrawLayout.h" />
+    <ClInclude Include="MeshPipeline.h" />
+    <ClInclude Include="CpuRenderer.h" />
     <ClInclude Include="GpuDrivenDiagnostics.h" />
     <ClInclude Include="GpuDrivenRenderer.h" />
     <ClInclude Include="LightManager.h" />
     <ClInclude Include="ParticleEffects.h" />
+    <ClInclude Include="RenderScene.h" />
+    <ClInclude Include="RenderTypes.h" />
     <ClInclude Include="Renderer.h" />
     <ClInclude Include="SceneRenderer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="MeshPipeline.cpp" />
+    <ClCompile Include="CpuRenderer.cpp" />
     <ClCompile Include="GpuDrivenDiagnostics.cpp" />
     <ClCompile Include="GpuDrivenRenderer.cpp" />
     <ClCompile Include="LightManager.cpp" />
     <ClCompile Include="ParticleEffects.cpp" />
+    <ClCompile Include="RenderScene.cpp" />
     <ClCompile Include="Renderer.cpp" />
     <ClCompile Include="SceneRenderer.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\VertexTransform.hlsli" />
+    <None Include="Shaders\MaterialEvaluation.hlsli" />
+    <None Include="Shaders\MaterialAccess.hlsli" />
+    <None Include="Shaders\ObjectAccess.hlsli" />
+    <None Include="Shaders\SceneData.hlsli" />
     <None Include="Shaders\Common.hlsli" />
     <None Include="Shaders\FillLightGridCS.hlsli" />
     <None Include="Shaders\GpuScene.hlsli" />

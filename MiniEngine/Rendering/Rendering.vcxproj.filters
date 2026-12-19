@@ -9,6 +9,15 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="IndirectDrawLayout.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="MeshPipeline.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="CpuRenderer.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="GpuDrivenDiagnostics.h">
       <Filter>Rendering</Filter>
     </ClInclude>
@@ -21,6 +30,12 @@
     <ClInclude Include="ParticleEffects.h">
       <Filter>Rendering</Filter>
     </ClInclude>
+    <ClInclude Include="RenderScene.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="RenderTypes.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="Renderer.h">
       <Filter>Rendering</Filter>
     </ClInclude>
@@ -29,6 +44,12 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="MeshPipeline.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
+    <ClCompile Include="CpuRenderer.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="GpuDrivenDiagnostics.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
@@ -41,6 +62,9 @@
     <ClCompile Include="ParticleEffects.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
+    <ClCompile Include="RenderScene.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="Renderer.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
@@ -49,6 +73,21 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\VertexTransform.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\MaterialEvaluation.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\MaterialAccess.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\ObjectAccess.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\SceneData.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
     <None Include="Shaders\Common.hlsli">
       <Filter>Shaders</Filter>
     </None>

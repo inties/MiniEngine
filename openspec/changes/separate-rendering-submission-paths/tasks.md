@@ -15,10 +15,10 @@
 
 ## 3. 公共渲染数据与资源
 
-- [ ] 3.1 按设计第 3 节建立 RenderTypes 和 RenderScene，按唯一模型创建 ModelRenderResources。检查每个非空几何块只上传一次，拷贝完成即释放临时缓冲，缺失或大小不符包含明确错误。
-- [ ] 3.2 建立 Geometry、RenderMaterial、RenderItem、SceneTransforms 及局部到全局索引映射。核对不同模型相同偏移不合并、共享几何的多条 Draw 不丢失、共享节点的不同网格仍各自剔除，首尾节点反算正确。
-- [ ] 3.3 收窄 Renderer 的公共资源接口，迁移缺省纹理、采样器组合、公共区刷新和容量预检。验证 CPU 五槽表与 GPU 相对下标指向相同描述符，公共区只扣除一次，容量不足时不发布场景。
-- [ ] 3.4 建立 64 B GpuMaterial 和 128 B TransformData 的打包、偏移断言及统一上传，删除旧 256 B 模型常量布局。核对静态材质单份、非空节点每帧一次拷贝，上传分配偏移和逆转置矩阵列正确。
+- [x] 3.1 按设计第 3 节建立 RenderTypes 和 RenderScene，按唯一模型创建 ModelRenderResources。检查每个非空几何块只上传一次，拷贝完成即释放临时缓冲，缺失或大小不符包含明确错误。
+- [x] 3.2 建立 Geometry、RenderMaterial、RenderItem、SceneTransforms 及局部到全局索引映射。核对不同模型相同偏移不合并、共享几何的多条 Draw 不丢失、共享节点的不同网格仍各自剔除，首尾节点反算正确。
+- [x] 3.3 收窄 Renderer 的公共资源接口，迁移缺省纹理、采样器组合、公共区刷新和容量预检。验证 CPU 五槽表与 GPU 相对下标指向相同描述符，公共区只扣除一次，容量不足时不发布场景。
+- [x] 3.4 建立 64 B GpuMaterial 和 128 B TransformData 的打包、偏移断言及统一上传，删除旧 256 B 模型常量布局。核对静态材质单份、非空节点每帧一次拷贝，上传分配偏移和逆转置矩阵列正确。
 
 ## 4. 公共着色与管线规则
 
