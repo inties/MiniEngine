@@ -19,6 +19,14 @@ struct SceneDirectionalLight
     Math::Vector3 GetRadiance() const { return color * Math::Scalar(intensity); }
 };
 
+struct ScenePointLight
+{
+    uint32_t nodeIndex;
+    Math::Vector3 color;
+    float intensity;
+    float range;
+};
+
 struct SceneEnvironment
 {
     static constexpr float kDefaultBias = 0.0f;
@@ -67,6 +75,8 @@ public:
     const Math::Camera& GetActiveCamera() const { return m_Camera; }
     const Math::Vector3& GetInitialCameraTarget() const { return m_InitialCameraTarget; }
 
+    const std::vector<ScenePointLight>& GetPointLights() const { return m_PointLights; }
+
     SceneDirectionalLight& GetSunLight() { return m_SunLight; }
     const SceneDirectionalLight& GetSunLight() const { return m_SunLight; }
 
@@ -94,6 +104,7 @@ private:
     Math::Camera m_Camera;
     Math::Vector3 m_InitialCameraTarget = Math::Vector3(Math::kZero);
     SceneDirectionalLight m_SunLight;
+    std::vector<ScenePointLight> m_PointLights;
     SceneEnvironment m_Environment;
     Math::BoundingSphere m_WorldBounds = Math::BoundingSphere(Math::kZero);
 };

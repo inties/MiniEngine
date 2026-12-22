@@ -15,6 +15,14 @@ struct SceneAnimationDesc
     bool loop = true;
 };
 
+struct ScenePointLightDesc
+{
+    bool specified = false;
+    float color[3] = { 1.0f, 1.0f, 1.0f };
+    float intensity = 1.0f;
+    float range = 0.0f;
+};
+
 struct SceneNodeDesc
 {
     int32_t id = 0;
@@ -26,6 +34,7 @@ struct SceneNodeDesc
     float rotation[4] = { 0.0f, 0.0f, 0.0f, 1.0f }; // xyzw unit quaternion
     float scale = 1.0f;
     SceneAnimationDesc animation;
+    ScenePointLightDesc pointLight;
 };
 
 struct SceneCameraDesc
