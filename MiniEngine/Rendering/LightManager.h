@@ -17,38 +17,15 @@
 #include <cstdint>
 
 class StructuredBuffer;
-class ByteAddressBuffer;
-class ColorBuffer;
-class ShadowBuffer;
 class GraphicsContext;
-class IntVar;
-namespace Math
-{
-    class Vector3;
-    class Matrix4;
-    class Camera;
-}
+class Scene;
 
 namespace Lighting
 {
-    extern IntVar LightGridDim;
-
-    enum { MaxLights = 128 };
-
-    //LightData m_LightData[MaxLights];
+    constexpr uint32_t MaxLights = 128;
     extern StructuredBuffer m_LightBuffer;
-    extern ByteAddressBuffer m_LightGrid;
-
-    extern ByteAddressBuffer m_LightGridBitMask;
-    extern std::uint32_t m_FirstConeLight;
-    extern std::uint32_t m_FirstConeShadowedLight;
-
-    extern ColorBuffer m_LightShadowArray;
-    extern ShadowBuffer m_LightShadowTempBuffer;
-    extern Math::Matrix4 m_LightShadowMatrix[MaxLights];
 
     void InitializeResources(void);
-    void CreateRandomLights(const Math::Vector3 minBound, const Math::Vector3 maxBound);
-    void FillLightGrid(GraphicsContext& gfxContext, const Math::Camera& camera);
+    uint32_t UploadPointLights(GraphicsContext& context, const Scene& scene);
     void Shutdown(void);
 }

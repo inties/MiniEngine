@@ -1,6 +1,7 @@
 #include "SceneRenderer.h"
 #include "GpuDrivenDiagnostics.h"
 #include "Renderer.h"
+#include "LightManager.h"
 
 #include "../Core/BufferManager.h"
 #include "../Core/Camera.h"
@@ -77,6 +78,13 @@ void SceneRenderer::LoadDefaultIBLTextures()
 bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std::wstring& errorOut)
 {
     Shutdown();
+
+    if (scene.GetPointLights().size() > Lighting::MaxLights)
+    {
+        errorOut = L"Scene has " + std::to_wstring(scene.GetPointLights().size()) +
+            L" point lights, renderer limit is " + std::to_wstring(Lighting::MaxLights) + L".";
+        return false;
+    }
 
     MotionBlur::Enable = false;
     TemporalEffects::EnableTAA = true;
@@ -243,6 +251,8 @@ void SceneRenderer::Render(const Scene& scene)
     RenderView shadowView{ViewId::Shadow, m_SunShadowCamera, globals};
     Renderer::FillViewConstants(mainView.globals, mainView.camera);
     Renderer::FillViewConstants(shadowView.globals, shadowView.camera);
+    if (options.needColor)
+        mainView.globals.PointLightCount = Lighting::UploadPointLights(gfxContext, scene);
 
     {
         ScopedTimer _prof(L"CPU Collect & Sort Main", gfxContext);

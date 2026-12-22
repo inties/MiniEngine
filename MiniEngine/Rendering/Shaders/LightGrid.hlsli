@@ -15,6 +15,14 @@
 #define MAX_LIGHTS 128
 #define TILE_SIZE (4 + MAX_LIGHTS * 4)
 
+struct GpuPointLight
+{
+    float3 positionWS;
+    float rangeSq;
+    float3 intensityRGB;
+    float padding;
+};
+
 struct LightData
 {
     float3 pos;

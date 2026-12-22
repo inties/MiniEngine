@@ -114,7 +114,8 @@ namespace
     }
 
     bool ReadFloatArray(const json& parent, const char* key, float* out, size_t count,
-        const std::wstring& sourceLabel, const std::wstring& contextLabel, std::wstring& errorOut)
+        const std::wstring& sourceLabel, const std::wstring& contextLabel, std::wstring& errorOut,
+        bool nonNegative = false)
     {
         auto it = parent.find(key);
         if (it == parent.end())
@@ -140,6 +141,12 @@ namespace
             {
                 errorOut = sourceLabel + L": " + contextLabel + L" field '" +
                     Utility::UTF8ToWideString(key) + L"' contains a non-finite number.";
+                return false;
+            }
+            if (nonNegative && val < 0.0)
+            {
+                errorOut = sourceLabel + L": " + contextLabel + L" field '" +
+                    Utility::UTF8ToWideString(key) + L"' contains a negative number.";
                 return false;
             }
             out[i] = static_cast<float>(val);
@@ -228,7 +235,7 @@ namespace
 
             ScenePointLightDesc& light = outNode.pointLight;
             light.specified = true;
-            if (!ReadFloatArray(*lightIt, "color", light.color, 3, filePath, label, errorOut))
+            if (!ReadFloatArray(*lightIt, "color", light.color, 3, filePath, label, errorOut, true))
                 return false;
 
             auto range = lightIt->find("range");
@@ -242,9 +249,9 @@ namespace
             auto intensity = lightIt->find("intensity");
             if (intensity != lightIt->end())
             {
-                if (!intensity->is_number())
+                if (!intensity->is_number() || intensity->get<double>() < 0.0)
                 {
-                    errorOut = filePath + L": " + label + L".intensity must be a number.";
+                    errorOut = filePath + L": " + label + L".intensity must be a non-negative number.";
                     return false;
                 }
                 light.intensity = intensity->get<float>();

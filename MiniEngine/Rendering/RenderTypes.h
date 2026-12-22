@@ -35,7 +35,13 @@ struct alignas(256) GlobalConstants
     Math::Vector3 SunIntensity;
     float IBLRange;
     float IBLBias;
+    uint32_t PointLightCount;
 };
+
+static_assert(sizeof(GlobalConstants) == 256);
+static_assert(offsetof(GlobalConstants, IBLRange) == 176);
+static_assert(offsetof(GlobalConstants, IBLBias) == 180);
+static_assert(offsetof(GlobalConstants, PointLightCount) == 184);
 
 struct RenderView
 {

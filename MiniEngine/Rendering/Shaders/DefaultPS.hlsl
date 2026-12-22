@@ -158,6 +158,14 @@ float3 Specular_IBL(SurfaceProperties Surface)
     return specular * radianceIBLTexture.SampleLevel(cubeMapSampler, reflect(-Surface.V, Surface.N), lod);
 }
 
+#include "Lighting.hlsli"
+
+void SetSurfaceColors(inout SurfaceProperties Surface, MaterialSample surfaceSample, float occlusion)
+{
+    Surface.c_diff = surfaceSample.baseColor.rgb * (1 - kDielectricSpecular) * (1 - surfaceSample.metallicRoughness.x) * occlusion;
+    Surface.c_spec = lerp(kDielectricSpecular, surfaceSample.baseColor.rgb, surfaceSample.metallicRoughness.x) * occlusion;
+}
+
 float4 main(ColorVaryings vsOutput) : SV_Target0
 {
     const GpuMaterial material = LoadMaterial(vsOutput.materialID);
@@ -173,10 +181,10 @@ float4 main(ColorVaryings vsOutput) : SV_Target0
 
     SurfaceProperties Surface;
     Surface.N = surfaceSample.normal;
-    Surface.V = normalize(ViewerPos - vsOutput.worldPos);
+    float3 view = ViewerPos - vsOutput.worldPos;
+    Surface.V = normalize(view);
     Surface.NdotV = saturate(dot(Surface.N, Surface.V));
-    Surface.c_diff = surfaceSample.baseColor.rgb * (1 - kDielectricSpecular) * (1 - surfaceSample.metallicRoughness.x) * surfaceSample.occlusion;
-    Surface.c_spec = lerp(kDielectricSpecular, surfaceSample.baseColor.rgb, surfaceSample.metallicRoughness.x) * surfaceSample.occlusion;
+    SetSurfaceColors(Surface, surfaceSample, surfaceSample.occlusion);
     Surface.roughness = surfaceSample.metallicRoughness.y;
     Surface.alpha = surfaceSample.metallicRoughness.y * surfaceSample.metallicRoughness.y;
     Surface.alphaSqr = Surface.alpha * Surface.alpha;
@@ -210,7 +218,16 @@ float4 main(ColorVaryings vsOutput) : SV_Target0
     colorAccum += Specular_IBL(Surface);
 #endif
 
-    // TODO: Shade each light using Forward+ tiles
+    [branch]
+    if (PointLightCount != 0 && any(view != 0))
+    {
+        SetSurfaceColors(Surface, surfaceSample, 1.0);
+        float3 direct = EvaluatePointLights(Surface, vsOutput.worldPos);
+        const uint kMaterialAlphaBlend = 1u << 7;
+        if (material.flags & kMaterialAlphaBlend)
+            direct *= surfaceSample.baseColor.a;
+        colorAccum += direct;
+    }
 
     return float4(colorAccum, surfaceSample.baseColor.a);
 }

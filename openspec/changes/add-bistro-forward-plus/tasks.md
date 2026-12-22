@@ -9,10 +9,10 @@
 
 ## 2. 第一阶段 · LightManager 与全量 Forward
 
-- [ ] 2.1 在 `SceneRenderer::Initialize` 实施 128 灯渲染上限。验证合法 129 灯描述仍可往返，渲染初始化在开始绘制和 GM 就绪前失败，错误包含 129 和 128。
-- [ ] 2.2 按设计第 2、3 节改造 `LightManager.h/.cpp`、`Renderer.cpp` 和共享光源定义。删除随机生成、灯型分组、局部阴影与实验性着色逻辑，停用未适配的网格。用 Debug 构建确认旧 CS 编译入口仍自洽、公共表仍为 8 项、太阳阴影资源仍在。
-- [ ] 2.3 在 `RenderTypes.h`、`ModelShaderInterface.hlsli`、`SceneRenderer.cpp` 接通主视图计数与每帧一次上传。通过断言、Shader 反射及抓帧验证 32 字节步长、常量偏移、`t14` 绑定和 95 灯 3,040 字节有效拷贝，确认 0 灯无拷贝且无逐帧同步等待。
-- [ ] 2.4 在 `Lighting.hlsli` 和 `DefaultPS.hlsl` 按设计第 4 节实现共享单灯函数及全量循环。编译 CPU/GPU、不同 UV 和切线变体，核对阴影、环境遮蔽、透明预乘及输出 Alpha 的边界。
+- [x] 2.1 在 `SceneRenderer::Initialize` 实施 128 灯渲染上限。验证合法 129 灯描述仍可往返，渲染初始化在开始绘制和 GM 就绪前失败，错误包含 129 和 128。
+- [x] 2.2 按设计第 2、3 节改造 `LightManager.h/.cpp`、`Renderer.cpp` 和共享光源定义。删除随机生成、灯型分组、局部阴影与实验性着色逻辑，停用未适配的网格。用 Debug 构建确认旧 CS 编译入口仍自洽、公共表仍为 8 项、太阳阴影资源仍在。
+- [x] 2.3 在 `RenderTypes.h`、`ModelShaderInterface.hlsli`、`SceneRenderer.cpp` 接通主视图计数与每帧一次上传。通过断言、Shader 反射及抓帧验证 32 字节步长、常量偏移、`t14` 绑定和 95 灯 3,040 字节有效拷贝，确认 0 灯无拷贝且无逐帧同步等待。
+- [x] 2.4 在 `Lighting.hlsli` 和 `DefaultPS.hlsl` 按设计第 4 节实现共享单灯函数及全量循环。编译 CPU/GPU、不同 UV 和切线变体，核对阴影、环境遮蔽、透明预乘及输出 Alpha 的边界。
 - [ ] 2.5 用 `Build.ps1` 构建 Debug 和 Profile，经正式入口验证设计第 7 节的 0、1、95、128、129 灯测试。保留零灯对照、独立单灯复算、父节点运动及 95 灯三种有效几何模式证据。出现错误先修复，第一阶段通过后才进入第 3 组。
 
 ## 3. 第二阶段 · Forward+ 光源列表

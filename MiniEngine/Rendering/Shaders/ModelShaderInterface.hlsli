@@ -11,6 +11,7 @@ cbuffer GlobalConstants : register(b1)
     float _pad;
     float IBLRange;
     float IBLBias;
+    uint PointLightCount;
 }
 
 struct ColorVaryings

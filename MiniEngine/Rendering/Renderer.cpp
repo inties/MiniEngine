@@ -124,9 +124,9 @@ void Renderer::Initialize()
         g_SSAOFullScreen.GetSRV(),
         g_ShadowBuffer.GetSRV(),
         Lighting::m_LightBuffer.GetSRV(),
-        Lighting::m_LightShadowArray.GetSRV(),
-        Lighting::m_LightGrid.GetSRV(),
-        Lighting::m_LightGridBitMask.GetSRV(),
+        GetDefaultTexture(kBlackTransparent2D),
+        GetDefaultTexture(kBlackTransparent2D),
+        GetDefaultTexture(kBlackTransparent2D),
     };
 
     g_Device->CopyDescriptors(1, &m_CommonTextures, &DestCount, DestCount, SourceTextures, SourceCounts, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
