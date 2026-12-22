@@ -44,7 +44,7 @@ private:
     std::wstring m_GpuUnavailableReason;
     GpuDrivenRenderer m_GpuDrivenRenderer;
 
-    int m_LastLightingRequest = -1;
+    bool m_LastLightingRequest = false;
     std::string m_LastLightingStatus;
     bool m_HasLoggedMode = false;
     DrawingMode m_LastRequestedMode = DrawingMode::CPU;

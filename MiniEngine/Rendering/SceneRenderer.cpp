@@ -161,7 +161,7 @@ void SceneRenderer::Shutdown()
     m_Data.Shutdown();
     m_GpuReady = false;
     m_GpuUnavailableReason.clear();
-    m_LastLightingRequest = -1;
+    m_LastLightingStatus.clear();
     m_HasLoggedMode = false;
     m_LastFallbackReason.clear();
     Renderer::SetIBLTextures(nullptr, nullptr);
