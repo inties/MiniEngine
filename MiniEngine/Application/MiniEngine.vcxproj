@@ -81,11 +81,6 @@
     <ClCompile Include="ImageExport.cpp" />
     <ClCompile Include="Main.cpp" />
     <ClCompile Include="PerformancePanel.cpp" Condition="'$(Configuration)'!='Release'" />
-    <ClCompile Include="..\Rendering\GpuDrivenDiagnostics.cpp" />
-    <ClCompile Include="..\Rendering\GpuDrivenRenderer.cpp" />
-    <ClCompile Include="..\Rendering\SceneRenderer.cpp" />
-    <ClCompile Include="..\Scene\Scene.cpp" />
-    <ClCompile Include="..\Scene\SceneLoader.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="EngineApp.h" />
@@ -94,12 +89,6 @@
     <ClInclude Include="GM\Screenshot.h" />
     <ClInclude Include="ImageExport.h" />
     <ClInclude Include="PerformancePanel.h" />
-    <ClInclude Include="..\Rendering\GpuDrivenDiagnostics.h" />
-    <ClInclude Include="..\Rendering\GpuDrivenRenderer.h" />
-    <ClInclude Include="..\Rendering\SceneRenderer.h" />
-    <ClInclude Include="..\Scene\Scene.h" />
-    <ClInclude Include="..\Scene\SceneLoader.h" />
-    <ClInclude Include="..\Scene\SceneNode.h" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Core\Core.vcxproj">
@@ -111,6 +100,14 @@
     </ProjectReference>
     <ProjectReference Include="..\Model\Model.vcxproj">
       <Project>{5d3aeefb-8789-48e5-9bd9-09c667052d09}</Project>
+    </ProjectReference>
+    <ProjectReference Include="..\Scene\Scene.vcxproj">
+      <Project>{C501AB37-61C4-4215-B031-D7E755705351}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
+    <ProjectReference Include="..\Rendering\Rendering.vcxproj">
+      <Project>{375AFDFF-2901-45D3-8842-827689555EE2}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
   </ItemGroup>
   <ItemGroup>

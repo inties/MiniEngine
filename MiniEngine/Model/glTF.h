@@ -149,7 +149,6 @@ namespace glTF
     struct Mesh
     {
         std::vector<Primitive> primitives;
-        int32_t skin;
     };
 
     struct Camera
@@ -200,6 +199,7 @@ namespace glTF
                 __declspec(align(16)) float translation[3];
             };
         };
+        int32_t skinIndex = -1;
         int32_t linearIdx; // Assists with mapping scene nodes to flat arrays
     };
 

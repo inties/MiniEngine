@@ -9,9 +9,9 @@
 | 路径 | 职责 |
 | --- | --- |
 | `MiniEngine/Application/` | 正式应用程序入口（`Main.cpp`、`EngineApp`）、构建与启动脚本、GM 命令、性能面板与截图导出。 |
-| `MiniEngine/Scene/` | 静态场景运行时（`Scene`、`SceneNode`）与节点式 `.scene.json` 读写校验（`SceneLoader`）。 |
-| `MiniEngine/Rendering/` | 场景级多视图调度（`SceneRenderer`）、单实例渲染器与排序提交（`Renderer`）及模型绘制专用着色器（`Shaders/`）。 |
-| `MiniEngine/Model/` | 模型资产（`Model`、`ModelInstance`）、CPU 动画求值、统一去重加载（`ModelLoader`）以及 glTF / H3D 离线转换与旧 Sponza 兼容路径。 |
+| `MiniEngine/Scene/` | Scene 静态库，管理场景节点、实例姿态和 `.scene.json` 加载。 |
+| `MiniEngine/Rendering/` | Rendering 静态库，管理共享渲染数据、视图与阶段调度、独立的 CPU 和 GPU 提交以及对应着色器。 |
+| `MiniEngine/Model/` | 模型资产（`Model`、`ModelInstance`）、CPU 动画求值、去重加载与几何上传交接（`ModelLoader`），以及 glTF、GLB 和 H3D 到 v14 缓存的转换。 |
 | `MiniEngine/Core/` | DirectX 12 基础设施、资源与命令管理、输入、相机、性能统计和基础着色器。 |
 | `MiniEngine/GM/` | 本机命名管道 GM 服务与协议库。 |
 | `Archive/ModelViewer/` | 历史模型查看示例和专用渲染代码，不参与构建。 |

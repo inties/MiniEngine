@@ -18,4 +18,10 @@
   <Project Path="Model/Model.vcxproj">
     <Platform Solution="*|Windows" Project="x64" />
   </Project>
+  <Project Path="Scene/Scene.vcxproj">
+    <Platform Solution="*|Windows" Project="x64" />
+  </Project>
+  <Project Path="Rendering/Rendering.vcxproj">
+    <Platform Solution="*|Windows" Project="x64" />
+  </Project>
 </Solution>

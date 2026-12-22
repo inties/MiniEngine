@@ -1,6 +1,8 @@
 #pragma once
 
+#include "CpuRenderer.h"
 #include "GpuDrivenRenderer.h"
+#include "RenderScene.h"
 #include "../Core/ShadowCamera.h"
 
 #include <d3d12.h>
@@ -19,21 +21,25 @@ public:
     SceneRenderer(const SceneRenderer&) = delete;
     SceneRenderer& operator=(const SceneRenderer&) = delete;
 
-    bool Initialize(const Scene& scene, std::wstring& errorOut);
+    bool Initialize(const Scene& scene, GeometryUploads uploads, std::wstring& errorOut);
     void Shutdown();
+    static void ShutdownDeviceResources();
 
     void Render(const Scene& scene);
 
 private:
     void LoadDefaultIBLTextures();
     void UpdateViewport();
-    void SubmitAllInstancesCpu(Renderer::MeshSorter& sorter, const Scene& scene) const;
     void LogModeStateIfChanged(DrawingMode requested, DrawingMode effective, const std::wstring& reason);
 
     D3D12_VIEWPORT m_MainViewport = {};
     D3D12_RECT m_MainScissor = {};
     ShadowCamera m_SunShadowCamera;
-    SceneTransforms m_SceneTransforms;
+    RenderScene m_Data;
+    CpuRenderer m_CpuRenderer;
+    std::vector<uint32_t> m_DirectOnly;
+    bool m_GpuReady = false;
+    std::wstring m_GpuUnavailableReason;
     GpuDrivenRenderer m_GpuDrivenRenderer;
 
     bool m_HasLoggedMode = false;

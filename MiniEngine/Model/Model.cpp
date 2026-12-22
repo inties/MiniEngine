@@ -17,32 +17,10 @@
 
 using namespace Math;
 
-void Model::Destroy()
-{
-    m_BoundingSphere = BoundingSphere(kZero);
-    m_BoundingBox = AxisAlignedBox(kZero);
-    m_DataBuffer.Destroy();
-    m_MaterialConstants.Destroy();
-    m_NumNodes = 0;
-    m_NumMeshes = 0;
-    m_NumAnimations = 0;
-    m_NumJoints = 0;
-    m_MeshData = nullptr;
-    m_SceneGraph = nullptr;
-    textures.clear();
-    m_GpuMaterials.clear();
-    m_KeyFrameData = nullptr;
-    m_CurveData = nullptr;
-    m_Animations = nullptr;
-    m_JointIndices = nullptr;
-    m_JointIBMs = nullptr;
-}
-
 void ModelInstance::InitializeFromModel(std::shared_ptr<const Model> sourceModel)
 {
     m_Model = std::move(sourceModel);
     m_Locator = UniformTransform(kIdentity);
-    m_GpuBuffers.Destroy();
 
     if (m_Model == nullptr)
     {
@@ -104,10 +82,8 @@ void ModelInstance::EvaluatePose()
     if (m_Model == nullptr || m_Model->m_NumNodes == 0)
         return;
 
-    static const size_t kMaxStackDepth = 32;
-
     size_t stackIdx = 0;
-    Matrix4 matrixStack[kMaxStackDepth];
+    Matrix4 matrixStack[kMaxModelGraphStackDepth];
     Matrix4 ParentMatrix = Matrix4((AffineTransform)m_Locator);
 
     if (m_AnimGraph)
@@ -144,7 +120,7 @@ void ModelInstance::EvaluatePose()
         {
             if (Node->hasSibling)
             {
-                ASSERT(stackIdx < kMaxStackDepth, "Overflowed the matrix stack");
+                ASSERT(stackIdx < kMaxModelGraphStackDepth, "Overflowed the matrix stack");
                 matrixStack[stackIdx++] = ParentMatrix;
             }
             ParentMatrix = xform;

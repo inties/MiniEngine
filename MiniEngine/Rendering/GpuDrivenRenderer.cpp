@@ -1,16 +1,33 @@
 #include "GpuDrivenRenderer.h"
 
+#include "MeshPipeline.h"
+#include "Renderer.h"
 #include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
+#include "../Core/CommandSignature.h"
 #include "../Core/EngineProfiling.h"
 #include "../Core/Math/Frustum.h"
-#include "../Core/UploadBuffer.h"
-#include "../Scene/Scene.h"
+#include "../Core/PipelineState.h"
+#include "../Core/RootSignature.h"
 
 #include <algorithm>
-#include <climits>
 #include <cstring>
+#include <map>
 #include <unordered_map>
+
+#include "CompiledShaders/GpuDepthOnlyVS.h"
+#include "CompiledShaders/GpuCutoutDepthVS.h"
+#include "CompiledShaders/GpuCutoutDepthPS.h"
+#include "CompiledShaders/GpuDefaultVS.h"
+#include "CompiledShaders/GpuDefaultNoUV1VS.h"
+#include "CompiledShaders/GpuDefaultNoTangentVS.h"
+#include "CompiledShaders/GpuDefaultNoTangentNoUV1VS.h"
+#include "CompiledShaders/GpuDefaultPS.h"
+#include "CompiledShaders/GpuDefaultNoUV1PS.h"
+#include "CompiledShaders/GpuDefaultNoTangentPS.h"
+#include "CompiledShaders/GpuDefaultNoTangentNoUV1PS.h"
+#include "CompiledShaders/CullInstancesCS.h"
+#include "CompiledShaders/BuildDrawCommandsCS.h"
 
 using namespace Math;
 using namespace Graphics;
@@ -20,7 +37,7 @@ namespace
     constexpr uint32_t kThreadsPerGroup = 64u;
     constexpr uint32_t kMaxGroupsPerDispatch = 65535u;
     constexpr uint32_t kMaxItemsPerDispatch = kMaxGroupsPerDispatch * kThreadsPerGroup;
-    constexpr uint32_t kPassCount = static_cast<uint32_t>(Renderer::Pass::Count);
+    constexpr uint32_t kPassCount = static_cast<uint32_t>(kIndirectPasses.size());
 
     struct alignas(16) CullConstants
     {
@@ -45,90 +62,214 @@ namespace
     static_assert(offsetof(CullConstants, frustumPlanes) == 80, "CullConstants::frustumPlanes offset mismatch");
     static_assert(sizeof(BuildConstants) == 16, "BuildConstants must be 16 bytes");
 
+    enum GpuGraphicsRootBindings
+    {
+        kGpuVisibleBase = 0,
+        kGpuGlobalCBV = 1,
+        kGpuObjectsSRV = 2,
+        kGpuTransformsSRV = 3,
+        kGpuVisibleIDsSRV = 4,
+        kGpuMaterialsSRV = 5,
+        kGpuTexturesTable = 6,
+        kGpuSamplersTable = 7,
+        kGpuCommonSRVsTable = 8,
+
+        kNumGpuGraphicsRootBindings
+    };
+
+    enum GpuCullRootBindings
+    {
+        kCullConstantsCBV = 0,
+        kCullObjectsSRV = 1,
+        kCullGroupsSRV = 2,
+        kCullTransformsSRV = 3,
+        kCullVisibleIDsUAV = 4,
+        kCullInstanceCountsUAV = 5,
+
+        kNumGpuCullRootBindings
+    };
+
+    enum GpuBuildRootBindings
+    {
+        kBuildConstantsCBV = 0,
+        kBuildDrawItemsSRV = 1,
+        kBuildBinRangesSRV = 2,
+        kBuildTemplatesSRV = 3,
+        kBuildInstanceCountsSRV = 4,
+        kBuildArgsUAV = 5,
+        kBuildCommandCountsUAV = 6,
+
+        kNumGpuBuildRootBindings
+    };
+
+    std::unique_ptr<RootSignature> s_GpuGraphicsRootSig;
+    std::unique_ptr<RootSignature> s_CullRootSig;
+    std::unique_ptr<RootSignature> s_BuildRootSig;
+    std::unique_ptr<ComputePSO> s_CullPSO;
+    std::unique_ptr<ComputePSO> s_BuildPSO;
+    std::unique_ptr<CommandSignature> s_CommandSignature;
+    std::map<MeshPipelineKey, uint32_t> s_PipelineIds;
+    std::vector<GraphicsPSO> s_Pipelines;
+
+    static_assert(INDIRECT_DRAW_VISIBLE_BASE_WORD * 4u == 0, "Invalid indirect constant offset");
+    static_assert(INDIRECT_DRAW_VERTEX_VIEW_WORD * 4u == 4, "Invalid indirect VBV offset");
+    static_assert(INDIRECT_DRAW_INDEX_VIEW_WORD * 4u == 20, "Invalid indirect IBV offset");
+    static_assert(INDIRECT_DRAW_ARGUMENTS_WORD * 4u == 36, "Invalid indirect draw offset");
+    static_assert(INDIRECT_DRAW_INSTANCE_COUNT_WORD * 4u == 40, "Invalid indirect instance count offset");
+    static_assert(INDIRECT_DRAW_VERTEX_VIEW_WORD * 4u + sizeof(D3D12_VERTEX_BUFFER_VIEW) ==
+        INDIRECT_DRAW_INDEX_VIEW_WORD * 4u, "Invalid indirect VBV layout");
+    static_assert(INDIRECT_DRAW_INDEX_VIEW_WORD * 4u + sizeof(D3D12_INDEX_BUFFER_VIEW) ==
+        INDIRECT_DRAW_ARGUMENTS_WORD * 4u, "Invalid indirect IBV layout");
+    static_assert(INDIRECT_DRAW_ARGUMENTS_WORD * 4u + offsetof(D3D12_DRAW_INDEXED_ARGUMENTS, InstanceCount) ==
+        INDIRECT_DRAW_INSTANCE_COUNT_WORD * 4u, "Invalid indirect count layout");
+    static_assert(INDIRECT_DRAW_ARGUMENTS_WORD * 4u + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) ==
+        INDIRECT_DRAW_BYTE_STRIDE, "Invalid indirect draw layout");
+
+    void InitializeDeviceResources()
+    {
+        if (s_CommandSignature)
+            return;
+
+        s_GpuGraphicsRootSig = std::make_unique<RootSignature>(kNumGpuGraphicsRootBindings, 3);
+        Renderer::InitModelSamplers(*s_GpuGraphicsRootSig);
+        (*s_GpuGraphicsRootSig)[kGpuVisibleBase].InitAsConstants(0, 1, D3D12_SHADER_VISIBILITY_VERTEX, 0);
+        (*s_GpuGraphicsRootSig)[kGpuGlobalCBV].InitAsConstantBuffer(1, D3D12_SHADER_VISIBILITY_ALL, 0);
+        (*s_GpuGraphicsRootSig)[kGpuObjectsSRV].InitAsBufferSRV(0, D3D12_SHADER_VISIBILITY_VERTEX, 2);
+        (*s_GpuGraphicsRootSig)[kGpuTransformsSRV].InitAsBufferSRV(1, D3D12_SHADER_VISIBILITY_VERTEX, 2);
+        (*s_GpuGraphicsRootSig)[kGpuVisibleIDsSRV].InitAsBufferSRV(2, D3D12_SHADER_VISIBILITY_VERTEX, 2);
+        (*s_GpuGraphicsRootSig)[kGpuMaterialsSRV].InitAsBufferSRV(3, D3D12_SHADER_VISIBILITY_PIXEL, 2);
+        (*s_GpuGraphicsRootSig)[kGpuTexturesTable].InitAsDescriptorRange(
+            D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, UINT_MAX, D3D12_SHADER_VISIBILITY_PIXEL, 1);
+        (*s_GpuGraphicsRootSig)[kGpuSamplersTable].InitAsDescriptorRange(
+            D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 0, UINT_MAX, D3D12_SHADER_VISIBILITY_PIXEL, 1);
+        (*s_GpuGraphicsRootSig)[kGpuCommonSRVsTable].InitAsDescriptorRange(
+            D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 10, Renderer::kCommonTextureCount, D3D12_SHADER_VISIBILITY_PIXEL, 0);
+
+        constexpr uint32_t kDirectTableMask =
+            (1u << kGpuTexturesTable) | (1u << kGpuSamplersTable) | (1u << kGpuCommonSRVsTable);
+        s_GpuGraphicsRootSig->Finalize(
+            L"GpuDrivenGraphicsRootSig",
+            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
+            kDirectTableMask);
+
+        s_CullRootSig = std::make_unique<RootSignature>(kNumGpuCullRootBindings, 0);
+        (*s_CullRootSig)[kCullConstantsCBV].InitAsConstantBuffer(0);
+        (*s_CullRootSig)[kCullObjectsSRV].InitAsBufferSRV(0);
+        (*s_CullRootSig)[kCullGroupsSRV].InitAsBufferSRV(1);
+        (*s_CullRootSig)[kCullTransformsSRV].InitAsBufferSRV(2);
+        (*s_CullRootSig)[kCullVisibleIDsUAV].InitAsBufferUAV(0);
+        (*s_CullRootSig)[kCullInstanceCountsUAV].InitAsBufferUAV(1);
+        s_CullRootSig->Finalize(L"GpuCullRootSig");
+
+        s_CullPSO = std::make_unique<ComputePSO>(L"Renderer: Cull Instances CS");
+        s_CullPSO->SetRootSignature(*s_CullRootSig);
+        s_CullPSO->SetComputeShader(g_pCullInstancesCS, sizeof(g_pCullInstancesCS));
+        s_CullPSO->Finalize();
+
+        s_BuildRootSig = std::make_unique<RootSignature>(kNumGpuBuildRootBindings, 0);
+        (*s_BuildRootSig)[kBuildConstantsCBV].InitAsConstantBuffer(0);
+        (*s_BuildRootSig)[kBuildDrawItemsSRV].InitAsBufferSRV(0);
+        (*s_BuildRootSig)[kBuildBinRangesSRV].InitAsBufferSRV(1);
+        (*s_BuildRootSig)[kBuildTemplatesSRV].InitAsBufferSRV(2);
+        (*s_BuildRootSig)[kBuildInstanceCountsSRV].InitAsBufferSRV(3);
+        (*s_BuildRootSig)[kBuildArgsUAV].InitAsBufferUAV(0);
+        (*s_BuildRootSig)[kBuildCommandCountsUAV].InitAsBufferUAV(1);
+        s_BuildRootSig->Finalize(L"GpuBuildRootSig");
+
+        s_BuildPSO = std::make_unique<ComputePSO>(L"Renderer: Build Draw Commands CS");
+        s_BuildPSO->SetRootSignature(*s_BuildRootSig);
+        s_BuildPSO->SetComputeShader(g_pBuildDrawCommandsCS, sizeof(g_pBuildDrawCommandsCS));
+        s_BuildPSO->Finalize();
+
+        s_CommandSignature = std::make_unique<CommandSignature>(4);
+        (*s_CommandSignature)[0].Constant(kGpuVisibleBase, 0, 1);
+        (*s_CommandSignature)[1].VertexBufferView(0);
+        (*s_CommandSignature)[2].IndexBufferView();
+        (*s_CommandSignature)[3].DrawIndexed();
+        s_CommandSignature->Finalize(s_GpuGraphicsRootSig.get());
+    }
+
+    uint32_t PassIndex(RenderPass pass)
+    {
+        return static_cast<uint32_t>(std::find(kIndirectPasses.begin(), kIndirectPasses.end(), pass) - kIndirectPasses.begin());
+    }
+
+    uint32_t ResolvePSO(const MeshPipelineKey& key)
+    {
+        const auto found = s_PipelineIds.find(key);
+        if (found != s_PipelineIds.end())
+            return found->second;
+
+        GraphicsPSO pso(L"GPU mesh");
+        pso.SetRootSignature(*s_GpuGraphicsRootSig);
+        ConfigureMeshState(pso, key);
+
+        if (key.shader == ShaderFamily::DepthOnly)
+        {
+            pso.SetVertexShader(g_pGpuDepthOnlyVS, sizeof(g_pGpuDepthOnlyVS));
+        }
+        else if (key.shader == ShaderFamily::CutoutDepth)
+        {
+            pso.SetVertexShader(g_pGpuCutoutDepthVS, sizeof(g_pGpuCutoutDepthVS));
+            pso.SetPixelShader(g_pGpuCutoutDepthPS, sizeof(g_pGpuCutoutDepthPS));
+        }
+        else
+        {
+            const D3D12_SHADER_BYTECODE vertex[4] = {
+                {g_pGpuDefaultNoTangentNoUV1VS, sizeof(g_pGpuDefaultNoTangentNoUV1VS)},
+                {g_pGpuDefaultNoTangentVS, sizeof(g_pGpuDefaultNoTangentVS)},
+                {g_pGpuDefaultNoUV1VS, sizeof(g_pGpuDefaultNoUV1VS)},
+                {g_pGpuDefaultVS, sizeof(g_pGpuDefaultVS)},
+            };
+            const D3D12_SHADER_BYTECODE pixel[4] = {
+                {g_pGpuDefaultNoTangentNoUV1PS, sizeof(g_pGpuDefaultNoTangentNoUV1PS)},
+                {g_pGpuDefaultNoTangentPS, sizeof(g_pGpuDefaultNoTangentPS)},
+                {g_pGpuDefaultNoUV1PS, sizeof(g_pGpuDefaultNoUV1PS)},
+                {g_pGpuDefaultPS, sizeof(g_pGpuDefaultPS)},
+            };
+            const uint32_t variant = ColorShaderIndex(key.vertexFlags);
+            pso.SetVertexShader(vertex[variant]);
+            pso.SetPixelShader(pixel[variant]);
+        }
+        pso.Finalize();
+        if (pso.GetPipelineStateObject() == nullptr)
+            return kInvalidPipeline;
+        const auto existing = std::find_if(s_Pipelines.begin(), s_Pipelines.end(), [&](const GraphicsPSO& entry)
+        {
+            return entry.GetPipelineStateObject() == pso.GetPipelineStateObject();
+        });
+        const uint32_t id = static_cast<uint32_t>(existing - s_Pipelines.begin());
+        if (existing == s_Pipelines.end())
+            s_Pipelines.push_back(std::move(pso));
+        s_PipelineIds.emplace(key, id);
+        return id;
+    }
+
     struct GroupKey
     {
-        const Model* model = nullptr;
-        uint32_t vbOffset = 0;
-        uint32_t vbSize = 0;
-        uint32_t vbStride = 0;
-        uint32_t vbDepthOffset = 0;
-        uint32_t vbDepthSize = 0;
-        uint32_t ibOffset = 0;
-        uint32_t ibSize = 0;
-        uint32_t ibFormat = 0;
-        uint32_t psoDepth = 0;
-        uint32_t psoOpaque = 0;
-        uint32_t psoShadow = 0;
-        std::vector<Mesh::Draw> draws;
+        uint32_t geometryIndex;
+        std::array<uint32_t, kIndirectPasses.size()> passPSO;
 
-        bool operator==(const GroupKey& other) const
+        bool operator==(const GroupKey& rhs) const
         {
-            if (model != other.model ||
-                vbOffset != other.vbOffset ||
-                vbSize != other.vbSize ||
-                vbStride != other.vbStride ||
-                vbDepthOffset != other.vbDepthOffset ||
-                vbDepthSize != other.vbDepthSize ||
-                ibOffset != other.ibOffset ||
-                ibSize != other.ibSize ||
-                ibFormat != other.ibFormat ||
-                psoDepth != other.psoDepth ||
-                psoOpaque != other.psoOpaque ||
-                psoShadow != other.psoShadow ||
-                draws.size() != other.draws.size())
-            {
-                return false;
-            }
-
-            for (size_t i = 0; i < draws.size(); ++i)
-            {
-                if (draws[i].primCount != other.draws[i].primCount ||
-                    draws[i].startIndex != other.draws[i].startIndex ||
-                    draws[i].baseVertex != other.draws[i].baseVertex)
-                {
-                    return false;
-                }
-            }
-            return true;
+            return geometryIndex == rhs.geometryIndex && passPSO == rhs.passPSO;
         }
     };
 
     struct GroupKeyHash
     {
-        static void HashCombine(size_t& seed, size_t value)
-        {
-            seed ^= value + 0x9e3779b97f4a7c15ull + (seed << 6) + (seed >> 2);
-        }
-
         size_t operator()(const GroupKey& key) const
         {
-            size_t seed = std::hash<const Model*>{}(key.model);
-            HashCombine(seed, key.vbOffset);
-            HashCombine(seed, key.vbSize);
-            HashCombine(seed, key.vbStride);
-            HashCombine(seed, key.vbDepthOffset);
-            HashCombine(seed, key.vbDepthSize);
-            HashCombine(seed, key.ibOffset);
-            HashCombine(seed, key.ibSize);
-            HashCombine(seed, key.ibFormat);
-            HashCombine(seed, key.psoDepth);
-            HashCombine(seed, key.psoOpaque);
-            HashCombine(seed, key.psoShadow);
-            for (const Mesh::Draw& draw : key.draws)
-            {
-                HashCombine(seed, draw.primCount);
-                HashCombine(seed, draw.startIndex);
-                HashCombine(seed, draw.baseVertex);
-            }
+            size_t seed = key.geometryIndex;
+            for (uint32_t pso : key.passPSO)
+                seed ^= size_t(pso) + 0x9e3779b9u + (seed << 6) + (seed >> 2);
             return seed;
         }
     };
 
     struct GroupBuilder
     {
-        const Model* model = nullptr;
-        const Mesh* representative = nullptr;
-        uint32_t passPSO[kPassCount] = {};
+        GroupKey key;
         std::vector<GpuObject> members;
     };
 
@@ -140,68 +281,23 @@ namespace
         IndirectDrawCommand command = {};
     };
 
-    bool IsModelSkinned(const Model& model)
+    bool FitsUint32ByteSize(uint64_t count, uint64_t stride)
     {
-        if (model.m_NumJoints > 0)
-            return true;
-
-        bool hasSkinnedMesh = false;
-        model.ForEachMesh([&](const Mesh& mesh)
-        {
-            if (mesh.numJoints > 0 || (mesh.psoFlags & PSOFlags::kHasSkin) != 0)
-                hasSkinnedMesh = true;
-        });
-        return hasSkinnedMesh;
+        return count <= UINT32_MAX / stride;
     }
 
-    bool FitsUint32ByteSize(uint64_t elementCount, uint64_t elementSize)
-    {
-        if (elementCount == 0)
-            return true;
-        if (elementCount > UINT32_MAX || elementSize > UINT32_MAX)
-            return false;
-        return elementCount <= (static_cast<uint64_t>(UINT32_MAX) / elementSize);
-    }
-
-    IndirectDrawCommand PackIndirectCommandTemplate(
-        uint32_t visibleBase,
-        D3D12_GPU_VIRTUAL_ADDRESS dataBufferVA,
-        const Mesh& mesh,
-        const Mesh::Draw& draw,
-        Renderer::Pass pass)
+    IndirectDrawCommand PackIndirectCommandTemplate(uint32_t visibleBase,
+        const Geometry& geometry, const Mesh::Draw& range, RenderPass pass)
     {
         IndirectDrawCommand cmd = {};
-        cmd.words[IndirectDrawCommand::kWordVisibleBase] = visibleBase;
-
-        D3D12_VERTEX_BUFFER_VIEW vbv = {};
-        if (pass == Renderer::Pass::Opaque)
-        {
-            vbv.BufferLocation = dataBufferVA + mesh.vbOffset;
-            vbv.SizeInBytes = mesh.vbSize;
-            vbv.StrideInBytes = mesh.vbStride;
-        }
-        else
-        {
-            vbv.BufferLocation = dataBufferVA + mesh.vbDepthOffset;
-            vbv.SizeInBytes = mesh.vbDepthSize;
-            vbv.StrideInBytes = mesh.GetDepthVertexStride();
-        }
-
-        D3D12_INDEX_BUFFER_VIEW ibv = {};
-        ibv.BufferLocation = dataBufferVA + mesh.ibOffset;
-        ibv.SizeInBytes = mesh.ibSize;
-        ibv.Format = static_cast<DXGI_FORMAT>(mesh.ibFormat);
-
-        D3D12_DRAW_INDEXED_ARGUMENTS drawArgs = {};
-        drawArgs.IndexCountPerInstance = draw.primCount;
-        drawArgs.InstanceCount = 0u; // Filled per frame by BuildDrawCommandsCS
-        drawArgs.StartIndexLocation = draw.startIndex;
-        drawArgs.BaseVertexLocation = static_cast<INT>(draw.baseVertex);
-        drawArgs.StartInstanceLocation = 0u;
-
-        std::memcpy(&cmd.words[IndirectDrawCommand::kWordVbv], &vbv, sizeof(vbv));
-        std::memcpy(&cmd.words[IndirectDrawCommand::kWordIbv], &ibv, sizeof(ibv));
-        std::memcpy(&cmd.words[IndirectDrawCommand::kWordDrawArgs], &drawArgs, sizeof(drawArgs));
+        cmd.words[INDIRECT_DRAW_VISIBLE_BASE_WORD] = visibleBase;
+        const D3D12_VERTEX_BUFFER_VIEW& vbv = SelectVertexView(geometry, pass);
+        const D3D12_DRAW_INDEXED_ARGUMENTS args = {
+            range.primCount, 0, range.startIndex, static_cast<INT>(range.baseVertex), 0,
+        };
+        std::memcpy(&cmd.words[INDIRECT_DRAW_VERTEX_VIEW_WORD], &vbv, sizeof(vbv));
+        std::memcpy(&cmd.words[INDIRECT_DRAW_INDEX_VIEW_WORD], &geometry.ib, sizeof(geometry.ib));
+        std::memcpy(&cmd.words[INDIRECT_DRAW_ARGUMENTS_WORD], &args, sizeof(args));
         return cmd;
     }
 
@@ -226,69 +322,40 @@ namespace
         DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(dst), v);
     }
 
-    bool ValidateGpuMeshContract(
-        const Model& model,
-        const Mesh& mesh,
-        uint32_t instanceTransformBase,
-        uint32_t totalNodeCount,
-        std::wstring& errorOut)
-    {
-        if (mesh.numDraws == 0)
-        {
-            errorOut = L"Encountered a mesh with zero draw ranges during GPU scene initialization.";
-            return false;
-        }
-        if (mesh.meshCBV >= model.m_NumNodes ||
-            static_cast<uint64_t>(instanceTransformBase) + mesh.meshCBV >= totalNodeCount)
-        {
-            errorOut = L"Mesh transform index out of SceneTransforms range.";
-            return false;
-        }
-        if (mesh.materialCBV >= model.m_GpuMaterials.size())
-        {
-            errorOut = L"Mesh material index out of Model GpuMaterial table range.";
-            return false;
-        }
-        if (static_cast<size_t>(mesh.pso) + 1u >= Renderer::sm_PSOs.size())
-        {
-            errorOut = L"Mesh CPU PSO index is uninitialized or out of range.";
-            return false;
-        }
-        if (model.m_DataBuffer.GetResource() == nullptr)
-        {
-            errorOut = L"Model geometry GPU buffer is missing.";
-            return false;
-        }
-        return true;
-    }
-
     bool BuildPassTemplatesAndBatches(
+        const RenderScene& data,
         const std::vector<GroupBuilder>& groupBuilders,
         const std::vector<InstanceGroup>& groups,
         std::vector<DrawItem>& outDrawItems,
         std::vector<BinRange>& outBinRanges,
         std::vector<IndirectDrawCommand>& outTemplates,
         std::vector<PipelineBatch>& outBatches,
-        Renderer::Pass pass,
+        RenderPass pass,
         std::wstring& unavailableReasonOut)
     {
-        const uint32_t passIdx = static_cast<uint32_t>(pass);
+        const uint32_t passIdx = PassIndex(pass);
         std::vector<TemplateRow> rows;
 
         for (uint32_t g = 0; g < static_cast<uint32_t>(groupBuilders.size()); ++g)
         {
             const GroupBuilder& builder = groupBuilders[g];
-            const Mesh& rep = *builder.representative;
-            const D3D12_GPU_VIRTUAL_ADDRESS dataVA = builder.model->m_DataBuffer.GetGpuVirtualAddress();
-            const uint32_t psoID = builder.passPSO[passIdx];
+            const uint32_t psoID = builder.key.passPSO[passIdx];
+            if (psoID == kInvalidPipeline)
+                continue;
+            const Geometry& geometry = data.geometries[builder.key.geometryIndex];
+            if (!FitsUint32ByteSize(uint64_t(rows.size()) + geometry.drawCount, INDIRECT_DRAW_BYTE_STRIDE))
+            {
+                unavailableReasonOut = L"Pass command template table exceeds 32-bit byte-addressing limits.";
+                return false;
+            }
 
-            for (uint32_t drawIdx = 0; drawIdx < rep.numDraws; ++drawIdx)
+            for (uint32_t drawIdx = 0; drawIdx < geometry.drawCount; ++drawIdx)
             {
                 TemplateRow row;
                 row.psoID = psoID;
                 row.groupID = g;
                 row.drawIndex = drawIdx;
-                row.command = PackIndirectCommandTemplate(groups[g].firstObject, dataVA, rep, rep.draw[drawIdx], pass);
+                row.command = PackIndirectCommandTemplate(groups[g].firstObject, geometry, geometry.draws[drawIdx], pass);
                 rows.push_back(row);
             }
         }
@@ -300,14 +367,7 @@ namespace
             return a.drawIndex < b.drawIndex;
         });
 
-        const uint64_t templateCount = rows.size();
-        if (!FitsUint32ByteSize(templateCount, sizeof(IndirectDrawCommand)) ||
-            !FitsUint32ByteSize(templateCount, sizeof(DrawItem)))
-        {
-            unavailableReasonOut = L"Pass command template table exceeds 32-bit byte-addressing limits.";
-            return false;
-        }
-
+        const uint32_t templateCount = static_cast<uint32_t>(rows.size());
         outDrawItems.resize(static_cast<size_t>(templateCount));
         outTemplates.resize(static_cast<size_t>(templateCount));
 
@@ -333,204 +393,132 @@ namespace
             runStart = runEnd;
         }
 
-        if (!FitsUint32ByteSize(outBinRanges.size(), sizeof(BinRange)))
-        {
-            unavailableReasonOut = L"Pass bin range table exceeds 32-bit byte-addressing limits.";
-            return false;
-        }
-
         return true;
     }
 }
 
-bool GpuDrivenRenderer::Initialize(const Scene& scene, const SceneTransforms& transforms, std::wstring& errorOut)
+bool GpuDrivenRenderer::QuerySupport(std::wstring& reasonOut)
 {
-    Shutdown();
+    reasonOut.clear();
 
-    if (!Renderer::SupportsGpuDrawing(&m_UnavailableReason))
-        return true;
-
-    const uint32_t instanceCount = scene.GetInstanceCount();
-    if (transforms.transformBase.size() != instanceCount)
+    D3D12_FEATURE_DATA_D3D12_OPTIONS options = {};
+    if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &options, sizeof(options))) ||
+        options.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_2)
     {
-        errorOut = L"SceneTransforms layout does not match Scene instance count.";
+        reasonOut = L"Device requires D3D12 Resource Binding Tier 2 or higher for bindless GPU-driven rendering.";
         return false;
     }
 
-    std::unordered_map<const Model*, uint32_t> modelMaterialBase;
-    std::vector<GpuMaterial> materials;
+    D3D12_FEATURE_DATA_D3D12_OPTIONS1 options1 = {};
+    if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS1, &options1, sizeof(options1))) ||
+        !options1.WaveOps)
+    {
+        reasonOut = L"Device does not support HLSL Wave operations required by GPU culling and command building.";
+        return false;
+    }
+
+#if defined(_M_X64)
+    constexpr D3D_SHADER_MODEL kRequiredShaderModel = D3D_SHADER_MODEL_6_2;
+    constexpr const wchar_t* kRequiredShaderModelName = L"6.2";
+#else
+    constexpr D3D_SHADER_MODEL kRequiredShaderModel = D3D_SHADER_MODEL_6_0;
+    constexpr const wchar_t* kRequiredShaderModelName = L"6.0";
+#endif
+    D3D12_FEATURE_DATA_SHADER_MODEL shaderModel = { kRequiredShaderModel };
+    if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shaderModel, sizeof(shaderModel))) ||
+        shaderModel.HighestShaderModel < kRequiredShaderModel)
+    {
+        reasonOut = std::wstring(L"Device does not support required Shader Model ") + kRequiredShaderModelName + L".";
+        return false;
+    }
+
+    return true;
+}
+
+GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
+    const std::vector<uint32_t>& candidates, std::wstring& reason)
+{
+    Shutdown();
+    if (candidates.empty())
+    {
+        reason = L"Scene contains no supported opaque or alpha-test geometry for GPU drawing.";
+        return GpuInitResult::Unavailable;
+    }
+    if (!FitsUint32ByteSize(candidates.size(), sizeof(GpuObject)))
+    {
+        reason = L"Scene GPU object table exceeds 32-bit byte-addressing limits.";
+        return GpuInitResult::Unavailable;
+    }
+
+    InitializeDeviceResources();
+    if (s_CommandSignature->GetSignature() == nullptr ||
+        s_CullPSO->GetPipelineStateObject() == nullptr || s_BuildPSO->GetPipelineStateObject() == nullptr)
+    {
+        reason = L"Could not create GPU indirect command or compute pipelines.";
+        return GpuInitResult::Error;
+    }
+
     std::unordered_map<GroupKey, uint32_t, GroupKeyHash> groupTable;
-    std::vector<GroupBuilder> groupBuilders;
-
-    for (uint32_t instanceIdx = 0; instanceIdx < instanceCount; ++instanceIdx)
+    std::vector<GroupBuilder> builders;
+    for (uint32_t itemIndex : candidates)
     {
-        const ModelInstance& instance = scene.GetInstance(instanceIdx);
-        const Model* model = instance.GetModel();
-        if (model == nullptr || model->m_NumMeshes == 0)
-            continue;
-
-        if (IsModelSkinned(*model))
+        const RenderItem& item = data.items[itemIndex];
+        const Geometry& geometry = data.geometries[item.geometryIndex];
+        const RenderMaterial& material = data.materials[item.materialIndex];
+        GroupKey key{item.geometryIndex, {}};
+        key.passPSO.fill(kInvalidPipeline);
+        for (uint32_t p = 0; p < kPassCount; ++p)
         {
-            model->ForEachMesh([&](const Mesh& mesh)
+            MeshPipelineKey pipeline;
+            if (!SelectPipeline(kIndirectPasses[p], true, geometry, material, pipeline))
+                continue;
+            key.passPSO[p] = ResolvePSO(pipeline);
+            if (key.passPSO[p] == kInvalidPipeline)
             {
-                m_CpuSubset.push_back({ instanceIdx, &mesh });
-            });
-            continue;
+                reason = L"Could not create an indirect pipeline for render item " + std::to_wstring(itemIndex) + L".";
+                return GpuInitResult::Error;
+            }
         }
-
-        const uint32_t instanceTransformBase = transforms.transformBase[instanceIdx];
-        bool contractFailed = false;
-
-        model->ForEachMesh([&](const Mesh& mesh)
-        {
-            if (contractFailed)
-                return;
-
-            if ((mesh.psoFlags & PSOFlags::kAlphaBlend) != 0)
-            {
-                m_CpuSubset.push_back({ instanceIdx, &mesh });
-                return;
-            }
-
-            if (!ValidateGpuMeshContract(*model, mesh, instanceTransformBase, transforms.totalNodeCount, errorOut))
-            {
-                contractFailed = true;
-                return;
-            }
-
-            uint32_t matBase = 0;
-            auto matIt = modelMaterialBase.find(model);
-            if (matIt == modelMaterialBase.end())
-            {
-                matBase = static_cast<uint32_t>(materials.size());
-                modelMaterialBase.emplace(model, matBase);
-                materials.insert(materials.end(), model->m_GpuMaterials.begin(), model->m_GpuMaterials.end());
-            }
-            else
-            {
-                matBase = matIt->second;
-            }
-
-            const uint32_t psoDepth = Renderer::ResolveGpuPSO(Renderer::Pass::Depth, mesh);
-            const uint32_t psoOpaque = Renderer::ResolveGpuPSO(Renderer::Pass::Opaque, mesh);
-            const uint32_t psoShadow = Renderer::ResolveGpuPSO(Renderer::Pass::Shadow, mesh);
-
-            GroupKey key;
-            key.model = model;
-            key.vbOffset = mesh.vbOffset;
-            key.vbSize = mesh.vbSize;
-            key.vbStride = mesh.vbStride;
-            key.vbDepthOffset = mesh.vbDepthOffset;
-            key.vbDepthSize = mesh.vbDepthSize;
-            key.ibOffset = mesh.ibOffset;
-            key.ibSize = mesh.ibSize;
-            key.ibFormat = mesh.ibFormat;
-            key.psoDepth = psoDepth;
-            key.psoOpaque = psoOpaque;
-            key.psoShadow = psoShadow;
-            key.draws.assign(mesh.draw, mesh.draw + mesh.numDraws);
-
-            uint32_t groupID = 0;
-            auto groupIt = groupTable.find(key);
-            if (groupIt == groupTable.end())
-            {
-                groupID = static_cast<uint32_t>(groupBuilders.size());
-                groupTable.emplace(std::move(key), groupID);
-
-                GroupBuilder builder;
-                builder.model = model;
-                builder.representative = &mesh;
-                builder.passPSO[static_cast<uint32_t>(Renderer::Pass::Depth)] = psoDepth;
-                builder.passPSO[static_cast<uint32_t>(Renderer::Pass::Opaque)] = psoOpaque;
-                builder.passPSO[static_cast<uint32_t>(Renderer::Pass::Shadow)] = psoShadow;
-                groupBuilders.push_back(std::move(builder));
-            }
-            else
-            {
-                groupID = groupIt->second;
-            }
-
-            GpuObject obj = {};
-            std::memcpy(obj.localSphere, mesh.bounds, sizeof(obj.localSphere));
-            obj.transformIndex = instanceTransformBase + mesh.meshCBV;
-            obj.materialIndex = matBase + mesh.materialCBV;
-            obj.groupID = groupID;
-            obj.reserved = 0u;
-            groupBuilders[groupID].members.push_back(obj);
-        });
-
-        if (contractFailed)
-        {
-            Shutdown();
-            return false;
-        }
-    }
-
-    if (groupBuilders.empty())
-    {
-        m_CpuSubset.clear();
-        m_UnavailableReason = L"Scene contains no supported opaque or alpha-test geometry for GPU drawing.";
-        return true;
-    }
-
-    uint64_t totalObjects = 0;
-    for (const GroupBuilder& builder : groupBuilders)
-        totalObjects += builder.members.size();
-
-    if (!FitsUint32ByteSize(totalObjects, sizeof(GpuObject)) ||
-        !FitsUint32ByteSize(groupBuilders.size(), sizeof(InstanceGroup)) ||
-        !FitsUint32ByteSize(materials.size(), sizeof(GpuMaterial)) ||
-        !FitsUint32ByteSize(transforms.totalNodeCount, sizeof(MeshConstants)))
-    {
-        Shutdown();
-        m_UnavailableReason = L"Scene GPU-driven tables exceed 32-bit byte-addressing limits.";
-        return true;
+        const auto result = groupTable.emplace(key, static_cast<uint32_t>(builders.size()));
+        if (result.second)
+            builders.push_back({key, {}});
+        const uint32_t groupID = result.first->second;
+        GpuObject object = {};
+        StoreVector4(object.localSphere, static_cast<Vector4>(geometry.localBounds));
+        object.transformIndex = item.transformIndex;
+        object.materialIndex = item.materialIndex;
+        object.groupID = groupID;
+        builders[groupID].members.push_back(object);
     }
 
     std::vector<GpuObject> objects;
     std::vector<InstanceGroup> groups;
-    objects.reserve(static_cast<size_t>(totalObjects));
-    groups.reserve(groupBuilders.size());
-
-    for (const GroupBuilder& builder : groupBuilders)
+    objects.reserve(candidates.size());
+    groups.reserve(builders.size());
+    for (const GroupBuilder& builder : builders)
     {
-        InstanceGroup group = {};
-        group.firstObject = static_cast<uint32_t>(objects.size());
-        group.objectCount = static_cast<uint32_t>(builder.members.size());
-        groups.push_back(group);
+        groups.push_back({static_cast<uint32_t>(objects.size()), static_cast<uint32_t>(builder.members.size())});
         objects.insert(objects.end(), builder.members.begin(), builder.members.end());
     }
 
     PassBuildData passData[kPassCount];
     for (uint32_t p = 0; p < kPassCount; ++p)
     {
-        std::wstring reason;
-        if (!BuildPassTemplatesAndBatches(
-                groupBuilders,
-                groups,
-                passData[p].drawItems,
-                passData[p].binRanges,
-                passData[p].templates,
-                passData[p].batches,
-                static_cast<Renderer::Pass>(p),
-                reason))
-        {
-            Shutdown();
-            m_UnavailableReason = std::move(reason);
-            return true;
-        }
+        auto& pass = passData[p];
+        if (!BuildPassTemplatesAndBatches(data, builders, groups, pass.drawItems, pass.binRanges,
+            pass.templates, pass.batches, kIndirectPasses[p], reason))
+            return GpuInitResult::Unavailable;
     }
 
-    CreateGpuResources(objects, groups, materials, passData);
+    CreateGpuResources(objects, groups, passData);
     m_Available = true;
-    m_UnavailableReason.clear();
-    return true;
+    reason.clear();
+    return GpuInitResult::Ready;
 }
 
 void GpuDrivenRenderer::CreateGpuResources(
     const std::vector<GpuObject>& objects,
     const std::vector<InstanceGroup>& groups,
-    const std::vector<GpuMaterial>& materials,
     PassBuildData passData[kPassCount])
 {
     m_ObjectCount = static_cast<uint32_t>(objects.size());
@@ -538,9 +526,6 @@ void GpuDrivenRenderer::CreateGpuResources(
 
     CreateStaticBuffer(m_ObjectsBuffer, L"GPU Objects", m_ObjectCount, sizeof(GpuObject), objects.data());
     CreateStaticBuffer(m_GroupsBuffer, L"GPU Groups", m_GroupCount, sizeof(InstanceGroup), groups.data());
-    CreateStaticBuffer(m_MaterialsBuffer, L"GPU Materials",
-        static_cast<uint32_t>(materials.size()), sizeof(GpuMaterial), materials.data());
-
     const wchar_t* viewNames[kViewCount] = { L"Main", L"Shadow" };
     for (uint32_t v = 0; v < kViewCount; ++v)
     {
@@ -570,19 +555,10 @@ void GpuDrivenRenderer::CreateGpuResources(
         }
     }
 
-    m_CommandSignature = std::make_unique<CommandSignature>(4);
-    (*m_CommandSignature)[0].Constant(Renderer::kGpuVisibleBase, 0, 1);
-    (*m_CommandSignature)[1].VertexBufferView(0);
-    (*m_CommandSignature)[2].IndexBufferView();
-    (*m_CommandSignature)[3].DrawIndexed();
-    m_CommandSignature->Finalize(&Renderer::GetGpuGraphicsRoot());
 }
 
 void GpuDrivenRenderer::Shutdown()
 {
-    m_CommandSignature.reset();
-    m_CpuSubset.clear();
-
     for (uint32_t p = 0; p < kPassCount; ++p)
         m_Passes[p].Destroy();
 
@@ -591,66 +567,22 @@ void GpuDrivenRenderer::Shutdown()
 
     m_ObjectsBuffer.Destroy();
     m_GroupsBuffer.Destroy();
-    m_MaterialsBuffer.Destroy();
 
     m_ObjectCount = 0;
     m_GroupCount = 0;
     m_Available = false;
-    m_UnavailableReason.clear();
 }
 
-DrawingMode GpuDrivenRenderer::ResolveMode(DrawingMode requested, bool separateZPass, std::wstring* reasonOut) const
+void GpuDrivenRenderer::ShutdownDeviceResources()
 {
-    if (reasonOut != nullptr)
-        reasonOut->clear();
-
-    if (requested == DrawingMode::CPU)
-        return DrawingMode::CPU;
-
-    if (!m_Available)
-    {
-        if (reasonOut != nullptr)
-            *reasonOut = m_UnavailableReason.empty() ? L"GPU-driven renderer is not initialized." : m_UnavailableReason;
-        return DrawingMode::CPU;
-    }
-
-    if (!separateZPass)
-    {
-        if (reasonOut != nullptr)
-            *reasonOut = L"Renderer/Separate Z Pass is disabled.";
-        return DrawingMode::CPU;
-    }
-
-    return requested;
-}
-
-void GpuDrivenRenderer::SubmitCpuSubset(
-    Renderer::MeshSorter& sorter,
-    const Scene& scene,
-    const SceneTransforms& transforms,
-    bool shadow) const
-{
-    if (m_CpuSubset.empty() || transforms.totalNodeCount == 0)
-        return;
-
-    for (const CpuSubsetEntry& entry : m_CpuSubset)
-    {
-        if (shadow && (entry.mesh->psoFlags & PSOFlags::kAlphaBlend) != 0)
-            continue;
-
-        const ModelInstance& instance = scene.GetInstance(entry.instanceIndex);
-        const Model* model = instance.GetModel();
-        if (model == nullptr)
-            continue;
-
-        Renderer::SubmitMesh(
-            sorter,
-            *model,
-            *entry.mesh,
-            transforms.GetInstanceGpuAddress(entry.instanceIndex),
-            instance.GetNodeWorldTransforms(),
-            instance.GetSkeleton());
-    }
+    s_Pipelines.clear();
+    s_PipelineIds.clear();
+    s_CommandSignature.reset();
+    s_BuildPSO.reset();
+    s_CullPSO.reset();
+    s_BuildRootSig.reset();
+    s_CullRootSig.reset();
+    s_GpuGraphicsRootSig.reset();
 }
 
 void GpuDrivenRenderer::DispatchCull(
@@ -671,14 +603,14 @@ void GpuDrivenRenderer::DispatchCull(
     gfxContext.FlushResourceBarriers();
 
     ComputeContext& compute = gfxContext.GetComputeContext();
-    const ComputePSO& cullPSO = Renderer::GetCullPSO();
+    const ComputePSO& cullPSO = *s_CullPSO;
     compute.SetRootSignature(cullPSO.GetRootSignature());
     compute.SetPipelineState(cullPSO);
-    compute.SetBufferSRV(Renderer::kCullObjectsSRV, m_ObjectsBuffer);
-    compute.SetBufferSRV(Renderer::kCullGroupsSRV, m_GroupsBuffer);
-    compute.SetBufferSRV(Renderer::kCullTransformsSRV, transforms.gpuBuffer);
-    compute.SetBufferUAV(Renderer::kCullVisibleIDsUAV, view.visibleIDs);
-    compute.SetBufferUAV(Renderer::kCullInstanceCountsUAV, view.instanceCounts);
+    compute.SetBufferSRV(kCullObjectsSRV, m_ObjectsBuffer);
+    compute.SetBufferSRV(kCullGroupsSRV, m_GroupsBuffer);
+    compute.SetBufferSRV(kCullTransformsSRV, transforms.buffer);
+    compute.SetBufferUAV(kCullVisibleIDsUAV, view.visibleIDs);
+    compute.SetBufferUAV(kCullInstanceCountsUAV, view.instanceCounts);
 
     CullConstants constants = {};
     constants.objectCount = m_ObjectCount;
@@ -714,7 +646,7 @@ void GpuDrivenRenderer::DispatchCull(
         constants.dispatchBase = base;
         const uint32_t count = std::min(m_ObjectCount - base, kMaxItemsPerDispatch);
         const uint32_t groupCount = (count + kThreadsPerGroup - 1u) / kThreadsPerGroup;
-        compute.SetDynamicConstantBufferView(Renderer::kCullConstantsCBV, sizeof(constants), &constants);
+        compute.SetDynamicConstantBufferView(kCullConstantsCBV, sizeof(constants), &constants);
         compute.Dispatch(groupCount, 1, 1);
     }
 
@@ -723,9 +655,9 @@ void GpuDrivenRenderer::DispatchCull(
     gfxContext.FlushResourceBarriers();
 }
 
-void GpuDrivenRenderer::DispatchBuild(GraphicsContext& gfxContext, Renderer::Pass passId, View viewIndex)
+void GpuDrivenRenderer::DispatchBuild(GraphicsContext& gfxContext, RenderPass passId, View viewIndex)
 {
-    PassBuffers& pass = m_Passes[static_cast<uint32_t>(passId)];
+    PassBuffers& pass = m_Passes[PassIndex(passId)];
     if (!m_Available || pass.templateCount == 0 || pass.batches.empty())
         return;
 
@@ -737,15 +669,15 @@ void GpuDrivenRenderer::DispatchBuild(GraphicsContext& gfxContext, Renderer::Pas
     gfxContext.FlushResourceBarriers();
 
     ComputeContext& compute = gfxContext.GetComputeContext();
-    const ComputePSO& buildPSO = Renderer::GetBuildPSO();
+    const ComputePSO& buildPSO = *s_BuildPSO;
     compute.SetRootSignature(buildPSO.GetRootSignature());
     compute.SetPipelineState(buildPSO);
-    compute.SetBufferSRV(Renderer::kBuildDrawItemsSRV, pass.drawItemsBuffer);
-    compute.SetBufferSRV(Renderer::kBuildBinRangesSRV, pass.binRangesBuffer);
-    compute.SetBufferSRV(Renderer::kBuildTemplatesSRV, pass.templatesBuffer);
-    compute.SetBufferSRV(Renderer::kBuildInstanceCountsSRV, view.instanceCounts);
-    compute.SetBufferUAV(Renderer::kBuildArgsUAV, pass.argsBuffer);
-    compute.SetBufferUAV(Renderer::kBuildCommandCountsUAV, pass.commandCountsBuffer);
+    compute.SetBufferSRV(kBuildDrawItemsSRV, pass.drawItemsBuffer);
+    compute.SetBufferSRV(kBuildBinRangesSRV, pass.binRangesBuffer);
+    compute.SetBufferSRV(kBuildTemplatesSRV, pass.templatesBuffer);
+    compute.SetBufferSRV(kBuildInstanceCountsSRV, view.instanceCounts);
+    compute.SetBufferUAV(kBuildArgsUAV, pass.argsBuffer);
+    compute.SetBufferUAV(kBuildCommandCountsUAV, pass.commandCountsBuffer);
 
     BuildConstants constants = {};
     constants.templateCount = pass.templateCount;
@@ -761,7 +693,7 @@ void GpuDrivenRenderer::DispatchBuild(GraphicsContext& gfxContext, Renderer::Pas
         constants.dispatchBase = base;
         const uint32_t count = std::min(pass.templateCount - base, kMaxItemsPerDispatch);
         const uint32_t groupCount = (count + kThreadsPerGroup - 1u) / kThreadsPerGroup;
-        compute.SetDynamicConstantBufferView(Renderer::kBuildConstantsCBV, sizeof(constants), &constants);
+        compute.SetDynamicConstantBufferView(kBuildConstantsCBV, sizeof(constants), &constants);
         compute.Dispatch(groupCount, 1, 1);
     }
 
@@ -770,98 +702,56 @@ void GpuDrivenRenderer::DispatchBuild(GraphicsContext& gfxContext, Renderer::Pas
     gfxContext.FlushResourceBarriers();
 }
 
-void GpuDrivenRenderer::PrepareMain(
-    GraphicsContext& gfxContext,
-    const BaseCamera& camera,
-    const SceneTransforms& transforms,
-    DrawingMode mode,
-    bool needColor)
+void GpuDrivenRenderer::Prepare(GraphicsContext& context, const RenderScene& data,
+    const RenderView& view, const FrameOptions& options)
 {
-    if (!m_Available || mode == DrawingMode::CPU)
-        return;
-
-    const bool forceAll = (mode == DrawingMode::IndirectAll);
-
+    const bool shadow = view.id == ViewId::Shadow;
+    const View viewIndex = shadow ? kViewShadow : kViewMain;
     {
-        ScopedTimer _prof(L"GPU Cull Main", gfxContext);
-        DispatchCull(gfxContext, kViewMain, camera, transforms, forceAll);
+        ScopedTimer _prof(shadow ? L"GPU Cull Shadow" : L"GPU Cull Main", context);
+        DispatchCull(context, viewIndex, view.camera, data.transforms, options.mode == DrawingMode::IndirectAll);
     }
+
+    for (uint32_t p = 0; p < kPassCount; ++p)
     {
-        ScopedTimer _prof(L"GPU Build Depth", gfxContext);
-        DispatchBuild(gfxContext, Renderer::Pass::Depth, kViewMain);
-    }
-    if (needColor)
-    {
-        ScopedTimer _prof(L"GPU Build Opaque", gfxContext);
-        DispatchBuild(gfxContext, Renderer::Pass::Opaque, kViewMain);
+        const RenderPass pass = kIndirectPasses[p];
+        if (GetViewForPass(pass) != viewIndex || (pass == RenderPass::Opaque && !options.needColor) ||
+            m_Passes[p].templateCount == 0)
+            continue;
+        const wchar_t* timers[] = {L"GPU Build Depth", L"GPU Build Opaque", L"GPU Build Shadow"};
+        ScopedTimer _prof(timers[p], context);
+        DispatchBuild(context, pass, viewIndex);
     }
 }
 
-void GpuDrivenRenderer::PrepareShadow(
-    GraphicsContext& gfxContext,
-    const BaseCamera& shadowCamera,
-    const SceneTransforms& transforms,
-    DrawingMode mode)
+void GpuDrivenRenderer::Draw(GraphicsContext& context, const RenderScene& data,
+    const RenderView& view, RenderPass passId)
 {
-    if (!m_Available || mode == DrawingMode::CPU)
+    PassBuffers& pass = m_Passes[PassIndex(passId)];
+    if (pass.batches.empty())
         return;
 
-    const bool forceAll = (mode == DrawingMode::IndirectAll);
+    const ViewBuffers& buffers = m_Views[GetViewForPass(passId)];
+    context.SetRootSignature(*s_GpuGraphicsRootSig);
+    Renderer::BindSceneHeaps(context);
+    context.SetDescriptorTable(kGpuTexturesTable, Renderer::TextureHandle(Renderer::kCommonTextureCount));
+    context.SetDescriptorTable(kGpuSamplersTable, Renderer::SamplerHandle(0));
+    context.SetDescriptorTable(kGpuCommonSRVsTable, Renderer::TextureHandle(0));
+    context.SetDynamicConstantBufferView(kGpuGlobalCBV, sizeof(view.globals), &view.globals);
+    context.SetBufferSRV(kGpuObjectsSRV, m_ObjectsBuffer);
+    context.SetBufferSRV(kGpuTransformsSRV, data.transforms.buffer);
+    context.SetBufferSRV(kGpuVisibleIDsSRV, buffers.visibleIDs);
+    context.SetBufferSRV(kGpuMaterialsSRV, data.materialBuffer);
+    context.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    context.SetVertexBuffer(1, D3D12_VERTEX_BUFFER_VIEW{});
 
+    for (uint32_t i = 0; i < pass.batches.size(); ++i)
     {
-        ScopedTimer _prof(L"GPU Cull Shadow", gfxContext);
-        DispatchCull(gfxContext, kViewShadow, shadowCamera, transforms, forceAll);
-    }
-    {
-        ScopedTimer _prof(L"GPU Build Shadow", gfxContext);
-        DispatchBuild(gfxContext, Renderer::Pass::Shadow, kViewShadow);
-    }
-}
-
-void GpuDrivenRenderer::Draw(
-    GraphicsContext& gfxContext,
-    Renderer::Pass passId,
-    const BaseCamera& camera,
-    const SceneTransforms& transforms,
-    const GlobalConstants& globals)
-{
-    PassBuffers& pass = m_Passes[static_cast<uint32_t>(passId)];
-    if (!m_Available || pass.batches.empty())
-        return;
-
-    const ViewBuffers& view = m_Views[GetViewForPass(passId)];
-
-    Renderer::UpdateGlobalDescriptors();
-
-    gfxContext.SetRootSignature(Renderer::GetGpuGraphicsRoot());
-    gfxContext.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-
-    // Clear IA slot 1 explicitly so meshes without UV0 cannot inherit stale vertex data.
-    const D3D12_VERTEX_BUFFER_VIEW nullVB = {};
-    gfxContext.SetVertexBuffer(1, nullVB);
-
-    Renderer::BindGpuGraphicsDescriptorTables(gfxContext);
-
-    GlobalConstants viewGlobals = globals;
-    Renderer::FillViewConstants(viewGlobals, camera);
-    gfxContext.SetDynamicConstantBufferView(Renderer::kGpuGlobalCBV, sizeof(GlobalConstants), &viewGlobals);
-
-    gfxContext.SetBufferSRV(Renderer::kGpuObjectsSRV, m_ObjectsBuffer);
-    gfxContext.SetBufferSRV(Renderer::kGpuTransformsSRV, transforms.gpuBuffer);
-    gfxContext.SetBufferSRV(Renderer::kGpuVisibleIDsSRV, view.visibleIDs);
-    gfxContext.SetBufferSRV(Renderer::kGpuMaterialsSRV, m_MaterialsBuffer);
-
-    for (uint32_t b = 0; b < static_cast<uint32_t>(pass.batches.size()); ++b)
-    {
-        const PipelineBatch& bin = pass.batches[b];
-        gfxContext.SetPipelineState(Renderer::GetGpuPSO(bin.psoID));
-        gfxContext.ExecuteIndirect(
-            *m_CommandSignature,
-            pass.argsBuffer,
-            static_cast<uint64_t>(sizeof(IndirectDrawCommand)) * bin.firstCommand,
-            bin.capacity,
-            &pass.commandCountsBuffer,
-            static_cast<uint64_t>(sizeof(uint32_t)) * b);
+        const PipelineBatch& batch = pass.batches[i];
+        context.SetPipelineState(s_Pipelines[batch.psoID]);
+        context.ExecuteIndirect(*s_CommandSignature, pass.argsBuffer,
+            uint64_t(batch.firstCommand) * INDIRECT_DRAW_BYTE_STRIDE, batch.capacity,
+            &pass.commandCountsBuffer, uint64_t(i) * sizeof(uint32_t));
     }
 }
 

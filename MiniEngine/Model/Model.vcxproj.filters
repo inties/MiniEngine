@@ -4,13 +4,7 @@
     <ClCompile Include="ModelH3D.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="..\Rendering\Renderer.cpp">
-      <Filter>Rendering</Filter>
-    </ClCompile>
     <ClCompile Include="TextureConvert.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
-    <ClCompile Include="ParticleEffects.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
     <ClCompile Include="MeshConvert.cpp">
@@ -34,9 +28,6 @@
     <ClCompile Include="BuildH3D.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
-    <ClCompile Include="LightManager.cpp">
-      <Filter>Source Files</Filter>
-    </ClCompile>
     <ClCompile Include="Animation.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -45,33 +36,18 @@
     <Filter Include="Source Files">
       <UniqueIdentifier>{3e74f37f-1e1e-47ed-9c44-213389384278}</UniqueIdentifier>
     </Filter>
-    <Filter Include="Shaders">
-      <UniqueIdentifier>{9169b7c9-f1a7-41d4-9098-58de36da850c}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Rendering">
-      <UniqueIdentifier>{9169b7c9-f1a7-41d4-9098-58de36da850d}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="Rendering\Shaders">
-      <UniqueIdentifier>{9169b7c9-f1a7-41d4-9098-58de36da850e}</UniqueIdentifier>
-    </Filter>
   </ItemGroup>
   <ItemGroup>
-    <ClInclude Include="..\Rendering\Renderer.h">
-      <Filter>Rendering</Filter>
-    </ClInclude>
     <ClInclude Include="TextureConvert.h">
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="json.hpp">
       <Filter>Source Files</Filter>
     </ClInclude>
-    <ClInclude Include="ParticleEffects.h">
+    <ClInclude Include="Material.h">
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="MeshConvert.h">
-      <Filter>Source Files</Filter>
-    </ClInclude>
-    <ClInclude Include="ConstantBuffers.h">
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="glTF.h">
@@ -89,139 +65,11 @@
     <ClInclude Include="ModelLoader.h">
       <Filter>Source Files</Filter>
     </ClInclude>
-    <ClInclude Include="LightManager.h">
-      <Filter>Source Files</Filter>
-    </ClInclude>
     <ClInclude Include="Animation.h">
       <Filter>Source Files</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\Rendering\Shaders\Common.hlsli">
-      <Filter>Rendering\Shaders</Filter>
-    </None>
-    <None Include="..\Rendering\Shaders\GpuScene.hlsli">
-      <Filter>Rendering\Shaders</Filter>
-    </None>
-    <None Include="Shaders\FillLightGridCS.hlsli">
-      <Filter>Shaders</Filter>
-    </None>
-    <None Include="Shaders\LightGrid.hlsli">
-      <Filter>Shaders</Filter>
-    </None>
-    <None Include="Shaders\Lighting.hlsli">
-      <Filter>Shaders</Filter>
-    </None>
     <None Include="packages.config" />
-  </ItemGroup>
-  <ItemGroup>
-    <FxCompile Include="..\Rendering\Shaders\BuildDrawCommandsCS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CullInstancesCS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\SkyboxPS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\SkyboxVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Shaders\FillLightGridCS_8.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Shaders\FillLightGridCS_16.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Shaders\FillLightGridCS_24.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="Shaders\FillLightGridCS_32.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CutoutDepthVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DepthOnlyVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CutoutDepthPS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1PS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1VS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentPS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1PS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1VS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultPS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CutoutDepthSkinVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultSkinVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DepthOnlySkinVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1SkinVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentSkinVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1SkinVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthPS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1PS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1VS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentPS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1PS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1VS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultPS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDepthOnlyVS.hlsl">
-      <Filter>Rendering\Shaders</Filter>
-    </FxCompile>
   </ItemGroup>
 </Project>

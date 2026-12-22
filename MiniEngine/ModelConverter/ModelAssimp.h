@@ -34,6 +34,7 @@ public:
     void PrintModelStats();
 
 private:
+    std::wstring m_SourceDirectory;
 
 	bool LoadAssimp(const std::string& filename);
 

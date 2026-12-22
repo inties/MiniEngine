@@ -12,91 +12,17 @@
 //              Justin Saunders (ATG)
 
 #include "Common.hlsli"
-
-#ifdef GPU_DRIVEN
-#include "GpuScene.hlsli"
-
-StructuredBuffer<GpuMaterial> Materials     : register(t3, space2);
-Texture2D<float4> Textures[]                : register(t0, space1);
-SamplerState Samplers[]                     : register(s0, space1);
-#else
-Texture2D<float4> baseColorTexture          : register(t0);
-Texture2D<float3> metallicRoughnessTexture  : register(t1);
-Texture2D<float1> occlusionTexture          : register(t2);
-Texture2D<float3> emissiveTexture           : register(t3);
-Texture2D<float3> normalTexture             : register(t4);
-
-SamplerState baseColorSampler               : register(s0);
-SamplerState metallicRoughnessSampler       : register(s1);
-SamplerState occlusionSampler               : register(s2);
-SamplerState emissiveSampler                : register(s3);
-SamplerState normalSampler                  : register(s4);
-#endif
+#include "ModelShaderInterface.hlsli"
+#include "MaterialEvaluation.hlsli"
 
 TextureCube<float3> radianceIBLTexture      : register(t10);
 TextureCube<float3> irradianceIBLTexture    : register(t11);
 Texture2D<float> texSSAO			        : register(t12);
 Texture2D<float> texSunShadow			    : register(t13);
 
-#ifndef GPU_DRIVEN
-cbuffer MaterialConstants : register(b0)
-{
-    float4 baseColorFactor;
-    float3 emissiveFactor;
-    float normalTextureScale;
-    float2 metallicRoughnessFactor;
-    uint flags;
-}
-#endif
-
-cbuffer GlobalConstants : register(b1)
-{
-    float4x4 ViewProj;
-    float4x4 SunShadowMatrix;
-    float3 ViewerPos;
-    float3 SunDirection;
-    float3 SunIntensity;
-    float _pad;
-    float IBLRange;
-    float IBLBias;
-}
-
-struct VSOutput
-{
-    float4 position : SV_POSITION;
-    float3 normal : NORMAL;
-#ifndef NO_TANGENT_FRAME
-    float4 tangent : TANGENT;
-#endif
-    float2 uv0 : TEXCOORD0;
-#ifndef NO_SECOND_UV
-    float2 uv1 : TEXCOORD1;
-#endif
-    float3 worldPos : TEXCOORD2;
-    float3 sunShadowCoord : TEXCOORD3;
-#ifdef GPU_DRIVEN
-    nointerpolation uint materialID : TEXCOORD4;
-#endif
-};
-
 // Numeric constants
 static const float PI = 3.14159265;
 static const float3 kDielectricSpecular = float3(0.04, 0.04, 0.04);
-
-// Flag helpers
-static const uint BASECOLOR = 0;
-static const uint METALLICROUGHNESS = 1;
-static const uint OCCLUSION = 2;
-static const uint EMISSIVE = 3;
-static const uint NORMAL = 4;
-#ifdef NO_SECOND_UV
-#define UVSET_FLAGS( matFlags, offset ) vsOutput.uv0
-#else
-#define UVSET_FLAGS( matFlags, offset ) lerp(vsOutput.uv0, vsOutput.uv1, ((matFlags) >> (offset)) & 1)
-#endif
-#ifndef GPU_DRIVEN
-#define UVSET( offset ) UVSET_FLAGS(flags, offset)
-#endif
 
 struct SurfaceProperties
 {
@@ -232,83 +158,31 @@ float3 Specular_IBL(SurfaceProperties Surface)
     return specular * radianceIBLTexture.SampleLevel(cubeMapSampler, reflect(-Surface.V, Surface.N), lod);
 }
 
-#ifdef GPU_DRIVEN
-float4 SampleMaterialTexture(GpuMaterial mat, uint slot, float2 uv)
+float4 main(ColorVaryings vsOutput) : SV_Target0
 {
-    return Textures[NonUniformResourceIndex(mat.textureBase + slot)].Sample(
-        Samplers[NonUniformResourceIndex(mat.samplerBase + slot)], uv);
-}
-
-float3 ComputeNormal(VSOutput vsOutput, GpuMaterial mat)
-#else
-float3 ComputeNormal(VSOutput vsOutput)
+    const GpuMaterial material = LoadMaterial(vsOutput.materialID);
+    float2 uv1 = vsOutput.uv0;
+#ifndef NO_SECOND_UV
+    uv1 = vsOutput.uv1;
 #endif
-{
-    float3 normal = normalize(vsOutput.normal);
-
-#ifdef NO_TANGENT_FRAME
-    return normal;
-#else
-    // Construct tangent frame
-    float3 tangent = normalize(vsOutput.tangent.xyz);
-    float3 bitangent = normalize(cross(normal, tangent)) * vsOutput.tangent.w;
-    float3x3 tangentFrame = float3x3(tangent, bitangent, normal);
-
-    // Read normal map and convert to SNORM (TODO:  convert all normal maps to R8G8B8A8_SNORM?)
-#ifdef GPU_DRIVEN
-    normal = SampleMaterialTexture(mat, NORMAL, UVSET_FLAGS(mat.flags, NORMAL)).rgb * 2.0 - 1.0;
-
-    // glTF spec says to normalize N before and after scaling, but that's excessive
-    normal = normalize(normal * float3(mat.normalTextureScale, mat.normalTextureScale, 1));
-#else
-    normal = normalTexture.Sample(normalSampler, UVSET(NORMAL)) * 2.0 - 1.0;
-
-    // glTF spec says to normalize N before and after scaling, but that's excessive
-    normal = normalize(normal * float3(normalTextureScale, normalTextureScale, 1));
+    float4 tangent = 0;
+#ifndef NO_TANGENT_FRAME
+    tangent = vsOutput.tangent;
 #endif
-
-    // Multiply by transpose (reverse order)
-    return mul(normal, tangentFrame);
-#endif
-}
-
-#ifdef GPU_DRIVEN
-[RootSignature(GpuDriven_RootSig)]
-#else
-[RootSignature(Renderer_RootSig)]
-#endif
-float4 main(VSOutput vsOutput) : SV_Target0
-{
-    // Load and modulate textures
-#ifdef GPU_DRIVEN
-    GpuMaterial mat = Materials[vsOutput.materialID];
-    float4 baseColor = mat.baseColorFactor * SampleMaterialTexture(mat, BASECOLOR, UVSET_FLAGS(mat.flags, BASECOLOR));
-    float2 metallicRoughness = mat.metallicRoughnessFactor *
-        SampleMaterialTexture(mat, METALLICROUGHNESS, UVSET_FLAGS(mat.flags, METALLICROUGHNESS)).bg;
-    float occlusion = SampleMaterialTexture(mat, OCCLUSION, UVSET_FLAGS(mat.flags, OCCLUSION)).r;
-    float3 emissive = mat.emissiveFactor * SampleMaterialTexture(mat, EMISSIVE, UVSET_FLAGS(mat.flags, EMISSIVE)).rgb;
-    float3 normal = ComputeNormal(vsOutput, mat);
-#else
-    float4 baseColor = baseColorFactor * baseColorTexture.Sample(baseColorSampler, UVSET(BASECOLOR));
-    float2 metallicRoughness = metallicRoughnessFactor * 
-        metallicRoughnessTexture.Sample(metallicRoughnessSampler, UVSET(METALLICROUGHNESS)).bg;
-    float occlusion = occlusionTexture.Sample(occlusionSampler, UVSET(OCCLUSION));
-    float3 emissive = emissiveFactor * emissiveTexture.Sample(emissiveSampler, UVSET(EMISSIVE));
-    float3 normal = ComputeNormal(vsOutput);
-#endif
+    const MaterialSample surfaceSample = EvaluateMaterial(material, vsOutput.uv0, uv1, vsOutput.normal, tangent);
 
     SurfaceProperties Surface;
-    Surface.N = normal;
+    Surface.N = surfaceSample.normal;
     Surface.V = normalize(ViewerPos - vsOutput.worldPos);
     Surface.NdotV = saturate(dot(Surface.N, Surface.V));
-    Surface.c_diff = baseColor.rgb * (1 - kDielectricSpecular) * (1 - metallicRoughness.x) * occlusion;
-    Surface.c_spec = lerp(kDielectricSpecular, baseColor.rgb, metallicRoughness.x) * occlusion;
-    Surface.roughness = metallicRoughness.y;
-    Surface.alpha = metallicRoughness.y * metallicRoughness.y;
+    Surface.c_diff = surfaceSample.baseColor.rgb * (1 - kDielectricSpecular) * (1 - surfaceSample.metallicRoughness.x) * surfaceSample.occlusion;
+    Surface.c_spec = lerp(kDielectricSpecular, surfaceSample.baseColor.rgb, surfaceSample.metallicRoughness.x) * surfaceSample.occlusion;
+    Surface.roughness = surfaceSample.metallicRoughness.y;
+    Surface.alpha = surfaceSample.metallicRoughness.y * surfaceSample.metallicRoughness.y;
     Surface.alphaSqr = Surface.alpha * Surface.alpha;
 
     // Begin accumulating light starting with emissive
-    float3 colorAccum = emissive;
+    float3 colorAccum = surfaceSample.emissive;
 
 #if 0
     float sunShadow = texSunShadow.SampleCmpLevelZero( shadowSampler, vsOutput.sunShadowCoord.xy, vsOutput.sunShadowCoord.z );
@@ -338,5 +212,5 @@ float4 main(VSOutput vsOutput) : SV_Target0
 
     // TODO: Shade each light using Forward+ tiles
 
-    return float4(colorAccum, baseColor.a);
+    return float4(colorAccum, surfaceSample.baseColor.a);
 }

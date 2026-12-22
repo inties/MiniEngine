@@ -11,51 +11,7 @@
 // Author(s):  James Stanard
 //
 
-#include "Common.hlsli"
-
-#ifdef GPU_DRIVEN
-#include "GpuScene.hlsli"
-#endif
-
-#ifdef ENABLE_SKINNING
-//#undef ENABLE_SKINNING
-#endif
-
-#ifdef GPU_DRIVEN
-cbuffer DrawConstants : register(b0)
-{
-    uint visibleBase;
-};
-
-StructuredBuffer<GpuObject> Objects : register(t0, space2);
-ByteAddressBuffer Transforms : register(t1, space2);
-StructuredBuffer<uint> VisibleIDs : register(t2, space2);
-#else
-cbuffer MeshConstants : register(b0)
-{
-    float4x4 WorldMatrix;   // Object to world
-    float3x3 WorldIT;       // Object normal to world normal
-};
-#endif
-
-cbuffer GlobalConstants : register(b1)
-{
-    float4x4 ViewProjMatrix;
-    float4x4 SunShadowMatrix;
-    float3 ViewerPos;
-    float3 SunDirection;
-    float3 SunIntensity;
-}
-
-#ifdef ENABLE_SKINNING
-struct Joint
-{
-    float4x4 PosMatrix;
-    float4x3 NrmMatrix; // Inverse-transpose of PosMatrix
-};
-
-StructuredBuffer<Joint> Joints : register(t20);
-#endif
+#include "VertexTransform.hlsli"
 
 struct VSInput
 {
@@ -74,84 +30,35 @@ struct VSInput
 #endif
 };
 
-struct VSOutput
+ColorVaryings main(VSInput input, uint instanceID : SV_InstanceID)
 {
-    float4 position : SV_POSITION;
-    float3 normal : NORMAL;
+    ColorVaryings output;
+    const ObjectIndices drawObject = LoadObject(instanceID);
+    const TransformData transform = LoadTransform(drawObject.transformIndex);
+    float4 position = float4(input.position, 1);
+    float3 normal = input.normal * 2 - 1;
 #ifndef NO_TANGENT_FRAME
-    float4 tangent : TANGENT;
+    float4 tangent = input.tangent * 2 - 1;
 #endif
-    float2 uv0 : TEXCOORD0;
+#ifdef ENABLE_SKINNING
+    const float4 weights = NormalizeWeights(input.jointWeights);
+    position = mul(SkinPositionMatrix(input.jointIndices, weights), position);
+    const float4x3 skinNormal = SkinNormalMatrix(input.jointIndices, weights);
+    normal = mul(skinNormal, normal).xyz;
+#ifndef NO_TANGENT_FRAME
+    tangent.xyz = mul(skinNormal, tangent.xyz).xyz;
+#endif
+#endif
+    output.position = TransformPosition(transform, position, output.worldPos);
+    output.sunShadowCoord = mul(SunShadowMatrix, float4(output.worldPos, 1)).xyz;
+    output.normal = mul(NormalMatrix(transform), normal);
+#ifndef NO_TANGENT_FRAME
+    output.tangent = float4(mul(NormalMatrix(transform), tangent.xyz), tangent.w);
+#endif
+    output.uv0 = input.uv0;
 #ifndef NO_SECOND_UV
-    float2 uv1 : TEXCOORD1;
+    output.uv1 = input.uv1;
 #endif
-    float3 worldPos : TEXCOORD2;
-    float3 sunShadowCoord : TEXCOORD3;
-#ifdef GPU_DRIVEN
-    nointerpolation uint materialID : TEXCOORD4;
-#endif
-};
-
-#ifdef GPU_DRIVEN
-[RootSignature(GpuDriven_RootSig)]
-VSOutput main(VSInput vsInput, uint instanceID : SV_InstanceID)
-#else
-[RootSignature(Renderer_RootSig)]
-VSOutput main(VSInput vsInput)
-#endif
-{
-    VSOutput vsOutput;
-
-    float4 position = float4(vsInput.position, 1.0);
-    float3 normal = vsInput.normal * 2 - 1;
-#ifndef NO_TANGENT_FRAME
-    float4 tangent = vsInput.tangent * 2 - 1;
-#endif
-
-#ifdef GPU_DRIVEN
-    uint objectID = VisibleIDs[visibleBase + instanceID];
-    GpuObject obj = Objects[objectID];
-    float4x4 WorldMatrix = LoadObjectWorldMatrix(Transforms, obj.transformIndex);
-    float3x3 WorldIT = LoadObjectWorldITMatrix(Transforms, obj.transformIndex);
-#elif defined(ENABLE_SKINNING)
-    // I don't like this hack.  The weights should be normalized already, but something is fishy.
-    float4 weights = vsInput.jointWeights / dot(vsInput.jointWeights, 1);
-
-    float4x4 skinPosMat =
-        Joints[vsInput.jointIndices.x].PosMatrix * weights.x +
-        Joints[vsInput.jointIndices.y].PosMatrix * weights.y +
-        Joints[vsInput.jointIndices.z].PosMatrix * weights.z +
-        Joints[vsInput.jointIndices.w].PosMatrix * weights.w;
-
-    position = mul(skinPosMat, position);
-
-    float4x3 skinNrmMat =
-        Joints[vsInput.jointIndices.x].NrmMatrix * weights.x +
-        Joints[vsInput.jointIndices.y].NrmMatrix * weights.y +
-        Joints[vsInput.jointIndices.z].NrmMatrix * weights.z +
-        Joints[vsInput.jointIndices.w].NrmMatrix * weights.w;
-
-    normal = mul(skinNrmMat, normal).xyz;
-#ifndef NO_TANGENT_FRAME
-    tangent.xyz = mul(skinNrmMat, tangent.xyz).xyz;
-#endif
-
-#endif
-
-    vsOutput.worldPos = mul(WorldMatrix, position).xyz;
-    vsOutput.position = mul(ViewProjMatrix, float4(vsOutput.worldPos, 1.0));
-    vsOutput.sunShadowCoord = mul(SunShadowMatrix, float4(vsOutput.worldPos, 1.0)).xyz;
-    vsOutput.normal = mul(WorldIT, normal);
-#ifndef NO_TANGENT_FRAME
-    vsOutput.tangent = float4(mul(WorldIT, tangent.xyz), tangent.w);
-#endif
-    vsOutput.uv0 = vsInput.uv0;
-#ifndef NO_SECOND_UV
-    vsOutput.uv1 = vsInput.uv1;
-#endif
-#ifdef GPU_DRIVEN
-    vsOutput.materialID = obj.materialIndex;
-#endif
-
-    return vsOutput;
+    output.materialID = drawObject.materialIndex;
+    return output;
 }

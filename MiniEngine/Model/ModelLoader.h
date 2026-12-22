@@ -15,12 +15,11 @@
 
 #include "Model.h"
 #include "Animation.h"
-#include "ConstantBuffers.h"
+#include "../Core/UploadBuffer.h"
 #include "../Core/Math/BoundingSphere.h"
 #include "../Core/Math/BoundingBox.h"
 
 #include <cstdint>
-#include <functional>
 #include <memory>
 #include <string>
 #include <unordered_map>
@@ -28,29 +27,11 @@
 
 namespace glTF { class Asset; struct Mesh; }
 
-#define CURRENT_MINI_FILE_VERSION 13
+constexpr uint32_t kMiniFileVersion = 14;
 
-namespace Renderer
+namespace ModelConversion
 {
     using namespace Math;
-
-    // Unaligned mirror of MaterialConstants
-    struct MaterialConstantData
-    {
-        float baseColorFactor[4]; // default=[1,1,1,1]
-        float emissiveFactor[3]; // default=[0,0,0]
-        float normalTextureScale; // default=1
-        float metallicFactor; // default=1
-        float roughnessFactor; // default=1
-        uint32_t flags;
-    };
-
-    // Used at load time to construct descriptor tables
-    struct MaterialTextureData
-    {
-        uint16_t stringIdx[kNumTextures];
-        uint32_t addressModes;
-    };
 
     // All of the information that needs to be written to a .mini data file
     struct ModelData
@@ -74,7 +55,7 @@ namespace Renderer
     struct FileHeader
     {
         char     id[4];   // "MINI"
-        uint32_t version; // CURRENT_MINI_FILE_VERSION
+        uint32_t version; // kMiniFileVersion
         uint32_t numNodes;
         uint32_t numMeshes;
         uint32_t numMaterials;
@@ -91,11 +72,12 @@ namespace Renderer
         float    maxPos[3];
     };
 
-    void CompileMesh(
+    bool CompileMesh(
         std::vector<Mesh*>& meshList,
         std::vector<byte>& bufferMemory,
         glTF::Mesh& srcMesh,
         uint32_t matrixIdx,
+        int32_t skinIndex,
         const Matrix4& localToObject,
         Math::BoundingSphere& boundingSphere,
         Math::AxisAlignedBox& boundingBox
@@ -105,37 +87,23 @@ namespace Renderer
     bool SaveModel( const std::wstring& filePath, const ModelData& model );
 }
 
-// Temporary load-time payload borrowed synchronously by the bound resource initializer.
-struct ModelRenderInitData
-{
-    const UploadBuffer* geometryUpload = nullptr;
-    uint32_t geometrySize = 0;
-    const Renderer::MaterialConstantData* materialConstants = nullptr;
-    uint32_t numMaterials = 0;
-    const Renderer::MaterialTextureData* materialTextures = nullptr;
-    const std::wstring* textureNames = nullptr;
-    const uint8_t* textureOptions = nullptr;
-    uint32_t numTextures = 0;
-    std::wstring basePath;
-};
+using GeometryUploads = std::unordered_map<const Model*, std::unique_ptr<UploadBuffer>>;
 
-using ModelResourceInitFunc = std::function<bool(Model& model, const ModelRenderInitData& initData, std::wstring& errorOut)>;
-
-// Owns model deduplication and synchronous resource delivery for a load session.
 class ModelLoader
 {
 public:
-    explicit ModelLoader(ModelResourceInitFunc resourceInitializer, bool forceRebuild = false);
+    explicit ModelLoader(bool forceRebuild = false) : m_ForceRebuild(forceRebuild) {}
 
     std::shared_ptr<const Model> Load(const std::wstring& filePath, std::wstring* errorOut = nullptr);
 
     size_t GetCachedModelCount() const { return m_Cache.size(); }
-    void ClearCache() { m_Cache.clear(); }
+    GeometryUploads TakeGeometryUploads();
+    void ClearCache();
 
 private:
     static std::wstring NormalizeCacheKey(const std::wstring& filePath);
 
-    ModelResourceInitFunc m_ResourceInitializer;
+    GeometryUploads m_Pending;
     bool m_ForceRebuild = false;
     std::unordered_map<std::wstring, std::shared_ptr<const Model>> m_Cache;
 };

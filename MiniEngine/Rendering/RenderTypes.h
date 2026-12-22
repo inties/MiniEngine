@@ -1,0 +1,74 @@
+#pragma once
+
+#include "../Core/VectorMath.h"
+#include "../Model/Material.h"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+
+enum class RenderPass { Depth, Opaque, Shadow, Transparent, Count };
+enum class ViewId { Main, Shadow };
+enum class DrawingMode { CPU, IndirectAll, GpuCull };
+
+inline const wchar_t* DrawingModeName(DrawingMode mode)
+{
+    switch (mode)
+    {
+    case DrawingMode::CPU: return L"CPU";
+    case DrawingMode::IndirectAll: return L"Indirect All";
+    case DrawingMode::GpuCull: return L"GPU Cull";
+    default: return L"Unknown";
+    }
+}
+
+constexpr uint32_t kInvalidPipeline = UINT32_MAX;
+
+namespace Math { class BaseCamera; }
+
+struct alignas(256) GlobalConstants
+{
+    Math::Matrix4 ViewProjMatrix;
+    Math::Matrix4 SunShadowMatrix;
+    Math::Vector3 CameraPos;
+    Math::Vector3 SunDirection;
+    Math::Vector3 SunIntensity;
+    float IBLRange;
+    float IBLBias;
+};
+
+struct RenderView
+{
+    ViewId id;
+    const Math::BaseCamera& camera;
+    GlobalConstants globals;
+};
+
+struct FrameOptions
+{
+    DrawingMode mode;
+    bool separateZ, needColor;
+};
+
+struct TransformData
+{
+    float world[4][4];
+    float worldIT[3][4];
+    float padding[4];
+};
+
+struct GpuMaterial
+{
+    MaterialConstantData values;
+    uint32_t textureBase, samplerBase;
+    uint32_t reserved[3];
+};
+
+static_assert(sizeof(TransformData) == 128, "Invalid node stride");
+static_assert(offsetof(TransformData, world) == 0, "Invalid world offset");
+static_assert(offsetof(TransformData, worldIT) == 64, "Invalid normal matrix offset");
+static_assert(offsetof(TransformData, padding) == 112, "Invalid padding offset");
+static_assert(sizeof(GpuMaterial) == 64, "Invalid material stride");
+static_assert(offsetof(GpuMaterial, values) == 0, "Invalid material offset");
+static_assert(offsetof(GpuMaterial, textureBase) == 44, "Invalid texture offset");
+static_assert(offsetof(GpuMaterial, samplerBase) == 48, "Invalid sampler offset");

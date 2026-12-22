@@ -14,83 +14,58 @@
 #pragma once
 
 #include "Animation.h"
-#include "../Core/GpuBuffer.h"
 #include "../Core/VectorMath.h"
-#include "ConstantBuffers.h"
-#include "../Core/UploadBuffer.h"
+#include "Material.h"
 #include "../Core/TextureManager.h"
 #include "../Core/Math/BoundingBox.h"
 #include "../Core/Math/BoundingSphere.h"
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <vector>
 
-class GraphicsContext;
-class ModelInstance;
-
-namespace Renderer
+enum VertexFlags : uint8_t
 {
-    void InitializeInstanceBuffers(const ModelInstance& instance);
-    void UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance);
-}
-
-//
-// To request a PSO index, provide flags that describe the kind of PSO
-// you need.  If one has not yet been created, it will be created.
-//
-namespace PSOFlags
-{
-    enum : uint16_t
-    {
-        kHasPosition    = 0x001,  // Required
-        kHasNormal      = 0x002,  // Required
-        kHasTangent     = 0x004,
-        kHasUV0         = 0x008,  // Required (for now)
-        kHasUV1         = 0x010,
-        kAlphaBlend     = 0x020,
-        kAlphaTest      = 0x040,
-        kTwoSided       = 0x080,
-        kHasSkin        = 0x100,  // Implies having indices and weights
-    };
-}
+    kHasPosition = 1u << 0,
+    kHasNormal = 1u << 1,
+    kHasTangent = 1u << 2,
+    kHasUV0 = 1u << 3,
+    kHasUV1 = 1u << 4,
+    kHasSkin = 1u << 5,
+};
 
 struct Mesh
 {
-    float    bounds[4];     // A bounding sphere
-    uint32_t vbOffset;      // BufferLocation - Buffer.GpuVirtualAddress
-    uint32_t vbSize;        // SizeInBytes
-    uint32_t vbDepthOffset; // BufferLocation - Buffer.GpuVirtualAddress
-    uint32_t vbDepthSize;   // SizeInBytes
-    uint32_t ibOffset;      // BufferLocation - Buffer.GpuVirtualAddress
-    uint32_t ibSize;        // SizeInBytes
-    uint8_t  vbStride;      // StrideInBytes
-    uint8_t  ibFormat;      // DXGI_FORMAT
-    uint16_t meshCBV;       // Index of mesh constant buffer
-    uint16_t materialCBV;   // Index of material constant buffer
-    uint16_t srvTable;      // Offset into SRV descriptor heap for textures
-    uint16_t samplerTable;  // Offset into sampler descriptor heap for samplers
-    uint16_t psoFlags;      // Flags needed to request a PSO
-    uint16_t pso;           // Index of pipeline state object
-    uint16_t numJoints;     // Number of skeleton joints when skinning
-    uint16_t startJoint;    // Flat offset to first joint index
-    uint16_t numDraws;      // Number of draw groups
+    float bounds[4];
+    uint32_t vbOffset, vbSize;
+    uint32_t vbDepthOffset, vbDepthSize;
+    uint32_t ibOffset, ibSize;
+    uint8_t vbStride, ibFormat, depthStride, vertexFlags;
+    uint16_t transformIndex, materialIndex;
+    uint16_t numJoints, startJoint;
+    uint16_t numDraws;
 
     struct Draw
     {
-        uint32_t primCount;   // Number of indices = 3 * number of triangles
-        uint32_t startIndex;  // Offset to first index in index buffer
-        uint32_t baseVertex;  // Offset to first vertex in vertex buffer
+        uint32_t primCount;
+        uint32_t startIndex;
+        uint32_t baseVertex;
     };
-    Draw draw[1];           // Actually 1 or more draws
 
-    uint32_t GetDepthVertexStride() const
-    {
-        uint32_t stride = (psoFlags & PSOFlags::kAlphaTest) ? 16u : 12u;
-        if ((psoFlags & PSOFlags::kHasSkin) != 0 || numJoints > 0)
-            stride += 16u;
-        return stride;
-    }
+    Draw draw[1];
+
+    static constexpr size_t RecordSize(uint16_t drawCount);
 };
+
+constexpr size_t Mesh::RecordSize(uint16_t drawCount)
+{
+    return offsetof(Mesh, draw) + drawCount * sizeof(Draw);
+}
+
+static_assert(offsetof(Mesh, draw) == 56);
+static_assert(sizeof(Mesh::Draw) == 12);
+
+constexpr uint32_t kMaxModelGraphStackDepth = 32;
 
 struct GraphNode // 96 bytes
 {
@@ -115,8 +90,6 @@ class Model
 {
 public:
 
-    ~Model() { Destroy(); }
-
     // Traverses variable-length Mesh records stored sequentially in m_MeshData.
     template <typename Func>
     void ForEachMesh(Func&& fn) const
@@ -126,26 +99,14 @@ public:
         {
             const Mesh& mesh = *reinterpret_cast<const Mesh*>(pMesh);
             fn(mesh);
-            pMesh += sizeof(Mesh) + (mesh.numDraws - 1) * sizeof(Mesh::Draw);
-        }
-    }
-
-    template <typename Func>
-    void ForEachMesh(Func&& fn)
-    {
-        uint8_t* pMesh = m_MeshData.get();
-        for (uint32_t i = 0; i < m_NumMeshes; ++i)
-        {
-            Mesh& mesh = *reinterpret_cast<Mesh*>(pMesh);
-            fn(mesh);
-            pMesh += sizeof(Mesh) + (mesh.numDraws - 1) * sizeof(Mesh::Draw);
+            pMesh += Mesh::RecordSize(mesh.numDraws);
         }
     }
 
     Math::BoundingSphere m_BoundingSphere; // Object-space bounding sphere
     Math::AxisAlignedBox m_BoundingBox;
-    ByteAddressBuffer m_DataBuffer;
-    ByteAddressBuffer m_MaterialConstants;
+    uint32_t geometryBytes = 0;
+    bool hasSkin = false;
     uint32_t m_NumNodes = 0;
     uint32_t m_NumMeshes = 0;
     uint32_t m_NumAnimations = 0;
@@ -153,24 +114,19 @@ public:
     std::unique_ptr<uint8_t[]> m_MeshData;
     std::unique_ptr<GraphNode[]> m_SceneGraph;
     std::vector<TextureRef> textures;
-    std::vector<GpuMaterial> m_GpuMaterials;
+    std::vector<MaterialConstantData> materialConstants;
+    std::vector<MaterialTextureData> materialTextures;
     std::unique_ptr<uint8_t[]> m_KeyFrameData;
     std::unique_ptr<AnimationCurve[]> m_CurveData;
     std::unique_ptr<AnimationSet[]> m_Animations;
     std::unique_ptr<uint16_t[]> m_JointIndices;
     std::unique_ptr<Math::Matrix4[]> m_JointIBMs;
-
-    void Destroy();
 };
 
 class ModelInstance
 {
 public:
     ModelInstance() : m_Locator(Math::kIdentity) {}
-    ~ModelInstance()
-    {
-        m_GpuBuffers.Destroy();
-    }
     ModelInstance( std::shared_ptr<const Model> sourceModel );
     ModelInstance( const ModelInstance& modelInstance );
 
@@ -195,7 +151,6 @@ public:
     const Model* GetModel() const { return m_Model.get(); }
     const Math::AffineTransform* GetNodeWorldTransforms() const { return m_BoundingSphereTransforms.get(); }
     const Joint* GetSkeleton() const { return m_Skeleton.get(); }
-    const ByteAddressBuffer& GetMeshConstantsBuffer() const { return m_GpuBuffers.meshConstantsGPU; }
 
     size_t GetNumAnimations(void) const { return m_AnimState.size(); }
     void PlayAnimation(uint32_t animIdx, bool loop);
@@ -205,26 +160,9 @@ public:
     void LoopAllAnimations(void);
 
 private:
-    friend void Renderer::InitializeInstanceBuffers(const ModelInstance& instance);
-    friend void Renderer::UploadModelInstance(GraphicsContext& gfxContext, const ModelInstance& instance);
-
-    struct GpuTransformBuffers
-    {
-        UploadBuffer meshConstantsCPU;
-        ByteAddressBuffer meshConstantsGPU;
-
-        void Destroy()
-        {
-            meshConstantsCPU.Destroy();
-            meshConstantsGPU.Destroy();
-        }
-    };
-
-    GpuTransformBuffers& GetGpuTransformBuffers() const { return m_GpuBuffers; }
     void InitializeFromModel(std::shared_ptr<const Model> sourceModel);
 
     std::shared_ptr<const Model> m_Model;
-    mutable GpuTransformBuffers m_GpuBuffers;
     std::unique_ptr<Math::AffineTransform[]> m_BoundingSphereTransforms;
     Math::UniformTransform m_Locator;
 

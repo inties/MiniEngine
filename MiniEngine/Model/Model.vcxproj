@@ -60,9 +60,6 @@
       <PrecompiledHeaderFile />
       <RuntimeTypeInfo>true</RuntimeTypeInfo>
     </ClCompile>
-    <FxCompile>
-      <AdditionalIncludeDirectories>..\Rendering\Shaders;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-    </FxCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Platform)'=='x64'">
     <Link>
@@ -76,17 +73,14 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="Animation.h" />
-    <ClInclude Include="ConstantBuffers.h" />
     <ClInclude Include="glTF.h" />
     <ClInclude Include="IndexOptimizePostTransform.h" />
     <ClInclude Include="json.hpp" />
-    <ClInclude Include="LightManager.h" />
+    <ClInclude Include="Material.h" />
     <ClInclude Include="MeshConvert.h" />
     <ClInclude Include="Model.h" />
     <ClInclude Include="ModelLoader.h" />
     <ClInclude Include="ModelH3D.h" />
-    <ClInclude Include="ParticleEffects.h" />
-    <ClInclude Include="..\Rendering\Renderer.h" />
     <ClInclude Include="TextureConvert.h" />
   </ItemGroup>
   <ItemGroup>
@@ -94,124 +88,18 @@
     <ClCompile Include="BuildH3D.cpp" />
     <ClCompile Include="glTF.cpp" />
     <ClCompile Include="IndexOptimizePostTransform.cpp" />
-    <ClCompile Include="LightManager.cpp" />
     <ClCompile Include="MeshConvert.cpp" />
     <ClCompile Include="Model.cpp" />
     <ClCompile Include="ModelConvert.cpp" />
     <ClCompile Include="ModelH3D.cpp" />
     <ClCompile Include="ModelLoader.cpp" />
-    <ClCompile Include="ParticleEffects.cpp" />
-    <ClCompile Include="..\Rendering\Renderer.cpp" />
     <ClCompile Include="TextureConvert.cpp" />
   </ItemGroup>
   <ItemGroup>
-    <None Include="..\Rendering\Shaders\Common.hlsli" />
-    <None Include="..\Rendering\Shaders\GpuScene.hlsli" />
-    <None Include="Shaders\FillLightGridCS.hlsli" />
-    <None Include="Shaders\LightGrid.hlsli" />
-    <None Include="Shaders\Lighting.hlsli" />
-  </ItemGroup>
-  <ItemGroup>
-    <FxCompile Include="..\Rendering\Shaders\BuildDrawCommandsCS.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CullInstancesCS.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CutoutDepthPS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CutoutDepthSkinVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\CutoutDepthVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1PS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1SkinVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentNoUV1VS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentPS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentSkinVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoTangentVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1PS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1SkinVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultNoUV1VS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultSkinVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DefaultVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DepthOnlySkinVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\DepthOnlyVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthPS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuCutoutDepthVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1PS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentNoUV1VS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentPS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoTangentVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1PS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultNoUV1VS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultPS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDefaultVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\GpuDepthOnlyVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Shaders\FillLightGridCS_16.hlsl" />
-    <FxCompile Include="Shaders\FillLightGridCS_24.hlsl" />
-    <FxCompile Include="Shaders\FillLightGridCS_32.hlsl" />
-    <FxCompile Include="Shaders\FillLightGridCS_8.hlsl" />
-    <FxCompile Include="..\Rendering\Shaders\DefaultPS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\SkyboxPS.hlsl">
-      <ShaderType>Pixel</ShaderType>
-    </FxCompile>
-    <FxCompile Include="..\Rendering\Shaders\SkyboxVS.hlsl">
-      <ShaderType>Vertex</ShaderType>
-    </FxCompile>
+    <ProjectReference Include="..\Core\Core.vcxproj">
+      <Project>{86A58508-0D6A-4786-A32F-01A301FDC6F3}</Project>
+      <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
+    </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'vcpkg.json'))\vcpkg\DirectX.vcpkg.targets" />
