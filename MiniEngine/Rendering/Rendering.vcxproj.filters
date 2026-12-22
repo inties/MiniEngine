@@ -168,9 +168,6 @@
     <FxCompile Include="Shaders\FillLightGridCS_16.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\FillLightGridCS_32.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
     <FxCompile Include="Shaders\GpuCutoutDepthPS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>

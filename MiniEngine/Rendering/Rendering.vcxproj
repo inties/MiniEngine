@@ -158,7 +158,6 @@
       <ShaderType>Vertex</ShaderType>
     </FxCompile>
     <FxCompile Include="Shaders\FillLightGridCS_16.hlsl" />
-    <FxCompile Include="Shaders\FillLightGridCS_32.hlsl" />
     <FxCompile Include="Shaders\GpuCutoutDepthPS.hlsl">
       <ShaderType>Pixel</ShaderType>
     </FxCompile>
