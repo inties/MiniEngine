@@ -23,24 +23,11 @@ struct GpuPointLight
     float padding;
 };
 
-struct LightData
+uint2 GetTilePos(uint2 pos, uint tileDim)
 {
-    float3 pos;
-    float radiusSq;
-
-    float3 color;
-    uint type;
-
-    float3 coneDir;
-    float2 coneAngles; // x = 1.0f / (cos(coneInner) - cos(coneOuter)), y = cos(coneOuter)
-
-    float4x4 shadowTextureMatrix;
-};
-
-uint2 GetTilePos(float2 pos, float2 invTileDim)
-{
-    return pos * invTileDim;
+    return pos / tileDim;
 }
+
 uint GetTileIndex(uint2 tilePos, uint tileCountX)
 {
     return tilePos.y * tileCountX + tilePos.x;

@@ -17,6 +17,9 @@
 #include <cstdint>
 
 class StructuredBuffer;
+class ByteAddressBuffer;
+struct D3D12_VIEWPORT;
+namespace Math { class Camera; }
 class GraphicsContext;
 class Scene;
 
@@ -24,6 +27,13 @@ namespace Lighting
 {
     constexpr uint32_t MaxLights = 128;
     extern StructuredBuffer m_LightBuffer;
+    extern ByteAddressBuffer m_LightGrid;
+
+    uint32_t GetTileDim();
+    uint32_t TileCountX(uint32_t width);
+    bool ResizeLightGrid();
+    bool FillLightGrid(GraphicsContext& context, const Math::Camera& camera,
+        const D3D12_VIEWPORT& viewport, uint32_t pointLightCount);
 
     void InitializeResources(void);
     uint32_t UploadPointLights(GraphicsContext& context, const Scene& scene);

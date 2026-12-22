@@ -125,7 +125,7 @@ void Renderer::Initialize()
         g_ShadowBuffer.GetSRV(),
         Lighting::m_LightBuffer.GetSRV(),
         GetDefaultTexture(kBlackTransparent2D),
-        GetDefaultTexture(kBlackTransparent2D),
+        Lighting::m_LightGrid.GetResource() ? Lighting::m_LightGrid.GetSRV() : GetDefaultTexture(kBlackTransparent2D),
         GetDefaultTexture(kBlackTransparent2D),
     };
 
@@ -139,6 +139,12 @@ void Renderer::Initialize()
 
 void Renderer::UpdateGlobalDescriptors(void)
 {
+    if (Lighting::ResizeLightGrid())
+    {
+        DescriptorHandle grid = m_CommonTextures + 6 * s_TextureHeap.GetDescriptorSize();
+        g_Device->CopyDescriptorsSimple(1, grid, Lighting::m_LightGrid.GetSRV(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    }
+
     if (g_SSAOFullScreenID == g_SSAOFullScreen.GetVersionID() &&
         g_ShadowBufferID == g_ShadowBuffer.GetVersionID())
     {

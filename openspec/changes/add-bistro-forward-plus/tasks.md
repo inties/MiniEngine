@@ -18,7 +18,7 @@
 ## 3. 第二阶段 · Forward+ 光源列表
 
 - [ ] 3.1 复用 `m_LightGrid`，按设计第 6 节由实际计算入口确定 Tile 边长，以 516 字节为步长。在 `LightManager`、`Renderer::UpdateGlobalDescriptors` 接通分配、尺寸检查、`t16` 刷新和释放。验证 1080p 下 16×16 和 32×32 分别为 8,160 和 2,040 块，切换分辨率不读旧资源，单纯切换模式无重分配。
-- [ ] 3.2 在 `LightGrid.hlsli`、`FillLightGridCS.hlsli` 和 `Lighting::FillLightGrid` 统一新光源记录、`b0`、双 SRV 和单 UAV。同步 C++ 与内嵌根签名，删除遗留锥灯数据、掩码、8/24 入口及对应工程项，保留 16/32 对照入口并将线程组大小独立为编译常量。核对 `Rendering.vcxproj` 与 `.filters` 并通过完整着色器构建。
+- [x] 3.2 在 `LightGrid.hlsli`、`FillLightGridCS.hlsli` 和 `Lighting::FillLightGrid` 统一新光源记录、`b0`、双 SRV 和单 UAV。同步 C++ 与内嵌根签名，删除遗留锥灯数据、掩码、8/24 入口及对应工程项，保留 16/32 对照入口并将线程组大小独立为编译常量。核对 `Rendering.vcxproj` 与 `.filters` 并通过完整着色器构建。
 - [ ] 3.3 按设计第 6.1、6.2 节完成无 Wave 基准。线程 0…3 分别构造共享侧面，所有线程各自采样并在寄存器中归约，合并共享极值后由线程 0 还原一次近远距离。核对边缘块、全空和同深度平面，检查 A/B/C 屏障无分歧、无逐像素原子归约。
 - [ ] 3.4 按实际组大小分轮测试光源球体，用组共享原子计数分配索引，D 屏障后线程 0 写计数，全组按步长并行写回。分别检查空块、无命中、95 灯尾轮、128 灯全部重叠，核实有效前缀无重复、漏写、越界。
 - [ ] 3.5 在 `SceneRenderer.h/.cpp` 接入独立 Lighting Mode、回退和状态日志。扩展 C++ 与 HLSL 视图常量，检查 Debug 层和 GPU 事件，确认只在完整主深度之后、SSAO 之前调度一次，阴影、零灯、Forward 及无颜色阶段均不调度。

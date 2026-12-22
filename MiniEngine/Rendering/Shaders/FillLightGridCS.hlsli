@@ -13,200 +13,125 @@
 
 #include "LightGrid.hlsli"
 
-// outdated warning about for-loop variable scope
-#pragma warning (disable: 3078)
+#ifndef GROUP_X
+#define GROUP_X 8
+#endif
+#define GROUP_Y 8
+#define GROUP_SIZE (GROUP_X * GROUP_Y)
 
-#define FLT_MIN         1.175494351e-38F        // min positive value
-#define FLT_MAX         3.402823466e+38F        // max value
-#define PI				3.1415926535f
-#define TWOPI			6.283185307f
-
-cbuffer CSConstants : register(b0)
+cbuffer GridConstants : register(b0)
 {
-    uint ViewportWidth, ViewportHeight;
-    float InvTileDim;
-    float RcpZMagic;
-    uint TileCountX;
-    float4x4 ViewProjMatrix;
+    uint Width, Height, TileCountX, PointLightCount;
+    float2 ViewportOrigin, ProjectionScale;
+    float Q1, Q2;
+    float2 Padding;
+    float4x4 View;
 };
 
-StructuredBuffer<LightData> lightBuffer : register(t0);
-Texture2D<float> depthTex : register(t1);
-RWByteAddressBuffer lightGrid : register(u0);
-RWByteAddressBuffer lightGridBitMask : register(u1);
+StructuredBuffer<GpuPointLight> PointLights : register(t0);
+Texture2D<float> Depth : register(t1);
+RWByteAddressBuffer LightGrid : register(u0);
 
-groupshared uint minDepthUInt;
-groupshared uint maxDepthUInt;
+groupshared float3 side[4];
+groupshared uint zMinBits, zMaxBits;
+groupshared float nearD, farD;
+groupshared uint count;
+groupshared uint indices[MAX_LIGHTS];
 
-groupshared uint tileLightCountSphere;
-groupshared uint tileLightCountCone;
-groupshared uint tileLightCountConeShadowed;
-
-groupshared uint tileLightIndicesSphere[MAX_LIGHTS];
-groupshared uint tileLightIndicesCone[MAX_LIGHTS];
-groupshared uint tileLightIndicesConeShadowed[MAX_LIGHTS];
-
-groupshared uint4 tileLightBitMask;
-
-#define _RootSig \
-    "RootFlags(0), " \
-    "CBV(b0), " \
-    "DescriptorTable(SRV(t0, numDescriptors = 2))," \
-    "DescriptorTable(UAV(u0, numDescriptors = 2))"
-
-[RootSignature(_RootSig)]
-[numthreads(8, 8, 1)]
-void main(
-    uint2 Gid : SV_GroupID,
-    uint2 GTid : SV_GroupThreadID,
-    uint GI : SV_GroupIndex)
+bool IntersectsTile(GpuPointLight light)
 {
-    // initialize shared data
-    if (GI == 0)
+    float3 p = mul(View, float4(light.positionWS, 1)).xyz;
+    p.z = -p.z;
+    float radius = sqrt(light.rangeSq);
+    float epsilon = 1e-5 * max(1.0, max(abs(p.z), radius));
+    if (p.z + radius < nearD - epsilon || p.z - radius > farD + epsilon)
+        return false;
+    [unroll]
+    for (uint k = 0; k < 4; ++k)
+        if (dot(side[k], p) < -radius - epsilon)
+            return false;
+    return true;
+}
+
+[RootSignature("RootFlags(0), CBV(b0), DescriptorTable(SRV(t0, numDescriptors=2)), DescriptorTable(UAV(u0))")]
+[numthreads(GROUP_X, GROUP_Y, 1)]
+void main(uint3 groupID : SV_GroupID, uint i : SV_GroupIndex)
+{
+    uint2 lo = groupID.xy * TILE_DIM;
+    uint2 hi = min(lo + TILE_DIM, uint2(Width, Height));
+    uint base = GetTileOffset(GetTileIndex(groupID.xy, TileCountX));
+    if (i == 0)
     {
-        tileLightCountSphere = 0;
-        tileLightCountCone = 0;
-        tileLightCountConeShadowed = 0;
-        tileLightBitMask = 0;
-        minDepthUInt = 0xffffffff;
-        maxDepthUInt = 0;
+        count = 0;
+        zMinBits = 0xffffffff;
+        zMaxBits = 0;
     }
-    GroupMemoryBarrierWithGroupSync();
 
-    // Read all depth values for this tile and compute the tile min and max values
-    for (uint dx = GTid.x; dx < WORK_GROUP_SIZE_X; dx += 8)
+    // Expand the four tile edges by one pixel for conservative sphere tests.
+    if (i < 2)
     {
-        for (uint dy = GTid.y; dy < WORK_GROUP_SIZE_Y; dy += 8)
-        {
-            uint2 DTid = Gid * uint2(WORK_GROUP_SIZE_X, WORK_GROUP_SIZE_Y) + uint2(dx, dy);
+        float x = i == 0 ? float(lo.x) - 1 : float(hi.x) + 1;
+        float slope = (2 * (x - ViewportOrigin.x) / Width - 1) / ProjectionScale.x;
+        side[i] = normalize(float3(1, 0, -slope)) * (i == 0 ? 1 : -1);
+    }
+    else if (i < 4)
+    {
+        float y = i == 2 ? float(hi.y) + 1 : float(lo.y) - 1;
+        float slope = (1 - 2 * (y - ViewportOrigin.y) / Height) / ProjectionScale.y;
+        side[i] = normalize(float3(0, 1, -slope)) * (i == 2 ? 1 : -1);
+    }
 
-            // If pixel coordinates are in bounds...
-            if (DTid.x < ViewportWidth && DTid.y < ViewportHeight)
+    uint localMin = 0xffffffff, localMax = 0;
+    for (uint p = i; p < TILE_DIM * TILE_DIM; p += GROUP_SIZE)
+    {
+        uint2 pixel = lo + uint2(p % TILE_DIM, p / TILE_DIM);
+        if (all(pixel < hi))
+        {
+            uint z = asuint(Depth[pixel]);
+            if (z != 0)
             {
-                // Load and compare depth
-                uint depthUInt = asuint(depthTex[DTid.xy]);
-                InterlockedMin(minDepthUInt, depthUInt);
-                InterlockedMax(maxDepthUInt, depthUInt);
+                localMin = min(localMin, z);
+                localMax = max(localMax, z);
             }
         }
     }
 
     GroupMemoryBarrierWithGroupSync();
-    //float tileMinDepth = asfloat(minDepthUInt);
-    //float tileMaxDepth = asfloat(maxDepthUInt);
-    float tileMinDepth = (rcp(asfloat(maxDepthUInt)) - 1.0) * RcpZMagic;
-    float tileMaxDepth = (rcp(asfloat(minDepthUInt)) - 1.0) * RcpZMagic;
-    float tileDepthRange = tileMaxDepth - tileMinDepth;
-    tileDepthRange = max(tileDepthRange, FLT_MIN); // don't allow a depth range of 0
-    float invTileDepthRange = rcp(tileDepthRange);
-    // TODO: near/far clipping planes seem to be falling apart at or near the max depth with infinite projections
-
-    // construct transform from world space to tile space (projection space constrained to tile area)
-    float2 invTileSize2X = float2(ViewportWidth, ViewportHeight) * InvTileDim;
-    // D3D-specific [0, 1] depth range ortho projection
-    // (but without negation of Z, since we already have that from the projection matrix)
-    float3 tileBias = float3(
-        -2.0 * float(Gid.x) + invTileSize2X.x - 1.0,
-        -2.0 * float(Gid.y) + invTileSize2X.y - 1.0,
-        -tileMinDepth * invTileDepthRange);
-    float4x4 projToTile = float4x4(
-        invTileSize2X.x, 0, 0, tileBias.x,
-        0, -invTileSize2X.y, 0, tileBias.y,
-        0, 0, invTileDepthRange, tileBias.z,
-        0, 0, 0, 1
-        );
-    float4x4 tileMVP = mul(projToTile, ViewProjMatrix);
-    
-    // extract frustum planes (these will be in world space)
-    float4 frustumPlanes[6];
-    frustumPlanes[0] = tileMVP[3] + tileMVP[0];
-    frustumPlanes[1] = tileMVP[3] - tileMVP[0];
-    frustumPlanes[2] = tileMVP[3] + tileMVP[1];
-    frustumPlanes[3] = tileMVP[3] - tileMVP[1];
-    frustumPlanes[4] = tileMVP[3] + tileMVP[2];
-    frustumPlanes[5] = tileMVP[3] - tileMVP[2];
-    for (int n = 0; n < 6; n++)
+    if (localMax != 0)
     {
-        frustumPlanes[n] *= rsqrt(dot(frustumPlanes[n].xyz, frustumPlanes[n].xyz));
+        InterlockedMin(zMinBits, localMin);
+        InterlockedMax(zMaxBits, localMax);
     }
-
-    uint tileIndex = GetTileIndex(Gid.xy, TileCountX);
-    uint tileOffset = GetTileOffset(tileIndex);
-
-    uint4 perThreadLightBitMask = 0;
-
-    // find set of lights that overlap this tile
-    for (uint lightIndex = GI; lightIndex < MAX_LIGHTS; lightIndex += 64)
+    GroupMemoryBarrierWithGroupSync();
+    if (zMaxBits == 0)
     {
-        LightData lightData = lightBuffer[lightIndex];
-        float3 lightWorldPos = lightData.pos;
-        float lightCullRadius = sqrt(lightData.radiusSq);
-
-        bool overlapping = true;
-        for (int p = 0; p < 6; p++)
-        {
-            float d = dot(lightWorldPos, frustumPlanes[p].xyz) + frustumPlanes[p].w;
-            if (d < -lightCullRadius)
-            {
-                overlapping = false;
-            }
-        }
-        
-        if (!overlapping)
-            continue;
-
-        uint slot;
-
-        switch (lightData.type)
-        {
-        case 0: // sphere
-            InterlockedAdd(tileLightCountSphere, 1, slot);
-            tileLightIndicesSphere[slot] = lightIndex;
-            break;
-
-        case 1: // cone
-            InterlockedAdd(tileLightCountCone, 1, slot);
-            tileLightIndicesCone[slot] = lightIndex;
-            break;
-
-        case 2: // cone w/ shadow map
-            InterlockedAdd(tileLightCountConeShadowed, 1, slot);
-            tileLightIndicesConeShadowed[slot] = lightIndex;
-            break;
-        }
-
-        // update bitmask
-        InterlockedOr(tileLightBitMask[lightIndex / 32], 1u << (lightIndex % 32));
+        if (i == 0)
+            LightGrid.Store(base, 0);
+        return;
     }
-
+    if (i == 0)
+    {
+        nearD = Q2 / (asfloat(zMaxBits) + Q1);
+        farD = Q2 / (asfloat(zMinBits) + Q1);
+    }
     GroupMemoryBarrierWithGroupSync();
 
-    if (GI == 0)
+    for (uint first = 0; first < PointLightCount; first += GROUP_SIZE)
     {
-        uint lightCount = 
-            ((tileLightCountSphere & 0xff) << 0) |
-            ((tileLightCountCone & 0xff) << 8) |
-            ((tileLightCountConeShadowed & 0xff) << 16);
-        lightGrid.Store(tileOffset + 0, lightCount);
-
-        uint storeOffset = tileOffset + 4;
-        uint n;
-        for (n = 0; n < tileLightCountSphere; n++)
+        uint j = first + i;
+        bool hit = false;
+        if (j < PointLightCount)
+            hit = IntersectsTile(PointLights[j]);
+        if (hit)
         {
-            lightGrid.Store(storeOffset, tileLightIndicesSphere[n]);
-            storeOffset += 4;
+            uint slot;
+            InterlockedAdd(count, 1, slot);
+            indices[slot] = j;
         }
-        for (n = 0; n < tileLightCountCone; n++)
-        {
-            lightGrid.Store(storeOffset, tileLightIndicesCone[n]);
-            storeOffset += 4;
-        }
-        for (n = 0; n < tileLightCountConeShadowed; n++)
-        {
-            lightGrid.Store(storeOffset, tileLightIndicesConeShadowed[n]);
-            storeOffset += 4;
-        }
-
-        lightGridBitMask.Store4(tileIndex * 16, tileLightBitMask);
     }
+    GroupMemoryBarrierWithGroupSync();
+    if (i == 0)
+        LightGrid.Store(base, count);
+    for (uint k = i; k < count; k += GROUP_SIZE)
+        LightGrid.Store(base + 4 + 4 * k, indices[k]);
 }
