@@ -33,4 +33,9 @@ vcpkg_installed/
 /tmp
 /outputs
 
+# Keep profiling reports in Git and raw captures in the local archive.
+/profile-result/**
+!/profile-result/**/
+!/profile-result/**/README.md
+
 
