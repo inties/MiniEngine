@@ -16,6 +16,7 @@
 #include "LightGrid.hlsli"
 
 StructuredBuffer<GpuPointLight> PointLights : register(t14);
+ByteAddressBuffer LightGrid : register(t16);
 
 float3 EvaluatePointLight(SurfaceProperties surface, float3 worldPos, GpuPointLight light)
 {
@@ -49,10 +50,25 @@ float3 EvaluatePointLight(SurfaceProperties surface, float3 worldPos, GpuPointLi
     return light.intensityRGB * attenuation * terms.NdotL * (Diffuse_Burley(surface, terms) / PI + specular);
 }
 
-float3 EvaluatePointLights(SurfaceProperties surface, float3 worldPos)
+float3 EvaluatePointLights(SurfaceProperties surface, float3 worldPos, uint2 pixelPos)
 {
+    uint base = 0;
+    uint count = PointLightCount;
+    [branch]
+    if (UseLightGrid)
+    {
+        base = GetTileOffset(GetTileIndex(GetTilePos(pixelPos, TileDim), TileCountX));
+        count = LightGrid.Load(base);
+    }
+
     float3 direct = 0;
-    for (uint i = 0; i < PointLightCount; ++i)
-        direct += EvaluatePointLight(surface, worldPos, PointLights[i]);
+    for (uint i = 0; i < count; ++i)
+    {
+        uint index = i;
+        [branch]
+        if (UseLightGrid)
+            index = LightGrid.Load(base + 4 + 4 * i);
+        direct += EvaluatePointLight(surface, worldPos, PointLights[index]);
+    }
     return direct;
 }

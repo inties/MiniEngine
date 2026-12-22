@@ -30,6 +30,8 @@ public:
 private:
     void LoadDefaultIBLTextures();
     void UpdateViewport();
+    void PrepareLighting(GraphicsContext& context, const Math::Camera& camera, const FrameOptions& options,
+        bool requestGrid, GlobalConstants& globals);
     void LogModeStateIfChanged(DrawingMode requested, DrawingMode effective, const std::wstring& reason);
 
     D3D12_VIEWPORT m_MainViewport = {};
@@ -42,6 +44,8 @@ private:
     std::wstring m_GpuUnavailableReason;
     GpuDrivenRenderer m_GpuDrivenRenderer;
 
+    int m_LastLightingRequest = -1;
+    std::string m_LastLightingStatus;
     bool m_HasLoggedMode = false;
     DrawingMode m_LastRequestedMode = DrawingMode::CPU;
     DrawingMode m_LastEffectiveMode = DrawingMode::CPU;

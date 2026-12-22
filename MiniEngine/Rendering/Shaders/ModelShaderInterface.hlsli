@@ -12,6 +12,9 @@ cbuffer GlobalConstants : register(b1)
     float IBLRange;
     float IBLBias;
     uint PointLightCount;
+    uint UseLightGrid;
+    uint TileCountX;
+    uint TileDim;
 }
 
 struct ColorVaryings

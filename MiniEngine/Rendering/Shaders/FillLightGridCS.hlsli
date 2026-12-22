@@ -97,7 +97,13 @@ void main(uint3 groupID : SV_GroupID, uint i : SV_GroupIndex)
     }
 
     GroupMemoryBarrierWithGroupSync();
+#ifdef WAVE_DEPTH
+    localMin = WaveActiveMin(localMin);
+    localMax = WaveActiveMax(localMax);
+    if (WaveIsFirstLane() && localMax != 0)
+#else
     if (localMax != 0)
+#endif
     {
         InterlockedMin(zMinBits, localMin);
         InterlockedMax(zMaxBits, localMax);
@@ -122,12 +128,23 @@ void main(uint3 groupID : SV_GroupID, uint i : SV_GroupIndex)
         bool hit = false;
         if (j < PointLightCount)
             hit = IntersectsTile(PointLights[j]);
+#ifdef WAVE_INDICES
+        uint n = WaveActiveCountBits(hit);
+        uint rank = WavePrefixCountBits(hit);
+        uint start = 0;
+        if (n > 0 && WaveIsFirstLane())
+            InterlockedAdd(count, n, start);
+        start = WaveReadLaneFirst(start);
+        if (hit)
+            indices[start + rank] = j;
+#else
         if (hit)
         {
             uint slot;
             InterlockedAdd(count, 1, slot);
             indices[slot] = j;
         }
+#endif
     }
     GroupMemoryBarrierWithGroupSync();
     if (i == 0)

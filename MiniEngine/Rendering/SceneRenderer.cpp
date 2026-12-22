@@ -30,6 +30,9 @@ namespace
     const char* s_DrawingModeLabels[] = { "CPU", "Indirect All", "GPU Cull" };
     EnumVar s_DrawingMode("Renderer/Drawing Mode", static_cast<int32_t>(DrawingMode::CPU), 3, s_DrawingModeLabels);
 
+    const char* s_LightingModeLabels[] = { "Forward", "Forward+" };
+    EnumVar s_LightingMode("Renderer/Lighting Mode", 0, 2, s_LightingModeLabels);
+
     BoolVar s_SeparateZPass("Renderer/Separate Z Pass", true);
 
     bool s_VerifyGpuFrameRequested = false;
@@ -158,6 +161,7 @@ void SceneRenderer::Shutdown()
     m_Data.Shutdown();
     m_GpuReady = false;
     m_GpuUnavailableReason.clear();
+    m_LastLightingRequest = -1;
     m_HasLoggedMode = false;
     m_LastFallbackReason.clear();
     Renderer::SetIBLTextures(nullptr, nullptr);
@@ -210,11 +214,44 @@ void SceneRenderer::UpdateViewport()
     m_MainScissor.bottom = (LONG)g_SceneColorBuffer.GetHeight();
 }
 
+void SceneRenderer::PrepareLighting(GraphicsContext& context, const Camera& camera, const FrameOptions& options,
+    bool requestGrid, GlobalConstants& globals)
+{
+    const char* status = "Forward";
+    if (!options.needColor)
+        status = "skipped (no color pass)";
+    else if (!globals.PointLightCount)
+        status = "skipped (no point lights)";
+    else if (requestGrid)
+    {
+        if (!options.separateZ)
+            status = "Forward (Separate Z Pass disabled)";
+        else if (!Lighting::FillLightGrid(context, camera, m_MainViewport, globals.PointLightCount))
+            status = "Forward (light grid does not cover viewport)";
+        else
+        {
+            status = "Forward+";
+            globals.UseLightGrid = 1;
+            globals.TileCountX = Lighting::TileCountX(g_SceneColorBuffer.GetWidth());
+            globals.TileDim = Lighting::GetTileDim();
+        }
+    }
+
+    if (m_LastLightingRequest != requestGrid || m_LastLightingStatus != status)
+    {
+        Utility::Printf("[SceneRenderer] Lighting Mode: requested=%s, effective=%s\n",
+            s_LightingModeLabels[requestGrid], status);
+        m_LastLightingRequest = requestGrid;
+        m_LastLightingStatus = status;
+    }
+}
+
 void SceneRenderer::Render(const Scene& scene)
 {
     UpdateViewport();
     const Camera& camera = scene.GetActiveCamera();
     const auto requestedMode = static_cast<DrawingMode>(static_cast<int32_t>(s_DrawingMode));
+    const bool requestGrid = s_LightingMode == 1;
     FrameOptions options = {requestedMode, static_cast<bool>(s_SeparateZPass), !SSAO::DebugDraw};
     std::wstring fallbackReason;
     if (requestedMode != DrawingMode::CPU && (!options.separateZ || !m_GpuReady))
@@ -279,6 +316,7 @@ void SceneRenderer::Render(const Scene& scene)
         gfxContext.SetViewportAndScissor(m_MainViewport, m_MainScissor);
         draw(mainView, RenderPass::Depth, L"GPU Draw Depth");
     }
+    PrepareLighting(gfxContext, camera, options, requestGrid, mainView.globals);
     SSAO::Render(gfxContext, camera);
 
     if (options.needColor)
@@ -318,6 +356,8 @@ void SceneRenderer::Render(const Scene& scene)
         Renderer::DrawSkybox(gfxContext, camera);
         {
             ScopedTimer _transparent(L"Render Transparent", gfxContext);
+            // Transparent surfaces are absent from the depth used to cull lights.
+            mainView.globals.UseLightGrid = 0;
             m_CpuRenderer.Draw(gfxContext, scene, m_Data, mainView, RenderPass::Transparent);
         }
     }
