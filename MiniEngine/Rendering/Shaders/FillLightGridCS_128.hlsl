@@ -1,2 +1,2 @@
-#define TILE_DIM 16
+#define GROUP_SIZE 128
 #include "FillLightGridCS.hlsli"

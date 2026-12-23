@@ -1,7 +1,6 @@
 #include "SceneRenderer.h"
 #include "GpuDrivenDiagnostics.h"
 #include "Renderer.h"
-#include "LightManager.h"
 
 #include "../Core/BufferManager.h"
 #include "../Core/Camera.h"
@@ -31,7 +30,16 @@ namespace
     EnumVar s_DrawingMode("Renderer/Drawing Mode", static_cast<int32_t>(DrawingMode::CPU), 3, s_DrawingModeLabels);
 
     const char* s_LightingModeLabels[] = { "Forward", "Forward+" };
-    EnumVar s_LightingMode("Renderer/Lighting Mode", 0, 2, s_LightingModeLabels);
+    EnumVar s_LightingMode("Renderer/Lighting Mode", 1, 2, s_LightingModeLabels);
+
+    const char* s_TileLabels[] = { "16", "32", "64", "128" };
+    const char* s_SliceLabels[] = { "8", "16", "24", "32", "48", "64" };
+    constexpr uint32_t s_SliceCounts[] = { 8, 16, 24, 32, 48, 64 };
+    static_assert(_countof(s_SliceLabels) == _countof(s_SliceCounts));
+    const char* s_ThreadLabels[] = { "32", "64", "128", "256" };
+    EnumVar s_TileSize("Renderer/Cluster Tile Size", 3, _countof(s_TileLabels), s_TileLabels);
+    EnumVar s_Slices("Renderer/Cluster Z Slices", 5, _countof(s_SliceLabels), s_SliceLabels);
+    EnumVar s_Threads("Renderer/Cluster Threads", 0, _countof(s_ThreadLabels), s_ThreadLabels);
 
     BoolVar s_SeparateZPass("Renderer/Separate Z Pass", true);
 
@@ -82,12 +90,8 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
 {
     Shutdown();
 
-    if (scene.GetPointLights().size() > Lighting::MaxLights)
-    {
-        errorOut = L"Scene has " + std::to_wstring(scene.GetPointLights().size()) +
-            L" point lights, renderer limit is " + std::to_wstring(Lighting::MaxLights) + L".";
+    if (!Lighting::PreparePointLights(scene.GetPointLights().size(), errorOut))
         return false;
-    }
 
     MotionBlur::Enable = false;
     TemporalEffects::EnableTAA = true;
@@ -214,36 +218,44 @@ void SceneRenderer::UpdateViewport()
     m_MainScissor.bottom = (LONG)g_SceneColorBuffer.GetHeight();
 }
 
-void SceneRenderer::PrepareLighting(GraphicsContext& context, const Camera& camera, const FrameOptions& options,
-    bool requestGrid, GlobalConstants& globals)
+Lighting::ClusterGrid SceneRenderer::PrepareLighting(const Camera& camera, bool needColor, GlobalConstants& globals)
 {
+    const bool requestGrid = s_LightingMode == 1;
+    Lighting::ClusterGrid grid = { 16u << s_TileSize, s_SliceCounts[s_Slices], uint32_t(s_Threads) };
     const char* status = "Forward";
-    if (!options.needColor)
+    if (!needColor)
         status = "skipped (no color pass)";
     else if (!globals.PointLightCount)
         status = "skipped (no point lights)";
     else if (requestGrid)
     {
-        if (!options.separateZ)
-            status = "Forward (Separate Z Pass disabled)";
-        else if (!Lighting::FillLightGrid(context, camera, m_MainViewport, globals.PointLightCount))
-            status = "Forward (light grid does not cover viewport)";
+        if (const char* fallback = Lighting::PrepareGrid(grid, camera, globals.PointLightCount))
+            status = fallback;
         else
         {
             status = "Forward+";
             globals.UseLightGrid = 1;
-            globals.TileCountX = Lighting::TileCountX(g_SceneColorBuffer.GetWidth());
-            globals.TileDim = Lighting::GetTileDim();
+            globals.TileCountX = grid.nx;
+            globals.TileCountY = grid.ny;
+            globals.TileDim = grid.tileSize;
+            globals.SliceCount = grid.slices;
+            globals.NearZ = grid.nearZ;
+            globals.InvLogStep = grid.invLogStep;
         }
     }
 
-    if (m_LastLightingRequest != requestGrid || m_LastLightingStatus != status)
+    if (m_LastLightingRequest != requestGrid || m_LastLightingStatus != status ||
+        grid.tileSize != m_LastGrid.tileSize || grid.slices != m_LastGrid.slices ||
+        grid.threadVariant != m_LastGrid.threadVariant || grid.nx != m_LastGrid.nx || grid.ny != m_LastGrid.ny)
     {
-        Utility::Printf("[SceneRenderer] Lighting Mode: requested=%s, effective=%s\n",
-            s_LightingModeLabels[requestGrid], status);
+        Utility::Printf("[SceneRenderer] Lighting Mode: requested=%s, effective=%s, tile=%u, slices=%u, threads=%u, grid=%ux%ux%u\n",
+            s_LightingModeLabels[requestGrid], status, grid.tileSize, grid.slices, grid.ThreadCount(),
+            grid.nx, grid.ny, globals.SliceCount);
         m_LastLightingRequest = requestGrid;
         m_LastLightingStatus = status;
+        m_LastGrid = grid;
     }
+    return grid;
 }
 
 void SceneRenderer::Render(const Scene& scene)
@@ -251,7 +263,6 @@ void SceneRenderer::Render(const Scene& scene)
     UpdateViewport();
     const Camera& camera = scene.GetActiveCamera();
     const auto requestedMode = static_cast<DrawingMode>(static_cast<int32_t>(s_DrawingMode));
-    const bool requestGrid = s_LightingMode == 1;
     FrameOptions options = {requestedMode, static_cast<bool>(s_SeparateZPass), !SSAO::DebugDraw};
     std::wstring fallbackReason;
     if (requestedMode != DrawingMode::CPU && (!options.separateZ || !m_GpuReady))
@@ -270,7 +281,6 @@ void SceneRenderer::Render(const Scene& scene)
     }
 
     ParticleEffectManager::Update(gfxContext.GetComputeContext(), Graphics::GetFrameTime());
-    Renderer::UpdateGlobalDescriptors();
 
     const SceneDirectionalLight& sun = scene.GetSunLight();
     const Vector3 sunDirection = Normalize(sun.direction);
@@ -290,6 +300,9 @@ void SceneRenderer::Render(const Scene& scene)
     Renderer::FillViewConstants(shadowView.globals, shadowView.camera);
     if (options.needColor)
         mainView.globals.PointLightCount = Lighting::UploadPointLights(gfxContext, scene);
+
+    const Lighting::ClusterGrid grid = PrepareLighting(camera, options.needColor, mainView.globals);
+    Renderer::UpdateGlobalDescriptors();
 
     {
         ScopedTimer _prof(L"CPU Collect & Sort Main", gfxContext);
@@ -316,7 +329,8 @@ void SceneRenderer::Render(const Scene& scene)
         gfxContext.SetViewportAndScissor(m_MainViewport, m_MainScissor);
         draw(mainView, RenderPass::Depth, L"GPU Draw Depth");
     }
-    PrepareLighting(gfxContext, camera, options, requestGrid, mainView.globals);
+    if (mainView.globals.UseLightGrid)
+        Lighting::FillLightGrid(gfxContext, camera, m_MainViewport, mainView.globals.PointLightCount, grid);
     SSAO::Render(gfxContext, camera);
 
     if (options.needColor)
@@ -356,8 +370,6 @@ void SceneRenderer::Render(const Scene& scene)
         Renderer::DrawSkybox(gfxContext, camera);
         {
             ScopedTimer _transparent(L"Render Transparent", gfxContext);
-            // Transparent surfaces are absent from the depth used to cull lights.
-            mainView.globals.UseLightGrid = 0;
             m_CpuRenderer.Draw(gfxContext, scene, m_Data, mainView, RenderPass::Transparent);
         }
     }

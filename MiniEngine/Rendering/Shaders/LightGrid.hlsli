@@ -11,9 +11,9 @@
 // Author(s):	Alex Nankervis
 //
 
-// keep in sync with C code
-#define MAX_LIGHTS 128
-#define TILE_SIZE (4 + MAX_LIGHTS * 4)
+static const uint LocalCapacity = 256;
+static const uint LocalOverflow = 0xffffffffu;
+static const uint PoolOverflow = 0xfffffffeu;
 
 struct GpuPointLight
 {
@@ -23,16 +23,7 @@ struct GpuPointLight
     float padding;
 };
 
-uint2 GetTilePos(uint2 pos, uint tileDim)
+uint GetClusterIndex(uint3 cell, uint tileCountX, uint tileCountY)
 {
-    return pos / tileDim;
-}
-
-uint GetTileIndex(uint2 tilePos, uint tileCountX)
-{
-    return tilePos.y * tileCountX + tilePos.x;
-}
-uint GetTileOffset(uint tileIndex)
-{
-    return tileIndex * TILE_SIZE;
+    return (cell.z * tileCountY + cell.y) * tileCountX + cell.x;
 }

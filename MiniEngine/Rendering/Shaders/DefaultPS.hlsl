@@ -222,7 +222,7 @@ float4 main(ColorVaryings vsOutput) : SV_Target0
     if (PointLightCount != 0 && any(view != 0))
     {
         SetSurfaceColors(Surface, surfaceSample, 1.0);
-        float3 direct = EvaluatePointLights(Surface, vsOutput.worldPos, pixelPos);
+        float3 direct = EvaluatePointLights(Surface, vsOutput.worldPos, pixelPos, vsOutput.position.w);
         const uint kMaterialAlphaBlend = 1u << 7;
         if (material.flags & kMaterialAlphaBlend)
             direct *= surfaceSample.baseColor.a;

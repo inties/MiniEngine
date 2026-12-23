@@ -15,6 +15,10 @@ cbuffer GlobalConstants : register(b1)
     uint UseLightGrid;
     uint TileCountX;
     uint TileDim;
+    uint TileCountY;
+    uint SliceCount;
+    float NearZ;
+    float InvLogStep;
 }
 
 struct ColorVaryings

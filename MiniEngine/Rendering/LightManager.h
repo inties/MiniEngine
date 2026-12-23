@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 class StructuredBuffer;
 class ByteAddressBuffer;
@@ -25,17 +26,24 @@ class Scene;
 
 namespace Lighting
 {
-    constexpr uint32_t MaxLights = 128;
+    struct ClusterGrid
+    {
+        uint32_t tileSize, slices, threadVariant;
+        uint32_t nx, ny, indexCapacity;
+        float nearZ, farZ, logStep, invLogStep;
+
+        uint32_t ThreadCount() const { return 32u << threadVariant; }
+    };
+
     extern StructuredBuffer m_LightBuffer;
     extern ByteAddressBuffer m_LightGrid;
+    extern ByteAddressBuffer m_LightIndices;
 
-    uint32_t GetTileDim();
-    uint32_t TileCountX(uint32_t width);
-    bool ResizeLightGrid();
-    bool FillLightGrid(GraphicsContext& context, const Math::Camera& camera,
-        const D3D12_VIEWPORT& viewport, uint32_t pointLightCount);
-
-    void InitializeResources(void);
+    void InitializeResources();
+    bool PreparePointLights(size_t count, std::wstring& errorOut);
     uint32_t UploadPointLights(GraphicsContext& context, const Scene& scene);
-    void Shutdown(void);
+    const char* PrepareGrid(ClusterGrid& grid, const Math::Camera& camera, uint32_t pointLightCount);
+    void FillLightGrid(GraphicsContext& context, const Math::Camera& camera,
+        const D3D12_VIEWPORT& viewport, uint32_t pointLightCount, const ClusterGrid& grid);
+    void Shutdown();
 }

@@ -17,6 +17,7 @@
 
 StructuredBuffer<GpuPointLight> PointLights : register(t14);
 ByteAddressBuffer LightGrid : register(t16);
+ByteAddressBuffer LightIndices : register(t17);
 
 float3 EvaluatePointLight(SurfaceProperties surface, float3 worldPos, GpuPointLight light)
 {
@@ -50,15 +51,24 @@ float3 EvaluatePointLight(SurfaceProperties surface, float3 worldPos, GpuPointLi
     return light.intensityRGB * attenuation * terms.NdotL * (Diffuse_Burley(surface, terms) / PI + specular);
 }
 
-float3 EvaluatePointLights(SurfaceProperties surface, float3 worldPos, uint2 pixelPos)
+float3 EvaluatePointLights(SurfaceProperties surface, float3 worldPos, uint2 pixelPos, float depth)
 {
     uint base = 0;
     uint count = PointLightCount;
+    bool useList = false;
     [branch]
     if (UseLightGrid)
     {
-        base = GetTileOffset(GetTileIndex(GetTilePos(pixelPos, TileDim), TileCountX));
-        count = LightGrid.Load(base);
+        float slice = floor(log2(max(depth, NearZ) / NearZ) * InvLogStep);
+        uint z = (uint)clamp(slice, 0.0, float(SliceCount - 1));
+        uint cell = GetClusterIndex(uint3(pixelPos / TileDim, z), TileCountX, TileCountY);
+        uint2 header = LightGrid.Load2(8 * cell);
+        useList = header.y != LocalOverflow && header.y != PoolOverflow;
+        if (useList)
+        {
+            base = header.x;
+            count = header.y;
+        }
     }
 
     float3 direct = 0;
@@ -66,8 +76,8 @@ float3 EvaluatePointLights(SurfaceProperties surface, float3 worldPos, uint2 pix
     {
         uint index = i;
         [branch]
-        if (UseLightGrid)
-            index = LightGrid.Load(base + 4 + 4 * i);
+        if (useList)
+            index = LightIndices.Load(4 * (base + i));
         direct += EvaluatePointLight(surface, worldPos, PointLights[index]);
     }
     return direct;

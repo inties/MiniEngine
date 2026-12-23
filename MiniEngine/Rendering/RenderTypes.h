@@ -39,6 +39,10 @@ struct alignas(256) GlobalConstants
     uint32_t UseLightGrid;
     uint32_t TileCountX;
     uint32_t TileDim;
+    uint32_t TileCountY;
+    uint32_t SliceCount;
+    float NearZ;
+    float InvLogStep;
 };
 
 static_assert(sizeof(GlobalConstants) == 256);
@@ -48,6 +52,10 @@ static_assert(offsetof(GlobalConstants, PointLightCount) == 184);
 static_assert(offsetof(GlobalConstants, UseLightGrid) == 188);
 static_assert(offsetof(GlobalConstants, TileCountX) == 192);
 static_assert(offsetof(GlobalConstants, TileDim) == 196);
+static_assert(offsetof(GlobalConstants, TileCountY) == 200);
+static_assert(offsetof(GlobalConstants, SliceCount) == 204);
+static_assert(offsetof(GlobalConstants, NearZ) == 208);
+static_assert(offsetof(GlobalConstants, InvLogStep) == 212);
 
 struct RenderView
 {

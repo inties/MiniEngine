@@ -13,142 +13,94 @@
 
 #include "LightGrid.hlsli"
 
-#ifndef GROUP_X
-#define GROUP_X 8
-#endif
-#define GROUP_Y 8
-#define GROUP_SIZE (GROUP_X * GROUP_Y)
-
 cbuffer GridConstants : register(b0)
 {
-    uint Width, Height, TileCountX, PointLightCount;
+    uint Width, Height, TileCountX, TileCountY;
+    uint TileDim, SliceCount, PointLightCount, IndexCapacity;
     float2 ViewportOrigin, ProjectionScale;
-    float Q1, Q2;
-    float2 Padding;
+    float NearZ, FarZ, LogStep, Padding;
     float4x4 View;
 };
 
 StructuredBuffer<GpuPointLight> PointLights : register(t0);
-Texture2D<float> Depth : register(t1);
 RWByteAddressBuffer LightGrid : register(u0);
+RWByteAddressBuffer LightIndices : register(u1);
+RWByteAddressBuffer Cursor : register(u2);
 
-groupshared float3 side[4];
-groupshared uint zMinBits, zMaxBits;
-groupshared float nearD, farD;
-groupshared uint count;
-groupshared uint indices[MAX_LIGHTS];
+groupshared float3 boxMin, boxMax;
+groupshared uint indices[LocalCapacity];
+groupshared uint count, start;
 
-bool IntersectsTile(GpuPointLight light)
+void BuildBounds(uint3 cell)
+{
+    float nearD = cell.z == 0 ? NearZ : NearZ * exp2(cell.z * LogStep);
+    float farD = cell.z + 1 == SliceCount ? FarZ : NearZ * exp2((cell.z + 1) * LogStep);
+    float2 size = float2(Width, Height);
+    float2 lo = cell.xy * TileDim;
+    float2 hi = min(lo + TileDim, size);
+
+    // Each axis is independent, so opposite corners at both depths cover all eight extrema.
+    float2 scale = float2(2, -2) / size;
+    float2 a = ((lo - 1 - ViewportOrigin) * scale + float2(-1, 1)) / ProjectionScale;
+    float2 b = ((hi + 1 - ViewportOrigin) * scale + float2(-1, 1)) / ProjectionScale;
+    float2 lower = min(a, b);
+    float2 upper = max(a, b);
+    boxMin = float3(min(lower * nearD, lower * farD), nearD);
+    boxMax = float3(max(upper * nearD, upper * farD), farD);
+}
+
+bool IntersectsCluster(GpuPointLight light)
 {
     float3 p = mul(View, float4(light.positionWS, 1)).xyz;
     p.z = -p.z;
+    float3 delta = p - clamp(p, boxMin, boxMax);
     float radius = sqrt(light.rangeSq);
-    float epsilon = 1e-5 * max(1.0, max(abs(p.z), radius));
-    if (p.z + radius < nearD - epsilon || p.z - radius > farD + epsilon)
-        return false;
-    [unroll]
-    for (uint k = 0; k < 4; ++k)
-        if (dot(side[k], p) < -radius - epsilon)
-            return false;
-    return true;
+    radius += 1e-5 * max(1.0, max(boxMax.z, radius));
+    return dot(delta, delta) <= radius * radius;
 }
 
-[RootSignature("RootFlags(0), CBV(b0), DescriptorTable(SRV(t0, numDescriptors=2)), DescriptorTable(UAV(u0))")]
-[numthreads(GROUP_X, GROUP_Y, 1)]
-void main(uint3 groupID : SV_GroupID, uint i : SV_GroupIndex)
+[RootSignature("RootFlags(0), CBV(b0), DescriptorTable(SRV(t0)), DescriptorTable(UAV(u0, numDescriptors=3))")]
+[numthreads(GROUP_SIZE, 1, 1)]
+void main(uint3 cell : SV_GroupID, uint i : SV_GroupIndex)
 {
-    uint2 lo = groupID.xy * TILE_DIM;
-    uint2 hi = min(lo + TILE_DIM, uint2(Width, Height));
-    uint base = GetTileOffset(GetTileIndex(groupID.xy, TileCountX));
     if (i == 0)
     {
+        BuildBounds(cell);
         count = 0;
-        zMinBits = 0xffffffff;
-        zMaxBits = 0;
-    }
-
-    // Expand the four tile edges by one pixel for conservative sphere tests.
-    if (i < 2)
-    {
-        float x = i == 0 ? float(lo.x) - 1 : float(hi.x) + 1;
-        float slope = (2 * (x - ViewportOrigin.x) / Width - 1) / ProjectionScale.x;
-        side[i] = normalize(float3(1, 0, -slope)) * (i == 0 ? 1 : -1);
-    }
-    else if (i < 4)
-    {
-        float y = i == 2 ? float(hi.y) + 1 : float(lo.y) - 1;
-        float slope = (1 - 2 * (y - ViewportOrigin.y) / Height) / ProjectionScale.y;
-        side[i] = normalize(float3(0, 1, -slope)) * (i == 2 ? 1 : -1);
-    }
-
-    uint localMin = 0xffffffff, localMax = 0;
-    for (uint p = i; p < TILE_DIM * TILE_DIM; p += GROUP_SIZE)
-    {
-        uint2 pixel = lo + uint2(p % TILE_DIM, p / TILE_DIM);
-        if (all(pixel < hi))
-        {
-            uint z = asuint(Depth[pixel]);
-            if (z != 0)
-            {
-                localMin = min(localMin, z);
-                localMax = max(localMax, z);
-            }
-        }
-    }
-
-    GroupMemoryBarrierWithGroupSync();
-#ifdef WAVE_DEPTH
-    localMin = WaveActiveMin(localMin);
-    localMax = WaveActiveMax(localMax);
-    if (WaveIsFirstLane() && localMax != 0)
-#else
-    if (localMax != 0)
-#endif
-    {
-        InterlockedMin(zMinBits, localMin);
-        InterlockedMax(zMaxBits, localMax);
-    }
-    GroupMemoryBarrierWithGroupSync();
-    if (zMaxBits == 0)
-    {
-        if (i == 0)
-            LightGrid.Store(base, 0);
-        return;
-    }
-    if (i == 0)
-    {
-        nearD = Q2 / (asfloat(zMaxBits) + Q1);
-        farD = Q2 / (asfloat(zMinBits) + Q1);
     }
     GroupMemoryBarrierWithGroupSync();
 
-    for (uint first = 0; first < PointLightCount; first += GROUP_SIZE)
+    for (uint j = i; j < PointLightCount; j += GROUP_SIZE)
     {
-        uint j = first + i;
-        bool hit = false;
-        if (j < PointLightCount)
-            hit = IntersectsTile(PointLights[j]);
-#ifdef WAVE_INDICES
-        uint n = WaveActiveCountBits(hit);
-        uint rank = WavePrefixCountBits(hit);
-        uint start = 0;
-        if (n > 0 && WaveIsFirstLane())
-            InterlockedAdd(count, n, start);
-        start = WaveReadLaneFirst(start);
-        if (hit)
-            indices[start + rank] = j;
-#else
-        if (hit)
+        if (IntersectsCluster(PointLights[j]))
         {
             uint slot;
             InterlockedAdd(count, 1, slot);
-            indices[slot] = j;
+            if (slot < LocalCapacity)
+                indices[slot] = j;
         }
-#endif
     }
     GroupMemoryBarrierWithGroupSync();
+
     if (i == 0)
-        LightGrid.Store(base, count);
-    for (uint k = i; k < count; k += GROUP_SIZE)
-        LightGrid.Store(base + 4 + 4 * k, indices[k]);
+    {
+        start = 0;
+        if (count > LocalCapacity)
+            count = LocalOverflow;
+        else if (count != 0)
+        {
+            uint offset;
+            Cursor.InterlockedAdd(0, count, offset);
+            if (offset <= IndexCapacity && count <= IndexCapacity - offset)
+                start = offset;
+            else
+                count = PoolOverflow;
+        }
+        LightGrid.Store2(8 * GetClusterIndex(cell, TileCountX, TileCountY), uint2(start, count));
+    }
+    GroupMemoryBarrierWithGroupSync();
+
+    if (count <= LocalCapacity)
+        for (uint k = i; k < count; k += GROUP_SIZE)
+            LightIndices.Store(4 * (start + k), indices[k]);
 }
