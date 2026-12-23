@@ -8,7 +8,7 @@
 | `SceneLoader::Load` 经解析进入 `BuildScene`，以拓扑序建立运行时节点。`ReadDescription` 和 `WriteDescription` 也调用描述校验 | 解析、写回、校验和构建均需接通。只修改读取入口会在保存时丢灯 |
 | `EngineApp::Update → Scene::Update → UpdateTransformsAndPose`，随后 `SceneRenderer::Render` 上传模型变换 | 本帧世界变换已有唯一来源。光源与模型在同一帧更新 |
 | `Renderer::Initialize` 调用 `Lighting::InitializeResources` 并绑定公共表。`SceneRenderer` 没有调用随机灯生成或光源剔除 | 现有网格未参与正式画面，旧示例的固定分组不能用于 95 盏同类型灯 |
-| `CpuRenderer::Draw` 和 `GpuDrivenRenderer::Draw` 均绑定公共表及视图常量。`GpuDefaultPS.hlsl` 定义 `GPU_DRIVEN` 后包含 `DefaultPS.hlsl` | 共享一套像素着色逻辑，保留 [ADR 0002](../../../docs/adr/0002-gpu-pipeline-batches.md) 的批次及材质表设计 |
+| `CpuRenderer::Draw` 和 `GpuDrivenRenderer::Draw` 均绑定公共表及视图常量。`GpuDefaultPS.hlsl` 定义 `GPU_DRIVEN` 后包含 `DefaultPS.hlsl` | 共享一套像素着色逻辑，保留 [ADR 0002](../../../../docs/adr/0002-gpu-pipeline-batches.md) 的批次及材质表设计 |
 | 主视图绘制深度、SSAO、太阳阴影、主颜色、天空盒、透明，再做时域和后处理 | 太阳参数和阴影阶段存在，默认像素着色器的太阳直接光分支被 `#if 0` 禁用。两阶段均保留这一基线 |
 
 ## Goals / Non-Goals
@@ -75,7 +75,7 @@ std::vector<ScenePointLight> m_PointLights;
 - `BuildScene` 在 `src = desc.nodes[order[runtimeIdx]]` 的同一循环内追加一条记录，保存 `runtimeIdx`。该顺序也是稳定的 GPU 光源编号。不得使用 JSON 下标、节点 ID 或模型内部索引代替。只有带模型的节点计入实例及几何包围范围。`Scene::Clear` 一并清空灯表。
 - 灯位等于 `scene.GetNode(light.nodeIndex).worldTransform.GetTranslation()`。父缩放参与位置变换，半径、强度不缩放。构建时已有初始姿态更新，后续沿用 `SetNodeLocalTransform` 和每帧层级更新，不缓存第二份可变世界位置。
 
-**Bistro 数据来源**　按 [源资产说明](../../../Assets/Bistro/README.md) 固定的 [glTF 版本](https://github.com/zeux/niagara_bistro/blob/2bdb6a410f8ebd475d3737e7c8e038ed2b00b02e/bistro.gltf) 一次性提取。`prepare.py` 已删除扩展，所以只读 `source/bistro.gltf`，不能从 `prepared` 反推。按活动场景遍历节点，以节点 `extensions.KHR_lights_punctual.light` 索引根扩展的定义，按实例计数。排除方向光及自身或祖先受动画驱动的灯，核对 97 个引用中 95 静态点光、1 个动画点光 `Bike_MenuStand_Funk_Light`、1 个 Sun。
+**Bistro 数据来源**　按 [源资产说明](../../../../Assets/Bistro/README.md) 固定的 [glTF 版本](https://github.com/zeux/niagara_bistro/blob/2bdb6a410f8ebd475d3737e7c8e038ed2b00b02e/bistro.gltf) 一次性提取。`prepare.py` 已删除扩展，所以只读 `source/bistro.gltf`，不能从 `prepared` 反推。按活动场景遍历节点，以节点 `extensions.KHR_lights_punctual.light` 索引根扩展的定义，按实例计数。排除方向光及自身或祖先受动画驱动的灯，核对 97 个引用中 95 静态点光、1 个动画点光 `Bike_MenuStand_Funk_Light`、1 个 Sun。
 
 95 个静态灯均为带平移的根节点。当前模型变换为单位变换，模型转换直接使用原平移，故按源光源索引 1…95 升序，使用节点 ID 3…97、父 ID 2，保留名称和原平移，无轴翻转或单位缩放。保留模型、初始相机、太阳和环境。强度范围 30…300 cd、半径 2.45…7.75 m 仅作核对，不作为引擎取值限制。只交付场景节点与说明，不把提取脚本、源资产或缓存写入变更。
 
@@ -197,7 +197,7 @@ Forward 依次访问 `[0, PointLightCount)`，即使场景几何走 GPU Cull 也
 
 1. 线程 `i` 遍历 `p = i, i+N, … < T×T`，像素位置为 `lo + (p % T, p / T)`。仅采样坐标小于 `hi` 的本帧 D32_FLOAT 主深度。完整块每线程采样数依次为 16²/64 = 4、16²/128 = 2、32²/64 = 16、32²/128 = 8。不按裁剪后的宽度改变索引步长。
 2. 忽略 Reverse-Z 清屏值 0。每个线程在寄存器中以 `(0xffffffff,0)` 为初值，对正深度 `asuint(z)` 做 min/max。A 后仅局部最大值非零的线程各做一次组共享 `InterlockedMin` 和 `InterlockedMax`。每块最多 2N 次共享原子更新，替代原先每个有效像素两次。无有效像素的线程仍保留中性值参与 Wave 和组同步。
-3. B 后由线程 0 按 [Camera.cpp](../../../MiniEngine/Core/Camera.cpp) 当帧有限远平面投影还原 `nearD = Q2 / (asfloat(zMaxBits) + Q1)`，`farD = Q2 / (asfloat(zMinBits) + Q1)`。单一深度允许两者相等，不除以区间长度。取消旧 `RcpZMagic` 和对 SSAO 生成的 R16_UNORM 线性深度的依赖。
+3. B 后由线程 0 按 [Camera.cpp](../../../../MiniEngine/Core/Camera.cpp) 当帧有限远平面投影还原 `nearD = Q2 / (asfloat(zMaxBits) + Q1)`，`farD = Q2 / (asfloat(zMinBits) + Q1)`。单一深度允许两者相等，不除以区间长度。取消旧 `RcpZMagic` 和对 SSAO 生成的 R16_UNORM 线性深度的依赖。
 4. C 后按全组一致的轮次 `first = 0, N, 2N, … < PointLightCount` 处理 `j = first + i`。若 `j` 越界，该线程令 `hit=false` 且不访问灯缓冲。95 灯时，64 线程的第二轮仅线程 0…30 读取编号 64…94，128 线程一轮完成。尾部线程仍参加本轮 Wave 操作。
 5. 将灯心变换为 `P = (viewX, viewY, d=−viewZ)`，`R = sqrt(rangeSq)`，保守余量 `ε = 1e−5 × max(1 m, abs(d), R)`。若 `d+R < nearD−ε`、`d−R > farD+ε` 或任一 `dot(side[k],P) < −R−ε`，则排除。其余视为命中。不能只依据灯心在屏外、相机后方或关联模型不可见排除整颗球。
 
@@ -212,7 +212,7 @@ Forward 依次访问 `[0, PointLightCount)`，即使场景几何走 GPU Cull 也
 Wave 是 GPU 一起执行指令的一组线程。只在计算着色器中做以下两项独立实验，保留无 Wave 对照。旧 `Lighting.hlsli` 的固定灯型分组、PS 位掩码和 `t17` 不恢复。
 
 - **深度归约 Wd**　在 A 与 B 的屏障之间，全 Wave 对每个线程的局部极值分别做 `WaveActiveMin` 和 `WaveActiveMax`。无样本线程贡献中性值。仅当 Wave 最大值非零时由 `WaveIsFirstLane()` 对组共享极值各执行一次原子更新。B 之后的空块判断与区间还原不变。
-- **分配槽位 Wi**　每轮全部活动线程以 `hit` 调用 `n=WaveActiveCountBits(hit)` 和 `rank=WavePrefixCountBits(hit)`。所有线程先置 `start=0`。若 `n>0`，首个活动线程无论自身是否命中均执行一次 `InterlockedAdd(count,n,start)`，随后全 Wave 在一致控制流中执行 `start=WaveReadLaneFirst(start)`。仅命中线程写 `indices[start+rank]=j`。不同 Wave 和不同轮取得互不重叠的区间。沿用 [GpuScene.hlsli](../../../MiniEngine/Rendering/Shaders/GpuScene.hlsli) 的批量预留思路，此处只有一个组共享计数器，不引入它的多键循环或全局计数缓冲。D 后写出协议不变。
+- **分配槽位 Wi**　每轮全部活动线程以 `hit` 调用 `n=WaveActiveCountBits(hit)` 和 `rank=WavePrefixCountBits(hit)`。所有线程先置 `start=0`。若 `n>0`，首个活动线程无论自身是否命中均执行一次 `InterlockedAdd(count,n,start)`，随后全 Wave 在一致控制流中执行 `start=WaveReadLaneFirst(start)`。仅命中线程写 `indices[start+rank]=j`。不同 Wave 和不同轮取得互不重叠的区间。沿用 [GpuScene.hlsli](../../../../MiniEngine/Rendering/Shaders/GpuScene.hlsli) 的批量预留思路，此处只有一个组共享计数器，不引入它的多键循环或全局计数缓冲。D 后写出协议不变。
 - **可用性**　不假设 Wave 宽度或线程组内 Wave 数量，不按线程编号推断首个活动线程。仅在设备支持 `D3D12_OPTIONS1.WaveOps` 和对应构建着色器模型时加载 Wave PSO。参考 `GpuDrivenRenderer::QuerySupport` 对 Wave 和着色器模型的检测，不附加几何间接绘制的绑定层级限制。在不支持 Wave 的设备上使用无 Wave 方案并记录，禁止混入 Wave 结果。
 
 128 是全场景点光上限，同时也是单块最坏容量。未来提高上限须同时检查 CPU 容量、CS 共享数组、HLSL 步长、缓冲预算及两端寻址，不能只改 `MaxLights`。首版不引入压缩列表或溢出截断。
@@ -242,7 +242,7 @@ Wave 是 GPU 一起执行指令的一组线程。只在计算着色器中做以�
 
 **性能与稳定性**　以下规则用于整帧验收，Forward+ 的配置选择另按第 8 节执行。
 
-1. 遵循 [GPU 频率规则](../../../memory/gpu-clock-comparison.md) 和仓库归档规范。测试前记录提交、构建命令、GPU、驱动、功耗策略、场景、相机眼点与目标点、渲染及显示尺寸、VSync、动画与画质。以 Profile、默认相机、1920×1080、VSync 关闭、完整预绘制、默认 CPU 绘制为主对照。保持同一套太阳、环境、材质、灯强和半径。额外固定室内及门窗视角，在另两种几何模式下复核 95 灯，分组报告，不把实际回退当作成功切换。
+1. 遵循 [GPU 频率规则](../../../../memory/gpu-clock-comparison.md) 和仓库归档规范。测试前记录提交、构建命令、GPU、驱动、功耗策略、场景、相机眼点与目标点、渲染及显示尺寸、VSync、动画与画质。以 Profile、默认相机、1920×1080、VSync 关闭、完整预绘制、默认 CPU 绘制为主对照。保持同一套太阳、环境、材质、灯强和半径。额外固定室内及门窗视角，在另两种几何模式下复核 95 灯，分组报告，不把实际回退当作成功切换。
 2. 原 master 的 0 灯仅衡量新增成本。最终同一程序同灯数比较 Forward 与 Forward+，分别测 0、1、95 灯。0 灯确认跳过，1 灯报告固定开销，95 灯判断收益。在同一设备先预热 300 帧，切换稳定后每组至少取 3 轮、每轮 600 个连续有效帧，交替两模式先后顺序。有效样本不足时延长采集并记录丢样比例，不把不同时间段拼成连续窗口。首切另测，不能用预热遮掩首次 PSO 创建、资源分配或同步停顿。预计达到十几分钟的采集先与用户确认。
 3. 无分析器引擎 CSV 用于整帧统计。GPU 时间仅取 `gpu_status=ready`，报告缺样并补足有效窗口。分别采集 VS CPU Usage 和 Nsight GPU Trace，按绘制命令及 `Upload Point Lights / FillLightGrid / Render Color / Render Transparent` 标记核实路径。图形队列中的 CS 计入图形队列成本，不能把独立计算队列时间当成剔除耗时。微观归因按第 8 节报告同帧合计耗时及净节省，以及深度、上传、透明、CPU Render、Present 与显存变化。单帧离线统计每块平均及最大有效灯数。
 4. 每轮分别求 GPU 帧时间 P50 和整帧时间 P50/P95/P99，分位数按升序第 `ceil(p×N)` 项。每个指标取各轮中位数 M，以两模式各自轮间极差的较大者为该指标的噪声界 B。主对照 95 灯同频组仅在 `M_GPU50(Forward) − M_GPU50(Forward+) > B_GPU50`，且整帧三个分位各自满足 `M(Forward+) ≤ M(Forward) + B` 时认定稳定提速。所有视角单列，任一组可重复的尾延迟回退必须定位，不得概括为全场景稳定。无显著收益、明确回退、证据不足分开说明。不得靠改变质量、灯数或统计窗口通过。

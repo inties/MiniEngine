@@ -1,6 +1,6 @@
 # Forward+ 的 16 组配置对照
 
-**选用 V00，无 Wave 兼容配置为 V00。** 合格组中 V03 的同帧合计耗时中位数最低，为 1.6116 ms。与最低值的差距不超过各自噪声界的配置为 V00, V01, V02, V03, V08, V09, V10, V11, V13, V15。按[设计第 8 节](../../../openspec/changes/add-bistro-forward-plus/design.md)依次优先 Wave 开关少、16×16、64 线程、仅深度归约使用 Wave 的方案。
+**选用 V00，无 Wave 兼容配置为 V00。** 合格组中 V03 的同帧合计耗时中位数最低，为 1.6116 ms。与最低值的差距不超过各自噪声界的配置为 V00, V01, V02, V03, V08, V09, V10, V11, V13, V15。按[设计第 8 节](../../../openspec/changes/archive/2026-12-23-add-bistro-forward-plus/design.md)依次优先 Wave 开关少、16×16、64 线程、仅深度归约使用 Wave 的方案。
 
 [配置汇总](2026-12-23-ME-CPU-plus-95-compare.csv) · [逐轮时钟与窗口索引](2026-12-23-ME-CPU-plus-95-rounds.csv) · [着色器哈希与调度尺寸](2026-12-23-ME-CPU-plus-95-shaders.csv) · [候选灯统计](../candidates/README.md)
 

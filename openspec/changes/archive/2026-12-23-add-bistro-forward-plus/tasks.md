@@ -26,7 +26,7 @@
 
 ## 4. 第二阶段 · Forward+ 性能对照与选型
 
-首轮完成功能和画面验证后，按用户追加要求执行第 7、8 节性能对照。[性能报告](../../../profile-result/2026-12-23-Bistro-Forward-Plus/README.md)汇总配置选型、三种绘制路径、可见窗口复核、分析器和时钟限制。[单帧候选灯统计](../../../profile-result/2026-12-23-Bistro-Forward-Plus/candidates/README.md)使用独立回读，计时窗口关闭回读。
+首轮完成功能和画面验证后，按用户追加要求执行第 7、8 节性能对照。[性能报告](../../../../profile-result/2026-12-23-Bistro-Forward-Plus/README.md)汇总配置选型、三种绘制路径、可见窗口复核、分析器和时钟限制。[单帧候选灯统计](../../../../profile-result/2026-12-23-Bistro-Forward-Plus/candidates/README.md)使用独立回读，计时窗口关闭回读。
 
 对照入口见提交 `7198021e`。使用 DXC `-T cs_6_2 -E main` 编译 `FillLightGridCS_{16,32}.hlsl`，分别组合 `-D GROUP_X=8` 或 `-D GROUP_X=16`（Y 固定为 8），独立添加或省略 `-D WAVE_DEPTH` 和 `-D WAVE_INDICES`。在支持 Wave 的 RTX 2060 SUPER 上，1080p 对应 Dispatch 为 120×68 或 60×34。16 组均核对 95 灯、128 灯重叠和天空，同尺寸候选集合一致。正式工程只编译 16×16 入口。
 
