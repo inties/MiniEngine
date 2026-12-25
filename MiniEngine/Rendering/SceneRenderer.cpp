@@ -29,6 +29,9 @@ namespace
     const char* s_DrawingModeLabels[] = { "CPU", "Indirect All", "GPU Cull" };
     EnumVar s_DrawingMode("Renderer/Drawing Mode", static_cast<int32_t>(DrawingMode::CPU), 3, s_DrawingModeLabels);
 
+    const char* s_LightingModeLabels[] = { "Forward", "Forward+" };
+    EnumVar s_LightingMode("Renderer/Lighting Mode", 1, 2, s_LightingModeLabels);
+
     BoolVar s_SeparateZPass("Renderer/Separate Z Pass", true);
 
     bool s_VerifyGpuFrameRequested = false;
@@ -77,6 +80,9 @@ void SceneRenderer::LoadDefaultIBLTextures()
 bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std::wstring& errorOut)
 {
     Shutdown();
+
+    if (!Lighting::PreparePointLights(scene.GetPointLights().size(), errorOut))
+        return false;
 
     MotionBlur::Enable = false;
     TemporalEffects::EnableTAA = true;
@@ -150,6 +156,7 @@ void SceneRenderer::Shutdown()
     m_Data.Shutdown();
     m_GpuReady = false;
     m_GpuUnavailableReason.clear();
+    m_LastLightingStatus.clear();
     m_HasLoggedMode = false;
     m_LastFallbackReason.clear();
     Renderer::SetIBLTextures(nullptr, nullptr);
@@ -202,6 +209,45 @@ void SceneRenderer::UpdateViewport()
     m_MainScissor.bottom = (LONG)g_SceneColorBuffer.GetHeight();
 }
 
+Lighting::ClusterGrid SceneRenderer::PrepareLighting(const Camera& camera, bool needColor, GlobalConstants& globals)
+{
+    const bool requestGrid = s_LightingMode == 1;
+    Lighting::ClusterGrid grid = {};
+    const char* status = "Forward";
+    if (!needColor)
+        status = "skipped (no color pass)";
+    else if (!globals.PointLightCount)
+        status = "skipped (no point lights)";
+    else if (requestGrid)
+    {
+        if (const char* fallback = Lighting::PrepareGrid(grid, camera, globals.PointLightCount))
+            status = fallback;
+        else
+        {
+            status = "Forward+";
+            globals.UseLightGrid = 1;
+            globals.TileCountX = grid.nx;
+            globals.TileCountY = grid.ny;
+            globals.TileDim = grid.tileSize;
+            globals.SliceCount = grid.slices;
+            globals.NearZ = grid.nearZ;
+            globals.InvLogStep = grid.invLogStep;
+        }
+    }
+
+    if (m_LastLightingRequest != requestGrid || m_LastLightingStatus != status ||
+        grid.nx != m_LastGrid.nx || grid.ny != m_LastGrid.ny)
+    {
+        Utility::Printf("[SceneRenderer] Lighting Mode: requested=%s, effective=%s, tile=%u, slices=%u, grid=%ux%ux%u\n",
+            s_LightingModeLabels[requestGrid], status, grid.tileSize, grid.slices,
+            grid.nx, grid.ny, globals.SliceCount);
+        m_LastLightingRequest = requestGrid;
+        m_LastLightingStatus = status;
+        m_LastGrid = grid;
+    }
+    return grid;
+}
+
 void SceneRenderer::Render(const Scene& scene)
 {
     UpdateViewport();
@@ -225,7 +271,6 @@ void SceneRenderer::Render(const Scene& scene)
     }
 
     ParticleEffectManager::Update(gfxContext.GetComputeContext(), Graphics::GetFrameTime());
-    Renderer::UpdateGlobalDescriptors();
 
     const SceneDirectionalLight& sun = scene.GetSunLight();
     const Vector3 sunDirection = Normalize(sun.direction);
@@ -243,6 +288,11 @@ void SceneRenderer::Render(const Scene& scene)
     RenderView shadowView{ViewId::Shadow, m_SunShadowCamera, globals};
     Renderer::FillViewConstants(mainView.globals, mainView.camera);
     Renderer::FillViewConstants(shadowView.globals, shadowView.camera);
+    if (options.needColor)
+        mainView.globals.PointLightCount = Lighting::UploadPointLights(gfxContext, scene);
+
+    const Lighting::ClusterGrid grid = PrepareLighting(camera, options.needColor, mainView.globals);
+    Renderer::UpdateGlobalDescriptors();
 
     {
         ScopedTimer _prof(L"CPU Collect & Sort Main", gfxContext);
@@ -269,6 +319,8 @@ void SceneRenderer::Render(const Scene& scene)
         gfxContext.SetViewportAndScissor(m_MainViewport, m_MainScissor);
         draw(mainView, RenderPass::Depth, L"GPU Draw Depth");
     }
+    if (mainView.globals.UseLightGrid)
+        Lighting::FillLightGrid(gfxContext, camera, m_MainViewport, mainView.globals.PointLightCount, grid);
     SSAO::Render(gfxContext, camera);
 
     if (options.needColor)

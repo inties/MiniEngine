@@ -2,6 +2,7 @@
 
 #include "CpuRenderer.h"
 #include "GpuDrivenRenderer.h"
+#include "LightManager.h"
 #include "RenderScene.h"
 #include "../Core/ShadowCamera.h"
 
@@ -30,6 +31,7 @@ public:
 private:
     void LoadDefaultIBLTextures();
     void UpdateViewport();
+    Lighting::ClusterGrid PrepareLighting(const Math::Camera& camera, bool needColor, GlobalConstants& globals);
     void LogModeStateIfChanged(DrawingMode requested, DrawingMode effective, const std::wstring& reason);
 
     D3D12_VIEWPORT m_MainViewport = {};
@@ -42,6 +44,9 @@ private:
     std::wstring m_GpuUnavailableReason;
     GpuDrivenRenderer m_GpuDrivenRenderer;
 
+    Lighting::ClusterGrid m_LastGrid = {};
+    bool m_LastLightingRequest = false;
+    std::string m_LastLightingStatus;
     bool m_HasLoggedMode = false;
     DrawingMode m_LastRequestedMode = DrawingMode::CPU;
     DrawingMode m_LastEffectiveMode = DrawingMode::CPU;

@@ -124,9 +124,9 @@ void Renderer::Initialize()
         g_SSAOFullScreen.GetSRV(),
         g_ShadowBuffer.GetSRV(),
         Lighting::m_LightBuffer.GetSRV(),
-        Lighting::m_LightShadowArray.GetSRV(),
+        GetDefaultTexture(kBlackTransparent2D),
         Lighting::m_LightGrid.GetSRV(),
-        Lighting::m_LightGridBitMask.GetSRV(),
+        Lighting::m_LightIndices.GetSRV(),
     };
 
     g_Device->CopyDescriptors(1, &m_CommonTextures, &DestCount, DestCount, SourceTextures, SourceCounts, D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -139,6 +139,19 @@ void Renderer::Initialize()
 
 void Renderer::UpdateGlobalDescriptors(void)
 {
+    static uint32_t lightID = 0, headerID = 0, indexID = 0;
+    if (lightID != Lighting::m_LightBuffer.GetVersionID() ||
+        headerID != Lighting::m_LightGrid.GetVersionID() || indexID != Lighting::m_LightIndices.GetVersionID())
+    {
+        const uint32_t stride = s_TextureHeap.GetDescriptorSize();
+        g_Device->CopyDescriptorsSimple(1, m_CommonTextures + 4 * stride, Lighting::m_LightBuffer.GetSRV(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        g_Device->CopyDescriptorsSimple(1, m_CommonTextures + 6 * stride, Lighting::m_LightGrid.GetSRV(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        g_Device->CopyDescriptorsSimple(1, m_CommonTextures + 7 * stride, Lighting::m_LightIndices.GetSRV(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        lightID = Lighting::m_LightBuffer.GetVersionID();
+        headerID = Lighting::m_LightGrid.GetVersionID();
+        indexID = Lighting::m_LightIndices.GetVersionID();
+    }
+
     if (g_SSAOFullScreenID == g_SSAOFullScreen.GetVersionID() &&
         g_ShadowBufferID == g_ShadowBuffer.GetVersionID())
     {

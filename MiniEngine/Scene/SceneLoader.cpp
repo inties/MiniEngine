@@ -114,7 +114,8 @@ namespace
     }
 
     bool ReadFloatArray(const json& parent, const char* key, float* out, size_t count,
-        const std::wstring& sourceLabel, const std::wstring& contextLabel, std::wstring& errorOut)
+        const std::wstring& sourceLabel, const std::wstring& contextLabel, std::wstring& errorOut,
+        bool nonNegative = false)
     {
         auto it = parent.find(key);
         if (it == parent.end())
@@ -140,6 +141,12 @@ namespace
             {
                 errorOut = sourceLabel + L": " + contextLabel + L" field '" +
                     Utility::UTF8ToWideString(key) + L"' contains a non-finite number.";
+                return false;
+            }
+            if (nonNegative && val < 0.0)
+            {
+                errorOut = sourceLabel + L": " + contextLabel + L" field '" +
+                    Utility::UTF8ToWideString(key) + L"' contains a negative number.";
                 return false;
             }
             out[i] = static_cast<float>(val);
@@ -214,6 +221,41 @@ namespace
                 return false;
             }
             outNode.scale = static_cast<float>(scaleIt->get<double>());
+        }
+
+        auto lightIt = jNode.find("pointLight");
+        if (lightIt != jNode.end())
+        {
+            const std::wstring label = idLabel + L" pointLight";
+            if (!lightIt->is_object())
+            {
+                errorOut = filePath + L": " + label + L" must be an object.";
+                return false;
+            }
+
+            ScenePointLightDesc& light = outNode.pointLight;
+            light.specified = true;
+            if (!ReadFloatArray(*lightIt, "color", light.color, 3, filePath, label, errorOut, true))
+                return false;
+
+            auto range = lightIt->find("range");
+            if (range == lightIt->end() || !range->is_number())
+            {
+                errorOut = filePath + L": " + label + L".range must be a number.";
+                return false;
+            }
+            light.range = range->get<float>();
+
+            auto intensity = lightIt->find("intensity");
+            if (intensity != lightIt->end())
+            {
+                if (!intensity->is_number() || intensity->get<double>() < 0.0)
+                {
+                    errorOut = filePath + L": " + label + L".intensity must be a non-negative number.";
+                    return false;
+                }
+                light.intensity = intensity->get<float>();
+            }
         }
 
         auto animIt = jNode.find("animation");
@@ -396,6 +438,26 @@ namespace
                ParseEnvironmentJson(root, filePath, outDesc.environment, errorOut);
     }
 
+    // Check the packed float products even in builds using /fp:fast.
+#pragma float_control(precise, on, push)
+    const wchar_t* InvalidPointLightField(const ScenePointLightDesc& light)
+    {
+        const float rangeSq = light.range * light.range;
+        if (!(light.range > 0.0f && rangeSq > 0.0f && std::isfinite(rangeSq)))
+            return L"range";
+        if (!std::isfinite(light.intensity) || light.intensity < 0.0f)
+            return L"intensity";
+        for (float channel : light.color)
+        {
+            if (!std::isfinite(channel) || channel < 0.0f)
+                return L"color";
+            if (!std::isfinite(channel * light.intensity))
+                return L"color * intensity";
+        }
+        return nullptr;
+    }
+#pragma float_control(pop)
+
     // Validates all semantic constraints on a SceneDescription and produces a
     // parent-before-child topological ordering of indices into desc.nodes.
     bool ValidateDescription(
@@ -439,6 +501,15 @@ namespace
             {
                 errorOut = sourceLabel + L": node " + std::to_wstring(node.id) + L" has zero or non-finite rotation quaternion.";
                 return false;
+            }
+
+            if (node.pointLight.specified)
+            {
+                if (const wchar_t* field = InvalidPointLightField(node.pointLight))
+                {
+                    errorOut = sourceLabel + L": node id " + std::to_wstring(node.id) + L" has invalid pointLight." + field + L".";
+                    return false;
+                }
             }
 
             if (node.animation.specified && node.model.empty())
@@ -608,6 +679,15 @@ bool SceneLoader::WriteDescription(const std::wstring& filePath, const SceneDesc
                 { "loop", node.animation.loop }
             };
         }
+        const ScenePointLightDesc& light = node.pointLight;
+        if (light.specified)
+        {
+            jNode["pointLight"] = {
+                { "color", { light.color[0], light.color[1], light.color[2] } },
+                { "intensity", light.intensity },
+                { "range", light.range }
+            };
+        }
         nodes.push_back(std::move(jNode));
     }
     root["nodes"] = std::move(nodes);
@@ -714,6 +794,13 @@ bool SceneLoader::BuildScene(
         const Vector3 pos(src.position[0], src.position[1], src.position[2]);
         dst.localTransform = UniformTransform(rot, Scalar(src.scale), pos);
         dst.worldTransform = dst.localTransform;
+
+        const ScenePointLightDesc& light = src.pointLight;
+        if (light.specified)
+        {
+            outScene.m_PointLights.push_back({ runtimeIdx, Vector3(light.color[0], light.color[1], light.color[2]),
+                light.intensity, light.range });
+        }
 
         if (!src.model.empty())
         {

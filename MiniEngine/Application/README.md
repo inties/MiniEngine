@@ -61,6 +61,7 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 场景文件描述固定层级的节点数组、初始相机、方向光和环境配置（默认示例见 [Assets/Scenes/Bistro.scene.json](../../Assets/Scenes/Bistro.scene.json)）：
 
 - `nodes`：每个节点包含唯一整数 `id`、可选 `name`、可选整数 `parent`（省略为根节点，允许子节点写在父节点之前）、可选 `model` 路径（省略为空分组节点）、`position`（3 元素数组）、`rotation`（`xyzw` 单位四元数）、正数统一缩放 `scale` 以及可选 `animation`（`clip` 从 0 开始，`loop` 默认为 `true`；省略时沿用循环播放全部动画的旧行为）。
+- 节点可带一个 `pointLight`，例如 `"pointLight": {"color": [1, 1, 1], "intensity": 300, "range": 7.75}`。线性 RGB 默认白色，强度默认 1 cd，均须非负。半径以米为单位，必填且大于零，属性和打包结果须为有限浮点数，半径平方不能为零。灯位取节点世界原点，继承父链变换，半径和强度不随缩放改变。灯可和模型共用节点。渲染器按场景点光总数分配缓冲，零强度也计入，太阳不计入。超出缓冲寻址范围时初始化会报告所需容量并退出。
 - `camera`：可选 `eye` 与 `target` 三维坐标。
 - `sun`：可选方向光 `direction`（沿用着色器 `SunDirection` 约定）、`color` 与 `intensity`。
 - `environment`：可选成对 `diffuse` / `specular` IBL 贴图路径及 `bias`；未指定贴图时沿用 `Textures/` 目录自动发现逻辑。
@@ -70,6 +71,10 @@ MiniEngine 正式应用程序位于 `MiniEngine/Application/`，主解决方案�
 
 按 `Backspace` 打开调试菜单，进入 `Renderer` 分组可切换绘制模式或触发单帧核验（无需额外命令行参数）：
 
+- **`Renderer/Lighting Mode`** 默认为 `Forward+`，也可以切换到逐片元遍历全部点光的 `Forward`。两种模式共用点光数据和光照计算，均无点光阴影，可能出现隔墙受光。
+  - `Forward+` 沿观察空间深度对屏幕块做对数分层。不透明、镂空、半透明片元按自身深度查找候选灯。关闭 `Separate Z Pass` 不会关闭分层光照。零灯和仅显示 SSAO 调试结果时跳过点光。
+  - 网格固定使用 128×128 像素的屏幕块和 64 个深度层，每格由 32 个线程处理。扩大缓冲时可能短暂停顿。
+  - 每格最多暂存 256 个索引，全局池按每格平均最多 32 项预留。单格命中超过 256 盏或池剩余空间不足时，该格遍历全场景点光。整张网格无法构建时当帧使用 `Forward`，条件恢复后自动重试。调试日志记录请求、生效模式、参数和网格尺寸。
 - **`Renderer/Drawing Mode`**：包含 `CPU`（默认）、`Indirect All` 与 `GPU Cull` 三档。
   - `CPU`：保留原有逐视图 CPU 视锥测试、统一距离排序与逐网格绘制。
   - `Indirect All`：跳过六平面视锥判定，保留完整 GPU 分组压紧、命令模板构建、Bindless 材质访问与按管线批次的 `ExecuteIndirect` 路径，用于对照和排查间接绘制链。

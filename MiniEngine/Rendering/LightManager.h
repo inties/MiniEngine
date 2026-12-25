@@ -15,40 +15,33 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 class StructuredBuffer;
 class ByteAddressBuffer;
-class ColorBuffer;
-class ShadowBuffer;
+struct D3D12_VIEWPORT;
+namespace Math { class Camera; }
 class GraphicsContext;
-class IntVar;
-namespace Math
-{
-    class Vector3;
-    class Matrix4;
-    class Camera;
-}
+class Scene;
 
 namespace Lighting
 {
-    extern IntVar LightGridDim;
+    struct ClusterGrid
+    {
+        static constexpr uint32_t tileSize = 128, slices = 64;
+        uint32_t nx, ny, indexCapacity;
+        float nearZ, farZ, logStep, invLogStep;
+    };
 
-    enum { MaxLights = 128 };
-
-    //LightData m_LightData[MaxLights];
     extern StructuredBuffer m_LightBuffer;
     extern ByteAddressBuffer m_LightGrid;
+    extern ByteAddressBuffer m_LightIndices;
 
-    extern ByteAddressBuffer m_LightGridBitMask;
-    extern std::uint32_t m_FirstConeLight;
-    extern std::uint32_t m_FirstConeShadowedLight;
-
-    extern ColorBuffer m_LightShadowArray;
-    extern ShadowBuffer m_LightShadowTempBuffer;
-    extern Math::Matrix4 m_LightShadowMatrix[MaxLights];
-
-    void InitializeResources(void);
-    void CreateRandomLights(const Math::Vector3 minBound, const Math::Vector3 maxBound);
-    void FillLightGrid(GraphicsContext& gfxContext, const Math::Camera& camera);
-    void Shutdown(void);
+    void InitializeResources();
+    bool PreparePointLights(size_t count, std::wstring& errorOut);
+    uint32_t UploadPointLights(GraphicsContext& context, const Scene& scene);
+    const char* PrepareGrid(ClusterGrid& grid, const Math::Camera& camera, uint32_t pointLightCount);
+    void FillLightGrid(GraphicsContext& context, const Math::Camera& camera,
+        const D3D12_VIEWPORT& viewport, uint32_t pointLightCount, const ClusterGrid& grid);
+    void Shutdown();
 }
