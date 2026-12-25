@@ -23,9 +23,6 @@
 #include "PipelineState.h"
 #include "RootSignature.h"
 #include "CompiledShaders/FillLightGridCS_32.h"
-#include "CompiledShaders/FillLightGridCS_64.h"
-#include "CompiledShaders/FillLightGridCS_128.h"
-#include "CompiledShaders/FillLightGridCS_256.h"
 #include "../Scene/Scene.h"
 
 using namespace Graphics;
@@ -54,9 +51,7 @@ namespace Lighting
     static constexpr uint64_t MaxElements = 1ull << D3D12_REQ_BUFFER_RESOURCE_TEXEL_COUNT_2_TO_EXP;
     static constexpr uint32_t LocalCapacity = 256;
     static RootSignature m_FillLightRootSig;
-    static ComputePSO m_FillLightGridCS[] = {
-        L"Fill Light Grid 32 CS", L"Fill Light Grid 64 CS", L"Fill Light Grid 128 CS", L"Fill Light Grid 256 CS"
-    };
+    static ComputePSO m_FillLightGridCS(L"Fill Light Grid 32 CS");
 }
 
 void Lighting::InitializeResources()
@@ -67,19 +62,9 @@ void Lighting::InitializeResources()
     m_FillLightRootSig[2].InitAsDescriptorRange(D3D12_DESCRIPTOR_RANGE_TYPE_UAV, 0, 3);
     m_FillLightRootSig.Finalize(L"FillLightRS");
 
-    const D3D12_SHADER_BYTECODE shaders[] = {
-        { g_pFillLightGridCS_32, sizeof(g_pFillLightGridCS_32) },
-        { g_pFillLightGridCS_64, sizeof(g_pFillLightGridCS_64) },
-        { g_pFillLightGridCS_128, sizeof(g_pFillLightGridCS_128) },
-        { g_pFillLightGridCS_256, sizeof(g_pFillLightGridCS_256) }
-    };
-    static_assert(_countof(shaders) == _countof(m_FillLightGridCS));
-    for (uint32_t i = 0; i < _countof(shaders); ++i)
-    {
-        m_FillLightGridCS[i].SetRootSignature(m_FillLightRootSig);
-        m_FillLightGridCS[i].SetComputeShader(shaders[i]);
-        m_FillLightGridCS[i].Finalize();
-    }
+    m_FillLightGridCS.SetRootSignature(m_FillLightRootSig);
+    m_FillLightGridCS.SetComputeShader(g_pFillLightGridCS_32, sizeof(g_pFillLightGridCS_32));
+    m_FillLightGridCS.Finalize();
 
     m_LightBuffer.Create(L"Point Lights", 1, sizeof(GpuPointLight));
     m_LightGrid.Create(L"Cluster Headers", 1, 8);
@@ -142,7 +127,7 @@ const char* Lighting::PrepareGrid(ClusterGrid& grid, const Math::Camera& camera,
     const uint64_t nx = (width + grid.tileSize - 1) / grid.tileSize;
     const uint64_t ny = (height + grid.tileSize - 1) / grid.tileSize;
     constexpr uint32_t maxGroups = D3D12_CS_DISPATCH_MAX_THREAD_GROUPS_PER_DIMENSION;
-    if (!nx || !ny || nx > maxGroups || ny > maxGroups || grid.slices > maxGroups)
+    if (!nx || !ny || nx > maxGroups || ny > maxGroups)
         return "Forward (invalid cluster dispatch dimensions)";
 
     grid.nearZ = camera.GetNearClip();
@@ -203,7 +188,7 @@ void Lighting::FillLightGrid(GraphicsContext& gfxContext, const Math::Camera& ca
     context.TransitionResource(m_LightGrid, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     context.TransitionResource(m_LightIndices, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     context.SetRootSignature(m_FillLightRootSig);
-    context.SetPipelineState(m_FillLightGridCS[grid.threadVariant]);
+    context.SetPipelineState(m_FillLightGridCS);
     context.SetDynamicConstantBufferView(0, sizeof(constants), &constants);
     context.SetDynamicDescriptor(1, 0, m_LightBuffer.GetSRV());
     context.SetDynamicDescriptor(2, 0, m_LightGrid.GetUAV());

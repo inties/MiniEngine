@@ -28,11 +28,9 @@ namespace Lighting
 {
     struct ClusterGrid
     {
-        uint32_t tileSize, slices, threadVariant;
+        static constexpr uint32_t tileSize = 128, slices = 64;
         uint32_t nx, ny, indexCapacity;
         float nearZ, farZ, logStep, invLogStep;
-
-        uint32_t ThreadCount() const { return 32u << threadVariant; }
     };
 
     extern StructuredBuffer m_LightBuffer;

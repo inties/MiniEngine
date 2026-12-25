@@ -32,15 +32,6 @@ namespace
     const char* s_LightingModeLabels[] = { "Forward", "Forward+" };
     EnumVar s_LightingMode("Renderer/Lighting Mode", 1, 2, s_LightingModeLabels);
 
-    const char* s_TileLabels[] = { "16", "32", "64", "128" };
-    const char* s_SliceLabels[] = { "8", "16", "24", "32", "48", "64" };
-    constexpr uint32_t s_SliceCounts[] = { 8, 16, 24, 32, 48, 64 };
-    static_assert(_countof(s_SliceLabels) == _countof(s_SliceCounts));
-    const char* s_ThreadLabels[] = { "32", "64", "128", "256" };
-    EnumVar s_TileSize("Renderer/Cluster Tile Size", 3, _countof(s_TileLabels), s_TileLabels);
-    EnumVar s_Slices("Renderer/Cluster Z Slices", 5, _countof(s_SliceLabels), s_SliceLabels);
-    EnumVar s_Threads("Renderer/Cluster Threads", 0, _countof(s_ThreadLabels), s_ThreadLabels);
-
     BoolVar s_SeparateZPass("Renderer/Separate Z Pass", true);
 
     bool s_VerifyGpuFrameRequested = false;
@@ -221,7 +212,7 @@ void SceneRenderer::UpdateViewport()
 Lighting::ClusterGrid SceneRenderer::PrepareLighting(const Camera& camera, bool needColor, GlobalConstants& globals)
 {
     const bool requestGrid = s_LightingMode == 1;
-    Lighting::ClusterGrid grid = { 16u << s_TileSize, s_SliceCounts[s_Slices], uint32_t(s_Threads) };
+    Lighting::ClusterGrid grid = {};
     const char* status = "Forward";
     if (!needColor)
         status = "skipped (no color pass)";
@@ -245,11 +236,10 @@ Lighting::ClusterGrid SceneRenderer::PrepareLighting(const Camera& camera, bool 
     }
 
     if (m_LastLightingRequest != requestGrid || m_LastLightingStatus != status ||
-        grid.tileSize != m_LastGrid.tileSize || grid.slices != m_LastGrid.slices ||
-        grid.threadVariant != m_LastGrid.threadVariant || grid.nx != m_LastGrid.nx || grid.ny != m_LastGrid.ny)
+        grid.nx != m_LastGrid.nx || grid.ny != m_LastGrid.ny)
     {
-        Utility::Printf("[SceneRenderer] Lighting Mode: requested=%s, effective=%s, tile=%u, slices=%u, threads=%u, grid=%ux%ux%u\n",
-            s_LightingModeLabels[requestGrid], status, grid.tileSize, grid.slices, grid.ThreadCount(),
+        Utility::Printf("[SceneRenderer] Lighting Mode: requested=%s, effective=%s, tile=%u, slices=%u, grid=%ux%ux%u\n",
+            s_LightingModeLabels[requestGrid], status, grid.tileSize, grid.slices,
             grid.nx, grid.ny, globals.SliceCount);
         m_LastLightingRequest = requestGrid;
         m_LastLightingStatus = status;
