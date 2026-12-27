@@ -94,6 +94,9 @@
     <None Include="Shaders\MeshletMS.hlsli">
       <Filter>Shaders</Filter>
     </None>
+    <None Include="Shaders\MeshletAccess.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
     <None Include="Shaders\MeshletData.hlsli">
       <Filter>Shaders</Filter>
     </None>

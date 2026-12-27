@@ -9,7 +9,7 @@ class MeshletPipeline
 {
 public:
     enum Slot { Constants, Globals, Transforms, Materials, Common, Textures, Samplers, GeometryTable,
-        ModelData, TransformIDs, Joints, DirectCount };
+        ModelData, Joints, DirectCount };
     enum IndirectSlot { Objects = ModelData, Groups, Visible, Indices, Models, IndirectCount };
 
     void Initialize(bool indirect);

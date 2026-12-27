@@ -1,29 +1,8 @@
-#include "MeshletData.hlsli"
 #ifndef GPU_DRIVEN
 #define ENABLE_SKINNING
 #endif
 #include "VertexTransform.hlsli"
-
-StructuredBuffer<GpuMeshletGeometry> GeometryTable : register(t0, space3);
-StructuredBuffer<TransformData> Transforms : register(t1, space2);
-
-#ifdef GPU_DRIVEN
-#include "GpuScene.hlsli"
-cbuffer DispatchConstants : register(b0, space3) { uint firstIndex; }
-StructuredBuffer<GpuObject> Objects : register(t0, space2);
-StructuredBuffer<GpuMaterial> Materials : register(t3, space2);
-StructuredBuffer<GroupInfo> GroupTable : register(t3, space3);
-StructuredBuffer<uint2> VisibleMeshlets : register(t4, space3);
-StructuredBuffer<uint> BinnedIndices : register(t5, space3);
-ByteAddressBuffer Models[] : register(t0, space4);
-#else
-cbuffer DispatchConstants : register(b0, space3)
-{
-    uint geometryIndex, firstMeshlet, firstInstance, baseColorUV;
-}
-ByteAddressBuffer ModelData : register(t1, space3);
-StructuredBuffer<uint> TransformIDs : register(t2, space3);
-#endif
+#include "MeshletAccess.hlsli"
 
 #ifdef DEPTH_PASS
 struct Vertex
@@ -38,85 +17,32 @@ struct Vertex
 #define Vertex ColorVaryings
 #endif
 
-float4 DecodeDirection(uint packed)
-{
-    uint4 values = (packed >> uint4(0, 10, 20, 30)) & uint4(1023, 1023, 1023, 3);
-    return (float4(values) * float4(1.0 / 1023, 1.0 / 1023, 1.0 / 1023, 1.0 / 3)) * 2 - 1;
-}
-
-float2 DecodeUV(uint packed)
-{
-    return f16tof32(uint2(packed & 65535, packed >> 16));
-}
-
-uint4 DecodeShorts(uint2 packed)
-{
-    return uint4(packed.x & 65535, packed.x >> 16, packed.y & 65535, packed.y >> 16);
-}
-
 [outputtopology("triangle")]
 [numthreads(64, 1, 1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
     out vertices Vertex verticesOut[64], out indices uint3 trianglesOut[126])
 {
-#ifdef GPU_DRIVEN
-    // One group consumes a single {instanceID, meshletID} pair and therefore one model.
-    uint2 pair = VisibleMeshlets[BinnedIndices[firstIndex + group.x]];
-    GpuObject obj = Objects[pair.x];
-    GpuMeshletGeometry g = GeometryTable[GroupTable[obj.groupID].geometryIndex];
-    ByteAddressBuffer data = Models[g.bufferIndex];
-    uint meshlet = pair.y;
-    uint material = obj.materialIndex;
-    uint transformID = obj.transformIndex;
-#ifdef ENABLE_ALPHATEST
-    uint baseColorUV = Materials[material].flags & 1;
-#endif
-#else
-    GpuMeshletGeometry g = GeometryTable[geometryIndex];
-    ByteAddressBuffer data = ModelData;
-    uint meshlet = firstMeshlet + group.x;
-    uint material = 0;
-    uint transformID = TransformIDs[firstInstance + group.y];
-#endif
-    uint4 d = data.Load4(g.meshletOffset + 16 * meshlet);
+    MeshletWork work = LoadWork(group);
+    uint4 d = LoadMeshlet(work);
     SetMeshOutputCounts(d.y, d.w);
-#ifdef GPU_DRIVEN
-    // At most 126 triangles per meshlet, with 64 lanes per group.
     [unroll(2)]
-#endif
     for (uint t = lane; t < d.w; t += 64)
-    {
-        uint tri = data.Load(g.meshletTriangleOffset + 4 * (d.z + t));
-        trianglesOut[t] = (tri >> uint3(0, 10, 20)) & 1023;
-    }
+        trianglesOut[t] = LoadTriangle(work.geometry, d.z + t);
     if (lane >= d.y)
         return;
 
-    uint v = data.Load(g.meshletVertexOffset + 4 * (d.x + lane));
-    uint address = g.vertexOffset + g.vertexStride * v;
-    float4 pos = float4(asfloat(data.Load3(address)), 1);
-    TransformData transform = Transforms[transformID];
-    bool hasUV0 = (g.attributeFlags & 8) != 0;
-    bool hasUV1 = (g.attributeFlags & 16) != 0;
-    uint uvAddress = address + 16 + ((g.attributeFlags & 4) ? 4 : 0);
-#ifndef DEPTH_PASS
-    float3 normal = DecodeDirection(data.Load(address + 12)).xyz;
-#ifndef NO_TANGENT_FRAME
-    float4 tangent = DecodeDirection(data.Load(address + 16));
-#endif
-#endif
+    MeshletVertex v = LoadVertex(work.geometry, d.x + lane, work.obj.materialIndex);
+    TransformData transform = LoadTransform(work.obj.transformIndex);
 #ifdef ENABLE_SKINNING
-    if (g.attributeFlags & 32)
+    if (work.geometry.attributeFlags & 32)
     {
-        uint4 joint = data.Load4(address + g.vertexStride - 16);
-        uint4 indices = DecodeShorts(joint.xy);
-        float4 weights = NormalizeWeights(float4(DecodeShorts(joint.zw)) * (1.0 / 65535));
-        pos = mul(SkinPositionMatrix(indices, weights), pos);
+        float4 weights = NormalizeWeights(v.weights);
+        v.pos = mul(SkinPositionMatrix(v.indices, weights), v.pos);
 #ifndef DEPTH_PASS
-        float4x3 skinNormal = SkinNormalMatrix(indices, weights);
-        normal = mul(skinNormal, normal).xyz;
+        float4x3 skinNormal = SkinNormalMatrix(v.indices, weights);
+        v.normal = mul(skinNormal, v.normal).xyz;
 #ifndef NO_TANGENT_FRAME
-        tangent.xyz = mul(skinNormal, tangent.xyz).xyz;
+        v.tangent.xyz = mul(skinNormal, v.tangent.xyz).xyz;
 #endif
 #endif
     }
@@ -124,23 +50,21 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
 
     Vertex result;
     float3 worldPos;
-    result.position = TransformPosition(transform, pos, worldPos);
-#ifdef ENABLE_ALPHATEST
-    bool present = baseColorUV ? hasUV1 : hasUV0;
-    result.uv0 = present ? DecodeUV(data.Load(uvAddress + (baseColorUV && hasUV0 ? 4 : 0))) : 0;
-    result.materialID = material;
-#elif !defined(DEPTH_PASS)
+    result.position = TransformPosition(transform, v.pos, worldPos);
+#ifndef DEPTH_PASS
     result.worldPos = worldPos;
     result.sunShadowCoord = mul(SunShadowMatrix, float4(worldPos, 1)).xyz;
-    result.normal = mul(NormalMatrix(transform), normal);
+    result.normal = mul(NormalMatrix(transform), v.normal);
 #ifndef NO_TANGENT_FRAME
-    result.tangent = float4(mul(NormalMatrix(transform), tangent.xyz), tangent.w);
+    result.tangent = float4(mul(NormalMatrix(transform), v.tangent.xyz), v.tangent.w);
 #endif
-    result.uv0 = hasUV0 ? DecodeUV(data.Load(uvAddress)) : 0;
 #ifndef NO_SECOND_UV
-    result.uv1 = DecodeUV(data.Load(uvAddress + (hasUV0 ? 4 : 0)));
+    result.uv1 = v.uv1;
 #endif
-    result.materialID = material;
+#endif
+#if defined(ENABLE_ALPHATEST) || !defined(DEPTH_PASS)
+    result.uv0 = v.uv0;
+    result.materialID = work.obj.materialIndex;
 #endif
     verticesOut[lane] = result;
 }

@@ -94,6 +94,7 @@
     <None Include="Shaders\CullConstants.hlsli" />
     <None Include="Shaders\MeshletFrustum.hlsli" />
     <None Include="Shaders\MeshletMS.hlsli" />
+    <None Include="Shaders\MeshletAccess.hlsli" />
     <None Include="Shaders\MeshletData.hlsli" />
     <None Include="Shaders\VertexTransform.hlsli" />
     <None Include="Shaders\ModelShaderInterface.hlsli" />

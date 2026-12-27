@@ -1,203 +1,242 @@
 ## Context
 
-[提案](proposal.md) 的目标是降低部分可见网格的几何工作量。基线为 `c9b4a881`。下文未标为现状的接口、格式、数值和执行顺序是本次提案的实施约定。路径相对 `MiniEngine/`。
+### 性能问题与证据
 
-| 现状 | 对实现的约束 |
-|---|---|
-| `Model/MeshConvert.cpp::OptimizeMesh` 同时做索引优化、属性补齐和传统 VB/IB 打包。`ModelConvert.cpp::CompileMesh` 按材质、索引宽度及属性分组。`BuildH3D.cpp` 也调用它 | 必须在打包前分流，保持分组顺序、切线计算和共享节点关系 |
-| `ModelLoader` 按规范化路径去重，`EngineApp` 经 `TakeGeometryUploads()` 仅交接一次。`RenderScene::RegisterGeometry` 用 VB/IB 偏移和 Draw 数组推断身份 | 新缓存直接保存逻辑几何编号。上传所有权按编码分离，运行中不持有加载器 |
-| `CpuRenderer` 负责全量或直接子集的排序和绑定。`GpuDrivenRenderer` 在重排后的对象数组内按组压紧可见 ID，按实际 PSO 构造模板 | 共享可见性算法，各后端独立解析管线。对象下标在重排后不等于场景绘制项下标 |
-| `SceneRenderer` 先画主深度，再画阴影，随后回到主颜色和透明。主颜色通常使用深度相等测试 | 阴影不能覆盖主视图结果。深度与颜色对位置和镂空 UV 必须一致 |
+传统索引绘制（Indexed）以网格实例为单位剔除。一面长墙只要有一角进入视野，整面墙的几何就会送去绘制。Meshlet 把几何拆成小组，每组有自己的包围球。这样可以在绘制前排除整组位于视锥外的三角形。[Bistro 默认机位的核验](../../../profile-result/2026-12-27-Bistro-Meshlet/README.md)显示，主视图经过实例剔除后还剩 3,003,198 个三角形，进一步剔除后只剩 2,649,399 个，减少 11.78%。阴影相应减少 39.10%。
 
-[ADR 0002](../../../docs/adr/0002-gpu-pipeline-batches.md) 的 CPU 按管线状态对象（PSO）分批、GPU 决定工作量与材质查表继续生效。[ADR 0003](../../../docs/adr/0003-scene-point-lights.md) 和 [0004](../../../docs/adr/0004-clustered-forward-plus.md) 的灯光数据和分层列表不变。主规格尚未收录 [separate-rendering-submission-paths](../separate-rendering-submission-paths/proposal.md) 与 [add-gpu-culling-and-indirect-drawing](../add-gpu-culling-and-indirect-drawing/proposal.md)。本案取代其中“只读写 v14”的限制，把“每组每索引范围一条命令”和“可见性止于网格实例”限定在 Indexed。旧提案归档时须合并这些差异，避免恢复旧限制。
+**几何量下降后，整帧反而更慢。** 下表来自同一份报告的八对同频补测。两条路径都使用 GPU Cull，单位为毫秒，按阶段分别取中位数。
+
+| 计时范围 | Indexed CPU | Meshlet CPU | Indexed GPU | Meshlet GPU |
+|---|---:|---:|---:|---:|
+| 绘制前的准备 | 0.0704 | 0.1644 | 0.0619 | 0.2602 |
+| 深度、阴影和不透明颜色的间接绘制合计 | 0.0270 | 0.0250 | 2.4734 | 2.4786 |
+| 整帧 | 1.4663 | 1.6286 | 4.5121 | 4.7303 |
+
+首版的 GPU 准备时间增加约 0.198 ms，接近整帧增加的 0.218 ms。因为要先列出每个实例的所有 Meshlet，再从中挑出可见项并分批，CPU 多录制了计算命令和资源切换，GPU 也要先完成这些工作才能开始画。另一方面，被剔除的三角形原本就在屏幕外，像素着色量并不会按同一比例下降。
+
+[后续优化](../../../profile-result/2026-12-27-Bistro-Meshlet-Fusion/README.md)把准备阶段从 16 次计算调度减到 11 次，细剔除与分批的 GPU 耗时从 169.2 降至 75.8 微秒。随后三次绘制的总指令数下降 1.12%，但绘制时间没有稳定下降。该批次比较的都是 Meshlet 版本，不能从首版差距中扣除局部收益来估算当前差距。当前版本仍需与 Indexed 直接对照。
+
+### 核心决策
+
+1. **让实例剔除直接准备绘制命令。** 场景加载时已经知道哪些实例共享几何和管线。逐帧变化的是可见实例和绘制数量，所以只更新这些数据。绘制时由放大着色器（AS）决定哪些 Meshlet 需要启动网格着色器（MS）。这省去了全局 Meshlet 候选和可见列表，也省去了按 Meshlet 二次分批，代价是主深度和颜色各做一次细剔除。
+2. **把可提前确定的寻址工作移到模型转换和实例剔除阶段。** 现在 MS 从批次索引逐层查到几何，又要为每个顶点读取映射。新方案由命令给出几何，实例记录给出变换和材质，局部顶点编号直接定位连续数据。着色器的数据读取层负责解释这些布局，几何处理代码只使用解码结果。
+
+下文以 `ea44a535` 为实现起点，路径相对 `MiniEngine/`。第 1 至 4 节约定调度流程，第 5、6 节约定着色器和模型格式，第 7、8 节约定核验和性能判定。新流程尚未实现。
 
 ## Goals / Non-Goals
 
 **Goals**
 
-- 同一份逻辑场景支持两个后端各自单独启动，也可双驻留即时切换。同一后端的 CPU 和 GPU 共享几何。删除一套几何资源后，另一套不读取其缓存、对象表、PSO 或绘制结果。
-- 四条执行路径和六个运行组合都可实测。Meshlet 间接路径能跨模型合批，保留传统索引路径作为对照。
+- 实例剔除直接产生间接绘制输入。正常帧的可写缓冲按实例、组和命令槽位分配，消除按全部实例的 Meshlet 总数分配的中间数组。
+- 把提交方式、字节布局和顶点变换分开。改变几何存储时，几何处理算法及光照不需要跟着修改。
+- 保持正确覆盖和画质。在同条件下，Meshlet + GPU Cull 的整帧 CPU 和 GPU 耗时必须分别严格低于 Indexed + GPU Cull。验收见第 8 节。
 
 **Non-Goals**
 
-- 只做主视图及太阳阴影的视锥剔除，不引入 Hi-Z、背面锥剔除、LOD、Amplification Shader、Visibility Buffer、Work Graph、异步计算或场景流式增删。
-- 不转换天空盒、粒子和后处理，不改场景语法、材质模型、点光算法、动画求值或默认绘制模式。不新建通用渲染框架。
+- 保持 [ADR 0002](../../../docs/adr/0002-gpu-pipeline-batches.md) 的按 PSO 提交和 [ADR 0005](../../../docs/adr/0005-geometry-backends.md) 的后端边界。Indexed 的顶点和索引缓冲、可见编号、56 字节命令、剔除算法及运行行为不变。
+- 不改变场景语法、动画、材质、光照、透明混合、默认 Indexed + CPU 或硬件回退规则。不引入遮挡剔除、法线锥、LOD、工作图或新的渲染框架。
+- 不改变每个 Meshlet 的 64 顶点和 126 三角形上限，不降低属性精度，不改三角形位宽。不新增 `GpuBuffer` 或 `UploadBuffer` 创建失败回退接口。
 
 ## Decisions
 
-### 1. 数据身份和模块边界
+### 1. 三种提交方式和视图生命周期
 
-`SceneRenderer` 管理视图、清空、目标、分流和每帧选择。`CpuRenderer` 保留一次收集与排序，`GpuDrivenRenderer` 复用已有的实例组构建和剔除。将已有的索引管线资源和命令实现留在 Indexed 专属代码中。Meshlet 新增几何资源、管线、直接与间接提交代码。下表定义责任，可用现有文件内函数承载短逻辑，无需四份调度器或按目录搬迁所有旧文件。
-
-| 所有者 | 数据及接口契约 |
-|---|---|
-| `Model` | 公共节点、材质、动画、骨骼、`GeometryMetadata[]`、`MeshInstance[]`。`ModelInstance` 仍仅提供各自姿态和骨骼 |
-| `ModelLoader` | `Load(path)` 的场景入口保持不变。`TakeGeometryUploads()` 返回按 `const Model*` 去重的移交表。每项有可独立缺省的 `IndexedUpload` 和 `MeshletUpload`，各持有本编码描述数组、字节数与独占的 `UploadBuffer`。不把几何绑定塞进 Model |
-| `RenderScene` | 生成场景级 `geometries[]` 和 `items[]`，管理变换、材质、纹理及每模型的基址。将各编码移交给 `SceneRenderer` 持有的两套资源。先完成场景映射，再用同一映射初始化各后端 |
-| `IndexedGeometryResources` | 每模型原始几何缓冲，按场景几何编号查 `colorVB/depthVB/ib` 和自己拥有的 Draw 数组。保留传统绑定、命令签名和 Shader |
-| `MeshletGeometryResources` | 每模型原始字节缓冲及 SRV、场景 GPU 几何描述表、用于直接提交的范围元数据。由此后端独占描述符区段 |
-| `CpuRenderer / GpuDrivenRenderer` | 初始化传入场景只读数据和各自的后端资源。按有效几何选择一次提交实现。只有所选后端生成当帧列表并记录命令，固定功能状态选择共用，实际根签名和 PSO 缓存隔离 |
+旧流程和新流程的分界在实例剔除之后。原来 GPU 要先把每个可见实例拆成一张待处理的 Meshlet 清单。新的命令只描述一段实例和一段 Meshlet，AS 通过编号算出自己负责哪一项。
 
 ```text
-模型内 geometryID  = 首次出现的独立几何组编号，重复刚性节点复用
-场景 geometryIndex = geometryBase[model] + geometryID
-itemIndex          = RenderScene.items 内的绘制项编号
-transformIndex     = transforms.base[sceneInstance] + nodeIndex
-materialIndex      = materialBase[model] + localMaterial
-objectID           = 当前后端按组重排后的 GpuObject 下标
-meshletID          = 当前 Geometry 内从 0 开始的局部编号
+当前 GPU Cull    实例剔除 → 展开候选 → 生成计算参数 → 细剔除并分批 → 生成绘制参数 → MS
+改后 GPU Cull    实例剔除并更新固定命令 → 按 PSO 提交 → AS 细剔除 → MS
 ```
 
-`RenderItem` 保留现有 `geometryIndex/materialIndex/transformIndex/instanceIndex/startJoint/numJoints`。`instanceIndex` 仍指向 Scene 的模型实例，多个网格可以共享节点。后文候选里的 `instanceID` 明确等于 `objectID`。严禁用模型实例号、变换号或另一个后端的对象下标代替。诊断保留 `objectID → itemIndex` 的 CPU 映射。
+每个 MS 线程组绘制一个 Meshlet。CPU 知道要画哪个对象，全量间接绘制也已知所有实例，所以这两种方式不需要 AS。三档运行方式沿用[原有菜单及回退](specs/geometry-pipelines/spec.md)。
 
-### 2. 公共转换与两种编码
+| Meshlet 提交方式 | 准备 | 图形命令与着色器 |
+|---|---|---|
+| CPU | 逐视图剔除实例并按现有距离规则排序 | 每个绘制项直接 `DispatchMesh → MS` |
+| Indirect All | 读取初始化时生成的全量实例记录和固定命令 | 每阶段按 PSO 执行 `ExecuteIndirect → MS`，跳过实例剔除和 AS |
+| GPU Cull | 每视图恢复零工作量命令，实例剔除同时写可见实例和调度量 | 每阶段按 PSO 执行 `ExecuteIndirect → AS → MS`，两者之间只传组内数据 |
 
-1. 从 `OptimizeMesh` 提取按图元产生的短期数据。保留原有三角形列表校验、无索引输入补顺序索引、16/32 位输入处理、`OptimizeFaces` 顺序及法线切线生成。共同输入为位置、法线、可选切线、两套 UV、关节和权重、三角形索引、材质与局部界。将索引解释为顶点编号，`primCount` 在现有代码中是**索引数**，三角形数为其除以 3。处理当前网格后释放临时数组。
-2. 按现有 `(materialIdx, index32, vertexFlags)` 的有序分组保留逻辑边界，`index32` 由最大顶点编号决定。组内按源图元顺序保留范围。`WalkGraph` 缓存首次编译的刚性网格对应的有序几何 ID 列表，重复节点只增加引用。蒙皮沿用原有骨骼范围解析。`BuildH3D` 和 glTF/GLB 走同一分流入口。
-3. Indexed 编码保留原顶点交错压缩、深度流、16/32 位索引以及每段 `(indexCount, startIndex, baseVertex)`。后两项分别以索引和顶点为单位。不修改既有顶点顺序、顶点格式和索引优化策略。
-4. Meshlet 编码直接消费步骤 1 的属性和索引。每个原始范围独立构建，禁止跨材质或范围。对不透明和镂空几何调用现有 DirectXMesh 的 `ComputeMeshlets`，显式设上限 **64 顶点、126 三角形**，输入统一成 uint32 范围内索引，`nFaces = indexCount / 3`。将返回的唯一顶点字节流按 uint32 读取，写出时加该范围在几何内的顶点基址一次。局部三角形只索引组内映射。若从切片取输入，先按 startIndex 切索引，再与该范围局部顶点配套，不重复加 baseVertex。
-5. 透明几何以和 Indexed 相同的优化后三角形顺序连续分组。按三角形依次插入，下一面会突破任一上限就结束当前组，清空局部映射再继续。禁止重新排列各组或组内图元。这样保持物体内部的混合次序，场景级透明仍沿用原有远到近排序。
-6. 每组对映射引用的位置计算局部 AABB 中点及最远顶点距离，半径向外舍入，保证覆盖。包围球与描述符一一对应。保留蒙皮顶点属性，变形几何不以静态 Meshlet 球作细剔除。比较编码前后按范围还原的三角形多重集，保留绕序、重复次数及有效属性。透明还要对比顺序。若库跳过退化面导致原索引不能完整还原，该范围改用步骤 5 的连续分组。
+`SceneRenderer` 帧首只解析一次有效组合并上传一次姿态。主视图准备后画深度，需要颜色时再准备和绘制阴影，随后返回主视图绘制不透明颜色、天空盒和透明物体。仅显示 SSAO 调试结果时只处理主深度。主深度与主颜色共享实例记录和相机剔除常量，分别运行 AS。阴影独立保存实例记录、命令和剔除常量，不覆盖尚待消费的主颜色数据。
 
-两套编码均可单独生成。选择独立文件是为了允许单独更新，并避免 Meshlet 构建依赖传统 VB 解码。代价是两份文件均含公共数据。
+间接档只处理不含蒙皮的模型中的不透明和镂空项。透明和包含蒙皮的整份模型始终走所选后端的 CPU 直绘。CPU 档收集全部适用项。几何后端必须覆盖全场景。缺失时选另一完整后端，均不完整时报告失败。关闭独立深度预绘制、无间接候选或间接能力和容量不足时，同一后端回退 CPU 并报告原因。切换不重载模型、不重新上传几何、不靠读回同步。
 
-### 3. 文件协议和加载
+**CPU 直绘。** `CpuRenderer::DrawMeshlets` 遍历已排序项，以 `{geometryIndex, firstMeshlet, transformIndex, baseColorUV}` 为根常量，绑定当前模型、材质及可选关节。单对象按局部序号递增分段，每段 `DispatchMesh(K,1,1)`，`1 ≤ K ≤ 65535`。删除相邻合并、`TransformIDs` 数组及动态上传。透明从远到近，同距时沿用原有管线顺序和绘制项编号。保持物体内部图元顺序。
 
-**命名与识别。** 对 `bistro.gltf` 使用 `bistro.indexed.mini` 与 `bistro.meshlet.mini`。原 `bistro.mini` v14 只作为 Indexed 旧输入，保持可读且不覆盖。新文件头使用 `MINI`、版本 15 和显式类型。独立工具保留 `input output`，`*.meshlet.mini` 输出 Meshlet，`*.indexed.mini` 和普通 `*.mini` 输出 Indexed。运行时探测同基名三处位置，普通 `*.mini` 也按头识别；显式类型后缀与头冲突要报错。工具及应用共用编解码，场景继续引用原模型路径。纹理名称相对缓存目录解析。
+**全量间接。** 场景拓扑固定，变换和材质编号稳定。初始化时按实例组原始顺序生成一份每项 8 字节的只读实例表和各阶段的全量命令，矩阵仍来自每帧更新的变换缓冲。全量档直接绑定这些资源，避免每帧执行全部通过的剔除或空转 AS。它用于观察全量 MS 成本，和 GPU Cull 的时间差包含处理量及准备流程差异，不能直接解释为 AS 耗时。
 
-**布局。** 新文件为小端，按表内字段顺序写入，整数默认 uint32，全部偏移和大小在转窄前用 uint64 校验。文件不写指针、平台位域、运行时 ID 或未初始化填充。新头按现有 `FileHeader` 的字段顺序写入至 `maxPos[3]`，版本改为 15。旧头中的 `numMeshes` 为节点网格引用数，`meshDataSize` 为下表公共几何记录总字节数，`geometrySize` 为该编码原始几何区字节数。其后顺序追加 `kind(1=Indexed, 2=Meshlet), encodingVersion(首版 1), geometryCount, descriptorBytes, sourceKey[32 字节]`。公共头共 140 字节。两种 kind 各自验证 encodingVersion。
+**改动位置和调用约定。** 现有 `GpuDrivenRenderer::Draw` 无法得知本帧使用哪种间接模式，当前 `MeshletSubmission::Draw` 只接收对象表。全量和剔除改用不同管线后，这两个入口都要明确选择输入。沿用已有调用层次，路径由 `SceneRenderer` 单点决定。
 
-| 头后顺序 | 格式 |
+| 调用位置 | 需要修改的接口与数据归属 |
 |---|---|
-| 1 公共节点 | 原 v14 的 `GraphNode[numNodes]` |
-| 2 公共几何 | `GeometryMetadata[geometryCount]`，每项 `float4 localSphere, uint attributeFlags` 共 20 字节。随后 `MeshInstance[numMeshes]`，每项 `uint geometryID,nodeIndex,materialIndex,startJoint,numJoints` 共 20 字节 |
-| 3 专用描述区 | Indexed 每个几何依次为 `vbOffset,vbSize,vbDepthOffset,vbDepthSize,ibOffset,ibSize,vbStride,depthStride,ibFormat,drawCount` 十个 uint32，再接 drawCount 条 12 字节 Draw。Meshlet 每个几何为第 4 节 GPU 描述去掉运行时 bufferIndex 的其余字段，按顺序写入 |
-| 4 专用几何区 | 对应后端的原始字节。各描述的字节偏移从本区起算。先校验再交给上传缓冲 |
-| 5 公共余项 | 与 v14 从材质常量开始的部分顺序及长度相同，含材质贴图记录、字符串、选项、关键帧、曲线、动画、关节索引与逆绑定矩阵 |
+| `SceneRenderer::Render` | 在主视图和阴影两处 `gpu.Prepare` 末尾传入本帧的 `verifyGpuFrame`。在绘制共用入口给 `gpu.Draw` 追加生效的 `options.mode` 和同一个核验标志。只在间接模式转发核验请求 |
+| `GpuDrivenRenderer::Prepare` | Indexed 保持原剔除和构建顺序。Meshlet 全量档不执行准备计算。GPU Cull 先让 `MeshletSubmission` 恢复模板，再由 `DispatchCull` 绑定本视图的实例表及本阶段命令并调度。将剔除常量按主视图、阴影分别保存，供 AS 使用 |
+| `GpuDrivenRenderer::CreateGpuResources / Draw` | 每视图仅创建本后端所需的实例输出，Indexed 每项 4 字节，Meshlet 每项 8 字节。将实例表、视图、阶段、实际模式与核验标志交给 `MeshletSubmission::Draw`，移除绘制时对对象表的依赖 |
+| `MeshletSubmission` | 持有全量实例表、静态组信息、每阶段批次、只读全量命令、零工作量模板、可写命令和命令签名。全量档绑定静态表和全量命令，剔除档绑定对应视图的可见实例表和该阶段的可写命令。两者共享几何资源 |
 
-`sourceKey` 用 Windows CNG 的 SHA-256 对公共转换输入作一致性标识。依次输入公共节点与几何记录、公共余项、按 geometryID 和范围顺序的属性及 uint32 索引，每个变长块先写入 uint64 字节长度，清零填充，排除编码专属布局。一次转换同时生成两份时只算一次。单独重建时相同输入仍可配对。该标识只用于核对同源性；读入时还要核对公共表、数量、范围和引用。v14 无此标识，不与独立新缓存强行配对。v14 适配器在加载边界复用原 `RegisterGeometry` 的范围和内容等价规则生成逻辑编号，随即转换为公共记录和 Indexed 上传项。
+### 2. 实例组、固定命令和调度边界
 
-**发现、校验和失败语义。**
+**实例组决定一条命令画什么，管线批次决定哪些命令可以一起提交。** 例如同一模型的多把椅子使用同一几何和管线，可以共用一条命令。桌子使用另一份几何，需要另一条命令。如果两者的深度管线状态对象（PSO）相同，CPU 绑定一次深度管线就能提交两条命令。颜色阶段可能需要不同的 PSO，所以要按阶段分别排好命令。
 
-- 保留 `NormalizeCacheKey` 的会话去重和主源时间戳策略。源可读时补建缺失、过期或校验失败的新编码。`-rebuild 1` 重建两份。若现有两份身份不符，重新从同一输入生成并只替换不匹配的数据。沿用临时文件关闭成功后原子替换。发布中断后重新验证配对，不以两个文件均存在推断可切换。
-- 先按头和区长校验文件实际剩余大小、总数、溢出和 4 字节对齐。沿用节点、字符串、材质、关节、动画、顶点步长和索引范围检查。Meshlet 另查映射、每个局部角、每区起止、球有限且包住位置、描述记录与流长度精确匹配。无效项在取得 GPU 地址前排除，报告路径、编码、记录编号和原因。
-- 无源时只使用完整的新缓存，缺少新 Indexed 时允许有效 v14 单独运行。无源且两份新缓存失配时优先保留新 Indexed，禁用该模型的 Meshlet 并报告。仅有有效 Meshlet 文件时允许支持设备单独使用它。公共数据只实例化一次。场景就绪条件为所有有几何的模型至少共享一个可运行后端。空场景保持原 CPU 行为。硬件不支持的后端不创建 GPU 资源。
-- `TakeGeometryUploads` 仍一次转交所有已选资源，移交后清空。校验成功才发布模型与缓存项。缺少某后端不允许在运行时悄悄拼接残缺模型。初始化失败释放尚未消费的上传、已建专用资源及描述符，场景退出沿用现有 GPU 完成边界再销毁。
+[`GpuDrivenRenderer::Initialize`](../../../MiniEngine/Rendering/GpuDrivenRenderer.cpp) 沿用 `GroupKey = (geometryIndex, depthPSO, opaquePSO, shadowPSO)`。`geometryIndex` 是全场景几何编号，通过几何表定位模型缓冲和模型内偏移。组内对象按 `firstObject` 连续存放。重排后的 `objectID` 与场景 `itemIndex` 分离，保留已有的诊断映射。
 
-### 4. 显存布局与寻址
+`MeshletSubmission` 在加载时按各阶段实际 PSO 排列实例组。无效阶段不分配命令。每组通常只有一个槽位，超限时切分为连续槽位。组表保存各阶段该组的首槽及分段所需的静态信息。**一次 `ExecuteIndirect` 提交一个 PSO 下的整段命令，允许多条 `DispatchMesh`，不同模型常驻缓冲保持独立。** 采用固定槽数，不传动态命令计数缓冲，不为消除空槽增加命令压紧计算。
 
-`IndexedGeometry` 保留 `D3D12_VERTEX_BUFFER_VIEW colorVB, depthVB`、`D3D12_INDEX_BUFFER_VIEW ib` 和原 Draw 列表。现有调用改从 `indexed[geometryIndex]` 取得这些值，共用元数据中的包围体和属性标记。传统路径不绑定以下新表。
-
-以下为 Meshlet 端 C++/HLSL 共享字段顺序。`uint` 为 32 位，字节大小与关键偏移在 C++ 中断言，HLSL 不直接映射 C++ 位域。
-
-```cpp
-struct GpuMeshletGeometry {                   // 48 B
-    uint bufferIndex, vertexOffset, vertexCount, vertexStride;
-    uint meshletOffset, meshletCount, meshletVertexOffset, vertexIndexCount;
-    uint meshletTriangleOffset, triangleCount, meshletBoundsOffset, attributeFlags;
-};
-struct MeshletDesc {                          // 16 B
-    uint vertexFirst, vertexCount, triangleFirst, triangleCount;
-};
-struct MeshletBounds { float3 center; float radius; };  // 16 B
-struct MeshletCandidate { uint instanceID, meshletID; }; // 8 B
-```
-
-- `GeometryTable[geometryIndex]` 中的 `bufferIndex` 是本次绑定的几何 SRV 数组的相对序号。每个唯一 Model 分配一个 Meshlet `ByteAddressBuffer`，不复制到全场景大缓冲。独立文件中 11 个 uint 共 44 字节。`attributeFlags` 与公共属性一致。几何区各流按表中顺序放置，4 字节对齐。所有 `*Offset` 是该模型原始缓冲起点算起的字节数，`*First` 是本几何对应数组的元素下标。
-- 顶点流按位置 float3、法线 R10G10B10A2_UNORM、可选同格式切线、按存在性依次写入 UV0/UV1 半精度二元组、可选关节 R16G16B16A16_UINT 和权重 R16G16B16A16_UNORM。沿用压缩算术，独立写入，Meshlet 不存 DepthVB。深度只取位置和所需的 UV、关节。解码时法线和切线按原 VS 从 UNORM 映射到 [-1,1]，缺省属性遵守现有 Shader 变体。
-- `desc = buffer.Load4(meshletOffset + 16*m)`。局部顶点 j 的全几何编号为 `buffer.Load(meshletVertexOffset + 4*(desc.vertexFirst+j))`，顶点地址为 `vertexOffset + vertexStride*编号`。字节缓冲的 Load4 读取四个 uint32，Load 读取一个 uint32。每个局部三角形用一个 uint32 的低 30 位顺次存三个 10 位角编号，高两位置零，读取地址 `meshletTriangleOffset + 4*(desc.triangleFirst+t)`。保留原绕序。`meshletBoundsOffset + 16*m` 直接读局部球，细剔除无需读取绘制描述、三角形或顶点。
-- Meshlet 几何描述表按全场景 `geometryIndex` 排列。`Renderer::PreflightMaterialTables` 之后依据材质实际占用核算几何描述符。保持原 4096 项堆的公共和材质起点、采样器及相对偏移，几何 SRV 连续占用该堆未使用的尾部，绝不与材质分配重叠。先检查材质能独立放下。仅几何表空间不足时禁用 Meshlet 间接路径，直接路径使用单模型根 SRV，不影响 Indexed 容量。释放场景时归还区段。参考 `D3D12_Research/Source/Renderer/Renderer.cpp` 的 `MeshData.DataBuffer` 寻址方式，本仓库保持每份模型一个缓冲。
-
-### 5. 模式、调用关系与帧生命周期
-
-`RenderTypes.h` 增加 `GeometryPipeline { Indexed, Meshlet }`。新增 `Renderer/Geometry Pipeline`，原 `Renderer/Drawing Mode` 继续表示提交档位，保持枚举值、菜单和默认。`FrameOptions` 增加实际几何选择，仍传 `mode, separateZ, needColor`。`SceneRenderer` 保存请求和上次生效组合，能力表按后端保存 `directReady, indirectReady` 和各自原因。每帧开始只解析一次。
-
-| 顺序 | 生效规则 |
+| 数据 | 约定 |
 |---|---|
-| 1 几何 | 优先使用请求的、能覆盖所有模型的直接后端。缺失则用另一完整后端。两者都不可用则初始化失败 |
-| 2 提交 | CPU 始终可以使用所选后端直接绘制。间接要求该后端间接就绪、存在候选、独立深度预绘制开启且容量检查通过。否则同后端整帧 CPU。保留请求，恢复时重新解析 |
-| 3 对象 | CPU 帧收集全部适用项。间接帧中 `model.hasSkin || alpha == Blend` 的并集由所选后端 CPU 直绘，其余为间接候选。分流在场景初始化时做一次，单个对象不重复分配 |
-| 4 视图 | 主视图执行 Depth 和需要时的 Opaque、Transparent。Shadow 单独准备。仅显示 SSAO 调试时只准备主深度相关数据。保持天空盒等既有调用位置 |
+| 可见实例 | `uint2(transformIndex, materialIndex)`，8 字节。每视图按候选实例数预留，组内有效记录构成连续前缀。绘制无需重查 `GpuObject` 和组表 |
+| 组计数 | 每视图每组一个 uint，给剔除阶段分配组内序号。Indexed 仍使用自己的 4 字节 `VisibleIDs` |
+| Meshlet 间接命令 | 依次是五个 32 位根常量 `geometryIndex, visibleBase, firstMeshlet, K, validInstances` 和三个 32 位调度量 `X,Y,Z`，共 32 字节。`visibleBase` 包含实例分段起点。`validInstances` 只供方案 B 的尾部检查，其他路径保留为零 |
+| 命令签名 | `CONSTANT(5) + DISPATCH_MESH`，用对应间接根签名生成。复用 Core 现有的两种参数支持。12 字节仅为末尾调度参数长度。C++ 与 HLSL 共用字偏移，检查步长和字段位置 |
 
-`Initialize` 预建可用后端的几何、根签名、PSO、组表和可见性资源。前置查询可预见的不支持条件，禁止不支持的 API 进入原有断言式初始化。对声明支持却构建失败的路径报告实际 API 与 HRESULT，不伪装成能力不足；公共资源错误停止启动。`Shutdown` 先释放提交资源，再释放几何和场景共享资源。切换不重建、重读、清空未完成 GPU 工作或改变动画。
+**超大组的分段。** 一条命令同时覆盖一段可见实例和每个实例的一段 Meshlet。为了让三种调度方式共用同一套分段规则，按其中最严格的上限确定每段大小。按[DirectX Mesh Shader 规范](https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html#dispatchmesh-api)，每维最多 65,535 组，三维乘积最多 2²²。每实例有 M 个 Meshlet，先将其切为宽度最多 `W = min(M,65535)` 的连续段，每段实际宽度为 K。实例按组内序号每 H 个切段。取 `H = min(65535, floor(65535 × 32 / W))`，空几何不建槽。这样 `H × K ≤ 65535 × 32`，同时满足全量 MS、AS 方案 A 和方案 B 的限制。每个实例段依次排列所有 Meshlet 段。以 64 位预检槽数、字节偏移和寻址范围，不能安全表示时按原间接容量规则回退。
+
+每个槽位对应命令缓冲里的一个固定位置。每组的 `GroupInfo` 顺序为 `uint geometryIndex, meshletCount, instancesPerSegment, depthFirst, opaqueFirst, shadowFirst`，共 24 字节。后三项是各阶段首命令的数组下标，无对应阶段用 `UINT32_MAX`，写入前跳过。保留原 `InstanceGroup{firstObject, objectCount}`。
 
 ```text
-Scene::Update → 更新节点和骨骼
-SceneRenderer::Render → 解析组合 → UploadTransforms 一次 → 沿用点光准备
-  Prepare(Main) → CPU 收集适用子集 + 可选 GPU Prepare(Main)
-  Draw(Depth) → 已选后端间接部分 + 同后端直接部分
-  沿用光照建表和 SSAO
-  needColor 时
-    Prepare(Shadow) → Draw(Shadow)
-    Draw(Opaque) → 天空盒 → Draw(Transparent，仅直接)
-  现有后处理及按需核验
+L = ceil(M / W)                           每个实例段的命令数
+总槽数 = ceil(objectCount / H) × L         本组在每个有效阶段的数量
+slot = passFirst + a × L + b               a 为实例段号，b 为 Meshlet 段号
+visibleBase = firstObject + a × H
+firstMeshlet = b × W
+K = min(W, M − firstMeshlet)
+V = min(H, max(0, 可见实例总数 − a × H))   核验公式，计算前先避免无符号下溢
 ```
 
-每次 Draw 从所选实现绑定完整根签名、描述符堆、全局常量、对象数据和 PSO，不依赖另一提交器留下的状态。只由调度层设置视口、目标和清空。`CpuRenderer::Prepare` 传入“全量或显式子集”的选择，空子集为零项。`m_Draws` 保持逐阶段，准备阴影只清阴影，不能清主颜色和透明。GPU 保存两份视图结果及三份阶段命令。仅在实际模式或原因变化时打印请求、实际几何、提交、视图限制和原因。
+段号从零开始。全量档用 `objectCount` 代替可见实例总数。命令的五个根常量字节偏移为 0、4、8、12、16，X、Y、Z 偏移为 20、24、28。例如，若首槽为 7，M 为 65,536，H 为 32，一组有 33 个实例，则槽 7、8 覆盖前 32 个实例，槽 9、10 覆盖最后一个实例。每对槽分别处理 65,535 和 1 个 Meshlet。若只剩 32 个实例可见，后两槽工作量必须归零。
 
-### 6. 管线、资源绑定和直接实例化
+### 3. 实例剔除直接更新命令
 
-**Core。** `GraphicsCore` 保留基础设备。Meshlet 直接路径要求 OPTIONS7 MeshShaderTier 至少 1、SM 6.5、`ID3D12Device2` 和图形 `ID3D12GraphicsCommandList6`。`CommandContext` 为直接队列命令列表缓存可选的 List6 引用，Reset 复用，销毁释放。新增 `GraphicsContext::DispatchMesh(x,y,z)`，与 Draw 相同地刷新资源屏障和两类动态描述符表，再调用 List6。`CommandSignature` 新增 DispatchMesh 参数及 12 字节步长处理，不动 Indexed 命令。`PipelineState` 增加继承现有 PSO 基类的 Mesh 管线，使用 Device2 管线流，MS 加可选 PS，不提供传统顶点着色器、输入布局和流输出。缓存按完整根签名、实际 Shader 和固定状态隔离。[D3D12 Mesh Shader 规范](https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html) 限制每维最多 65535 组且总计不超过 2²²。
+每个实例通过测试时就能取得自己的写入位置，但此时别的线程可能还在剔除。为避免等所有线程完成后再派发一次计算，写命令时只记录已经分配的最大序号。`GpuDrivenRenderer::Prepare` 在实例剔除**之前**选择提交方式和输出，避免沿用先无条件剔除、再进入 `MeshletSubmission::Prepare` 的顺序。
 
-**管线选择。** `MeshPipeline.cpp` 中 `SelectPipeline` 的几何输入改为语义标记。提取现有光栅、混合、深度、目标格式规则，保持阴影偏移、镂空双面规则和所有既有变体。只有 Indexed 调用 `SetInputLayout`。`Rendering.vcxproj` 为新增 MS 单独配置 DXC `ms_6_5`，新增 CS、入口及生成头一并注册，不提高旧 VS/PS/CS 的最低版本。C++ 定义根签名，已有静态采样器和公共贴图表继续使用。
+1. GPU Cull 将静态零工作量模板复制到本视图的有效阶段参数缓冲，清零组计数。模板已含根常量、固定维度和零动态维度。整组不可见时没有线程写命令，仍能可靠清除上帧工作。无需清空实例表尾部。
+2. 实例剔除沿用现有 64 线程、分块及保守球测试。每个通过项用现有组内分配取得从零开始的唯一序号 `r`，单实例组直接取 0 并将组计数置 1。写入 `VisibleInstances[firstObject + r]`，内容为变换和材质编号。
+3. `r / H` 确定实例段，`n = r % H + 1` 是该线程已覆盖的本段前缀长度。对该段的每个 Meshlet 区间，按第 4 节公式对相应动态字段执行无符号 `InterlockedMax`。主视图分别更新深度和所需的颜色槽位，阴影只更新阴影槽位。各阶段独立查首槽，不假定批次顺序一致。
+4. 一个实例组可能横跨多个硬件执行单元（Wave）或计算线程组，不能在剔除过程中读取尚未完成的最终计数。因为有效序号连续且目标调度量单调，所有线程写完后，最大前缀正好对应本段真实可见数量 V。每个可见实例只更新命令段，无逐 Meshlet 循环或全局展开。
+5. 模板复制和计数清零后转为 UAV，多个计算分块之间对共享输出插入 UAV 屏障。完成后将可见实例转为 `NON_PIXEL_SHADER_RESOURCE`、参数转为 `INDIRECT_ARGUMENT`，提交屏障再绘制。每个批次按 `firstCommand × 32` 和固定槽数提交。下一次写入前恢复复制或写入状态。
 
-| 路径 | 几何和对象绑定 | 材质、命令 |
+`CullInstancesCS` 的 Indexed 变体保持原绑定。当前共享的计算根签名只允许写两个缓冲，所以为 `CullMeshletInstancesCS` 单独建立根签名。`b0` 保留 `CullConstants`，`t0..t3` 顺序绑定对象、实例组、变换、`GroupInfo`。可写缓冲（UAV）`u0..u3` 顺序绑定可见实例、组计数、深度或阴影命令、颜色命令。这里的 `passIndex` 必须在调度实例剔除前赋值。沿用原细剔除阶段的 0、1、2 表示仅深度、深度加颜色、仅阴影。无颜色时给 `u3` 绑定与 `u2` 相同的有效缓冲且禁止访问 `u3`。移除旧的四个计算入口及其候选、可见对、分批索引、计数、计算参数和相关屏障。
+
+### 4. AS 的候选分配和局部剔除
+
+一把椅子如果只有 3 个 Meshlet，给它单独分配 32 个线程就会有 29 个线程闲置。让同组的多把椅子共用线程组能减少空闲，但要额外计算实例编号，还可能读取多份变换。因此先实现 A，再用同一份几何和相机对照 B。
+
+**调度量与寻址。** 下表中 V 是本命令覆盖的可见实例数，K 是每个实例在本段的 Meshlet 数。`x,y` 为外层调度的线程组编号，`lane` 是 AS 组内 0 至 31 的线程编号。`i,j` 分别表示命令内的实例和 Meshlet 序号。有效项读取 `visibleBase + i` 和 `firstMeshlet + j`。
+
+| 路径 | 外层 `DispatchMesh(X,Y,Z)` | 编号与边界 |
 |---|---|---|
-| Indexed CPU | 原 VBV、IBV、逐项变换与关节 | 原逐材质绑定及 DrawIndexed |
-| Indexed 间接 | 原 visibleBase、VisibleIDs、VBV、IBV 和 DrawIndexed 参数 | 原 Bindless 查表，`IndirectDrawLayout.h` 保持 14 字、56 字节 |
-| Meshlet CPU | 单模型原始根 SRV、几何表、CPU 排序后上传的变换编号列表、全局变换和可选关节 | 逐材质绑定，直接 DispatchMesh |
-| Meshlet 间接 | 全场景几何表、模型 SRV 数组、对象、组和分批结果 | Bindless 查表，ExecuteIndirect 消费 DispatchMesh |
+| 全量 MS | `(K,V,1)`，V 为本段全部实例数 | MS 直接取 `i=y, j=x` |
+| A，单实例 AS | `(ceil(K/32),V,1)` | `i=y, j=32x+lane`，仅 `j<K` 有效 |
+| B，跨实例 AS | `(ceil(V×K/32),1,1)` | `q=32x+lane`，先检查 `q<validInstances×K`，再取 `i=q/K, j=q%K`，使用整数除法 |
 
-**Meshlet 根参数与 Shader 输入。** 以下寄存器独立于旧 VS 根签名。共有 `b1` 全局常量、`t1 space2` 变换、`t3 space2` 材质、`t10..17 space0` 公共表、`t0 space3` 几何表。`b0 space3` 为 MS 根常量。直接使用 `t1 space3` 单模型字节缓冲、`t2 space3` 变换编号、`t20 space0` 关节和现有 `t0..4/s0..4 space0` 材质贴图与采样器。间接使用 `t0 space2` 对象、`t3/t4/t5 space3` 组映射、可见对、批次索引，`t0 space4` 起的模型字节缓冲数组及原 `space1` 材质数组。细剔除 CS 的同一 Wave 可包含多个模型，模型索引经 `NonUniformResourceIndex` 访问。间接 MS 每组只由 `firstIndex + SV_GroupID.x` 选一对，以 `uint2` 一次取得实例和局部 Meshlet 编号。全组访问同一模型，可直接用组内一致的索引选取缓冲。变换、几何和关节对 MS 可见，间接镂空需要的材质数据对 MS 和 PS 可见，材质贴图只给 PS。手工绑定表纳入 `directTableMask`。CS 需要的几何表和模型数组使用同一索引定义，单独绑定计算根签名和对应堆。
+A 的模板将 Y 置零，剔除线程对 Y 写入 `max(Y,n)`。B 的模板将 X 和 `validInstances` 置零，线程分别对这两项写入 `max(X,ceil(n×K/32))`、`max(validInstances,n)`。两者使用第 3 节的原子最大值。B 需要真实的 V，因为向上取整后的 X 无法说明末组有几个有效线程。B 只在同一实例组的同一命令内计算编号，绝不创建展开数组。
 
-`ObjectAccess.hlsli` 的 `SV_InstanceID/visibleBase` 读取只供 Indexed。把不依赖对象读取的变换和蒙皮函数从该包含关系中分离，使 MS 能复用 `TransformPosition`、法线矩阵、关节权重和 `ColorVaryings`，复用 `DefaultPS` 与 `CutoutDepthPS` 的对应直接/间接变体。每组 64 线程，统一确定有效组和输出数量，在写输出前统一调用一次 `SetMeshOutputCounts`，依线程号跨步写顶点和三角形。间接 MS 使用每组最多 126 个三角形的上限展开两轮，每轮保留实际数量检查。主深度和颜色用同一解码及变换表达式。镂空深度和阴影用材质 flags 位 0 选择基础色 UV，并沿用原采样和阈值。直接 PS 材质 SRV 指向当前记录，输出 materialID=0。间接传全场景 materialIndex。
+例如有 3 个可见实例，每实例 5 个 Meshlet。A 启动 3 个 AS 组，B 只启动 1 个。B 的第 7 号线程访问第 1 号实例的第 2 号 Meshlet，编号从 0 开始。第 15 号及之后的线程不能读取实例表。两种方式都应测试 15 个包围球。
 
-**CPU。** 沿用 `IntersectMeshSphere` 的距离定义、近到远的不透明排序和远到近的透明排序。保留 Indexed 排序。Meshlet 透明同距时沿用相同的语义管线顺序和 itemIndex，不能用另一后端的运行时 PSO 号。按排序结果只合并**相邻、同几何、同材质、同 PSO、无蒙皮且不透明或镂空**的项。传 `{geometryIndex, firstMeshlet, firstInstance, baseColorUV}` 根常量，`DispatchMesh(M,N,1)`，x 选局部 Meshlet，y 选 `transformIDs[firstInstance+y]`。按 x 最多 65535、y 最多 `min(65535,floor(2²²/M))` 分块并更新两个起点，零维跳过。透明及含蒙皮模型逐项调度，透明以递增 x 保序。关节按当前对象的 startJoint 和 numJoints 从该模型实例取得，沿用原有动态关节 SRV 和位置、法线计算。直接路径无需 GPU 可见性表。
+**组内传递。** AS 仅加载需要的实例变换、局部球及剔除平面，沿用 [`MeshletFrustum.hlsli`](../../../MiniEngine/Rendering/Shaders/MeshletFrustum.hlsli) 的变换、平面投影半径和容差。相切、非均匀缩放及剪切的判定与实例剔除和 CPU 参考一致。两次主视图测试使用同一份常量。首版不增加“实例完全位于视锥内”的快捷分支，只有测量确认重复测试是主要成本后再评估。
 
-### 7. GPU 两级剔除和间接提交
+每个 AS 组用一块临时数据（payload）保存最多 32 个 `uint2(visibleSlot, meshletID)`，两项均已加上本段起点。组内线程 0 将共享计数清零，全组同步。通过测试的线程对共享计数原子加一，用返回的旧值写入对应位置。全组再次同步后读取最终计数。这样无需假设一个线程组恰好是一个 Wave。越界线程不取数，也不提前退出同步。全组在一致的控制流中只调用一次 `DispatchMesh(通过数,1,1,payload)`，零通过也走同一调用。子 MS 的 `SV_GroupID.x` 从零重新编号，只索引本组载荷。几何编号沿用该命令的根常量。详见 [AS 调度和组编号规则](https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html#dispatchmesh-intrinsic)。
 
-**共享边界。** 两个后端复用 `GroupKey = (geometryIndex, passPSO[Depth,Opaque,Shadow])` 的分组算法，各自用本后端 PSO 建表。每个后端均有独立的组、对象和视图输出。`GpuObject` 保持 32 字节，`InstanceGroup` 保持 8 字节，不修改 Indexed 的 reserved 字段。只有 Meshlet 增加 `GroupInfo { uint geometryIndex, depthBin, opaqueBin, shadowBin }`，无效阶段填 UINT32_MAX。每阶段对实际 PSO 去重得到该阶段的 bin，即共享一套管线状态的一批工作。通过 `Objects[candidate.instanceID].groupID` 查 GroupInfo。此映射替代在每个候选中重复存储几何和材质编号。两种间接路径都检查现有绑定 Tier 2、WaveOps 和各自最低着色器版本，不能把 Indexed 的初始化结果当作 Meshlet 的能力标志。
+**选型依据。** 按现有 Bistro 缓存全量间接候选估算，2,567 个实例中有 1,740 个不足 8 个 Meshlet。假设全部进入 AS，按组累加 `V×ceil(K/32)` 和 `ceil(V×K/32)`，分别得到 4,169 和 2,488 组，70,201 个候选对应的有效线程比例为 52.6% 和 88.2%。这是分配估算，全量档实际不会执行 AS。两版用同一编译选择同时切换实例剔除写法和 AS 读法，不增加用户菜单。在正确性一致的前提下，只有 B 的整帧 GPU 收益超过测量波动且 CPU 无可重复回退时才保留 B，否则保留 A。最终方案仍须单独通过第 8 节。
 
-**容量。** 设第 g 组有 N[g] 个实例，每实例 M[g] 个 Meshlet。加载时用 64 位计算 `C = Σ N[g] × M[g]`。每视图最多 C 对候选和 C 对可见项，各 8 字节。每阶段每批容量为属于该批的组的上述乘积之和，按批次前缀和得到 `first`。每阶段分配最多 C 个 uint 可见索引和每批一个 uint 计数。每批按 65535 项切成固定段，段数为 `ceil(capacity/65535)`。无需对每种 PSO 分别分配 C，也无需分配每个 Meshlet 一条间接命令。创建前检查总字节、各数组乘积、32 位寻址和描述符。按实施时用户确认，保留现有 GpuBuffer 和 UploadBuffer 的创建失败行为，不新增底层分配失败回退。预检发现间接专属资源容量不足时丢弃该路径整个未完成的资源集合并回到同后端 CPU。零容量不建缓冲。
+### 5. 着色器的数据访问边界
 
-**每视图执行顺序。** 全部在当前图形队列完成。每个新增 CS 的普通 SRV、UAV 按该行输入输出出现顺序分别从 t0、u0 连续编号，模型数组沿用 space4，常量 b0。展开使用 u0 数据、u1 计数。细剔除同时分批，u0/u1 写可见对和计数，u2/u3 写深度或阴影索引和计数，u4/u5 写颜色索引和计数。参数生成为 u0 参数、u1 命令计数。只读几何始终处于可读状态，阶段间先完成写入再读取。
+传统几何的 [`DefaultVS`](../../../MiniEngine/Rendering/Shaders/DefaultVS.hlsl) 通过 `LoadObject` 和 `LoadTransform` 取得对象数据，不需要知道实例如何排列。当前 [`MeshletMS`](../../../MiniEngine/Rendering/Shaders/MeshletMS.hlsli) 同时处理提交模式、原始字节偏移和顶点变换，所以改动可见表或模型布局就会影响绘制逻辑。新方案沿用传统几何的分工。
 
-| 顺序与入口 | 输入与执行 | 输出 |
-|---|---|---|
-| 1 `CullInstancesCS` | 保留 64 线程、Objects、Groups、Transforms、观察矩阵与六平面。每个网格实例经包围球测试。单实例组直接写计数，多实例组使用原 `WaveReserveOne` | `VisibleIDs[group.firstObject+rank] = objectID` 与 `InstanceCounts[groupID]` |
-| 2 `ExpandMeshletsCS` | Objects、Groups、VisibleIDs、InstanceCounts、GroupInfo、GeometryTable。按对象数组的每个**槽位**发一组 64 线程。用 `Objects[slot].groupID` 找组，若 `slot-firstObject >= InstanceCounts[g]` 全组退出。否则从 `VisibleIDs[slot]` 取真实 objectID | 线程 0 向 CandidateCount 原子预留 M[g] 项，经组共享和同步后各线程跨步写 `Candidates[base+m]={objectID,m}`。禁止用只预留一项的 Wave 函数分配可变长区间 |
-| 3 `BuildComputeArgsCS` | CandidateCount。分别按下述一维分块公式为细剔除准备计算调度参数 | 12 字节 `D3D12_DISPATCH_ARGUMENTS` 数组，供计算 ExecuteIndirect |
-| 4 `CullMeshletsCS` | Candidates、CandidateCount、Objects、GroupInfo、Transforms、GeometryTable、深度或阴影 BinRanges、颜色 BinRanges、模型数组。每线程读一对，在正确模型内读取第 4 节球并按实例变换测试 | 通过项用 Wave 前缀与每 Wave 一次原子加紧凑写 `VisibleMeshlets[]` 和 `VisibleCount`。同一线程按组查各有效阶段的 bin，用 `WaveReserveOne` 分配位置，写 `BinnedIndices[first+rank]=visibleIndex`。跳过无效 bin |
-| 5 `BuildMeshDispatchArgsCS` | BinCounts、固定段表 `{bin,offsetInBin}`。每段一线程，`n = count > offset ? min(65535,count-offset) : 0` | 每段写 `Args = {n,1,1}` 及 `CommandCount = uint(n>0)`，包括清空上帧非空段 |
-| 6 `Draw` | CPU 按阶段切 PSO，按该批固定段设置 `b0 space3 = first + offsetInBin`。对段 s 调用 `ExecuteIndirect(signature, args, 12*s, 1, commandCounts, 4*s)`（按项目封装参数顺序） | 命令签名仅含 DISPATCH_MESH。MS 以 `BinnedIndices[段起点+GroupID.x]` 选可见对，按对象找变换、材质、所属 Geometry 和独立模型缓冲 |
+| 位置 | 输入、输出及责任 |
+|---|---|
+| `Shaders/ObjectAccess.hlsli` | 保留 Indexed 的 `LoadObject(instanceID)` 行为。Meshlet 直接路径从根常量得到变换编号和局部材质号 0，间接路径按槽位一次读取 `uint2`。两者都返回 `ObjectIndices`，共用 `LoadTransform`。只有 Indexed 间接变体声明原 `VisibleIDs → Objects` 读取 |
+| `Shaders/MeshletData.hlsli`、新增 `MeshletAccess.hlsli` | 前者定义共享字段和载荷。后者将直绘组号、全量组号或 AS 载荷解释成几何编号、Meshlet 编号及对象信息。提供按几何和局部编号读取包围球、描述、三角形、位置和属性的函数。模型缓冲选择、字节地址、解包和缺省值都在这里处理 |
+| 新增 `Shaders/MeshletAS.hlsl` | 按第 4 节分配工作，调用读取函数和既有球测试，产生局部载荷。无需解释模型内偏移 |
+| `Shaders/MeshletMS.hlsli` | 入口适配有无载荷的签名，主体只接收已解析的工作项。每组 64 线程，统一设置一次输出数量，按局部编号输出顶点与三角形，保留两轮三角形写入及真实数量检查。主体不按 `GPU_DRIVEN` 分支查表，不直接读取字节缓冲 |
+| `VertexTransform.hlsli`、`MaterialAccess.hlsli` | 复用现有位置、法线和关节计算、材质读取和像素着色。镂空用基础色选择的 UV，直接档取根常量，间接档取材质 flags 位 0。缺少选定 UV 时用零。主深度和颜色使用相同的位置表达式 |
 
-每视图先清 InstanceCounts、CandidateCount，细剔除前清 VisibleCount 和全部有效阶段的 BinCounts。passIndex 为本视图最后一个有效阶段（0 仅深度，1 深度和颜色，2 仅阴影）。单阶段时 t7、u4、u5 绑定同阶段的有效资源，着色器不访问这些槽位。融合内核使用 16 个根参数。数据尾部无需清零。Indirect All 令第 1、4 步 forceAll，保留压紧、展开、分批和命令生成。开启 GPU Cull 后相同几何的不同实例可能只剩不同的局部子集，不能再按 `M×N` 的规则读取。例中可见对 `(7,0),(7,3),(12,3)` 对应同批三个组，既保留两次局部 3，又没有假定实例 12 可见局部 0。不同模型同 PSO 可以进入同一批。
+**管线与绑定。** `Core/PipelineState.*` 的 `MeshPSO::FinalizeMesh` 增加可选 AS 字节码，将其纳入管线状态流和缓存键。`MeshletPipeline` 为直接 MS、全量间接 MS、AS + MS 分开选择着色器。两种间接档共享根签名和按语义管线排列的槽位，每个批次保存匹配的全量与剔除 PSO，不能因某一档恰好共用 PSO 就合并另一档不兼容的命令。场景初始化预建，绘制时显式传入生效模式。保留 Tier 1、SM 6.5、Device2、List6 及间接绑定 Tier 2 和 WaveOps 检查。
 
-**计算调度分块。** 直接发出的实例、展开、段表 CS 复用当前 dispatchBase 方式，按每批最多 65535 组拆分，展开的 base 以槽位计。对步骤 3，令 `L=65535×64`。按 C 预留 `ceil(C/L)` 份计算参数，每段 base 为 `s*L`，每段组数为 `count>base ? ceil(min(count-base,L)/64) : 0`，y=z=1。CPU 对静态段设置 base，使用已有计算间接签名。空段令该段命令计数为 0，非空为 1。有效线程用 `base + SV_DispatchThreadID.x` 并检查实际计数。所有计数和索引只限定在本帧、该视图与对应阶段。首版显式展开便于核验，暂不引入隐式工作队列。
+- `b0 space3` 为路径对应的根常量，`b1` 为原全局常量。间接增加 `b2 space3`，从该次实例剔除的 `CullConstants` 绑定同一视图的观察矩阵和六个平面。`CullConstants.hlsli` 让计算入口沿用 `b0`，AS 入口使用 `b2 space3`，两者共享字段定义。主视图数据保留到主颜色结束。
+- 保留 `t0 space3` 几何表、`t1 space2` 变换、`t3 space2` 材质。直接档保留 `t1 space3` 单模型和 `t20` 关节。间接档用 `t2 space2` 绑定 8 字节实例表，`t0 space4` 起绑定模型数组。AS 和 MS 共读的项对两阶段可见。移除旧绘制侧对象、组、可见对、分批索引及直接变换编号表。像素阶段的公共纹理、材质纹理及采样器按现有空间绑定。
+- `Rendering.vcxproj` 及筛选器登记 `as_6_5`、对应 `ms_6_5` 入口和包含文件。移除 `ExpandMeshletsCS`、`BuildComputeArgsCS`、`CullMeshletsCS`、`BuildMeshDispatchArgsCS` 文件及引用。保留 Indexed 使用的 `BuildDrawCommandsCS`。
 
-**状态。** `FillBuffer` 后切 UAV。每个写入者结束后，后续 CS/MS 要读的缓冲从 UAV 转 NON_PIXEL_SHADER_RESOURCE，参数及命令计数转 INDIRECT_ARGUMENT。相同 UAV 在不同分块间继续读改写时插入 UAV barrier。下一帧重复利用计算参数前从 INDIRECT_ARGUMENT 转回 UAV。图形绘制前提交屏障并重新绑定场景堆，下一帧写入前恢复目标写状态。主视图可见对、主颜色索引与参数至少活至主颜色消费结束。常规帧禁止 CPU 读回计数。
+### 6. 模型转换和连续顶点布局
 
-**边界测试。** 观察空间单位平面为 `(n,d)`。球心按 `view × world` 变换，令 A 为局部到观察空间的线性变换，s 为 A 的最大列长。Meshlet 路径的实例测试和细剔除统一使用 `radius = r × max(s, length(transpose(A) × n))`，其中 r 为局部半径。正交缩放时与原尺度一致，剪切时由平面支撑半径补足低估。将该式放在 Meshlet 的 CS 变体和直接路径的球测试中，排序距离仍用原定义。只在 `dot(n,center)+d+radius < -epsilon` 时排除，相切和不确定项保留。两级、直接绘制及 CPU 核验统一 `epsilon = 1e-5 × max(1, abs(dot(n,center)), abs(d), radius)`。Indexed 保留现有公式及阈值，分别核验各自集合。法线锥和遮挡不参与测试。
+现有格式把顶点保存在整份几何里。MS 先读局部顶点映射，得到全局编号后才能发起顶点读取。深度阶段只需要位置，却要按包含法线、切线和纹理坐标的整条顶点步长访问。新格式在转换时按每个 Meshlet 的局部顺序写出顶点，位置与其他属性分流。这样可以直接算出地址，纯深度的刚性几何只需读取位置流。
 
-### 8. 核验接口与实施验收
+**空间代价。** 相邻 Meshlet 共享的边界顶点会重复存储。按 Bistro 模型缓存的全部 551 份几何统计，原有 1,738,262 个顶点，局部顶点引用共 1,957,185 个，每个顶点 24 字节。重复存储增加 `(1957185−1738262)×24` 字节，移除映射节省 `1957185×4` 字节。保持其他流不变时，模型原始几何区预计从 57,552,620 降到 54,978,032 字节。这不含文件头和几何表，也不保证其他模型占用更小或绘制更快。
 
-保留 `Renderer/Verify GPU Frame`。`GpuDrivenDiagnostics` 按当前后端选择数据格式。Indexed 保留原 14 字命令核对。Meshlet 在请求帧复制该视图的组内有效 ID 与计数、展开对、可见对、有效阶段的批次范围、索引、段参数和计数。静态几何球和描述通过核验时的只读副本或同帧 GPU 复制取得，不长期保留第二份顶点。保存实际相机平面、变换和对象映射快照。按既有 RecordCopies → 恢复状态 → 提交 → 等待本次 fence → WaitAndVerify 执行。CPU 帧报告跳过。
+**转换过程。** `Model/MeshletConvert.cpp` 继续按源范围使用 DirectXMesh 构建不透明和镂空组，透明保持原有三角形次序，退化面丢失时保留现有顺序分组处理。转换器临时保留局部到源顶点的映射，用它取得位置、压缩属性及包围球。沿用 `WriteVertices` 的数值转换，按局部编号把前 12 字节和其余属性分别追加到两个流。源顶点基址只加一次，写入的 `vertexFirst` 按已追加的局部顶点数累计。临时映射不写入文件或上传。保持逻辑几何、材质、范围、索引绕序、重复面和来源标识不变。
 
-- CPU 从场景候选逐项遍历，独立计算实例和局部球可见性，按 `(itemIndex,meshletID)` 对比多重集。批次依据各阶段真实管线重算。按命令实际覆盖区间逆查对，检查重复、遗漏、越界、空段、参数、材质和变换。报告第一个差异及期望和实际值。GPU 原子追加顺序无需一致。
-- 每视图分别报告候选和可见实例、实例通过后的候选 Meshlet 及三角形、细剔除后留下的 Meshlet 及三角形。用描述的 triangleCount 求和。另按阶段报非空批数、有效间接命令数、调度组数和三角形数，避免把深度和颜色相加当成一次可见性收益。
-- 以真实 Bistro 默认机位和大网格横穿视锥边缘的机位验收。至少一个机位满足 `细剔除后三角形 < 实例剔除后三角形`，且确认最终命令消费了减少后的集合。全量帧与 CPU 绘制、两种后端之间固定姿态与抖动，检查主深度、阴影深度和后处理前颜色。只接受可定位到浮点、量化或同深度边界的差异。缺面、错误 UV、漏灯、混合逆序和残帧均失败。
-- 仓库自带场景只有一个 Bistro Model，不能覆盖跨模型绑定和蒙皮。验证时在 `tmp/<任务>/` 引用真实独立模型、重复节点和真实蒙皮动画，补充多范围及透明重叠。使用实际引擎加载并核对命令。若资产或设备不可用，逐项标为未验证，禁止把回退帧算作 Meshlet 通过。
-- Profile 计时沿用现有标记，分开记录实例、展开、细剔除与分批合计、参数生成、深度、阴影、颜色及总帧。列出两套资产字节、各自常驻显存、共享显存与临时上限。相同条件下比较 Indexed GPU Cull 与 Meshlet GPU Cull，另用同后端全量帧和候选统计解释差异。按 [时钟规则](../../../memory/gpu-clock-comparison.md) 分开报告默认和同频结果。单次核验、分析器和无分析器采样分离。
+**文件和 GPU 数据。** v15 公共头仍为 140 字节，记录区、公共余项、`sourceKey` 和文件命名规则不变。按 `kind` 校验专用 `encodingVersion`。Indexed 继续用 1，Meshlet 改为 2。几何描述的整数字段均为小端 32 位无符号整数，偏移从本模型专用几何区起点按字节计算，流按 4 字节对齐。每个几何的专用描述按以下顺序写入，GPU 表在前面增加一个运行时模型缓冲编号。
+
+```text
+MeshletDescriptor  36 B    positionOffset, attributeOffset, vertexCount,
+                           meshletOffset, meshletCount, meshletTriangleOffset,
+                           triangleCount, meshletBoundsOffset, attributeFlags
+GpuMeshletGeometry 40 B    bufferIndex, MeshletDescriptor
+MeshletDesc        16 B    vertexFirst, vertexCount, triangleFirst, triangleCount
+MeshletBounds      16 B    float3 center, float radius
+```
+
+每个几何按位置流、属性流、描述数组、三角形数组、包围球数组依次写入。`vertexCount` 包含重复的局部顶点。`vertexFirst` 和 `triangleFirst` 是本几何内的元素起点。对于局部 Meshlet 编号 m、组内顶点 j、组内三角形 t，读取公式如下。
+
+```text
+d          = Load4(meshletOffset + 16 × m)
+v          = d.vertexFirst + j
+位置地址    = positionOffset + 12 × v
+属性地址    = attributeOffset + S × v
+三角形地址  = meshletTriangleOffset + 4 × (d.triangleFirst + t)
+包围球地址  = meshletBoundsOffset + 16 × m
+```
+
+属性记录依次是 4 字节法线、可选的 4 字节切线、分别可选的 UV0 和 UV1（各 4 字节）、可选的关节和权重（合计 16 字节）。法线与切线保留 `R10G10B10A2_UNORM`，UV 为两个半精度分量，关节和权重分别为四个 16 位无符号整数和归一化值。各存在标志取 0 或 1，步长 `S = 4 + 4×(切线 + UV0 + UV1) + 16×蒙皮`。局部三角形仍用一个 uint 的低 30 位存三个 10 位编号，高两位置零。
+
+**静态属性偏移。** 当前 `MeshPipeline::SelectPipeline` 在深度阶段丢弃切线、UV 标志，颜色变体也没有区分缺少 UV0 的情况。直接复用这个键会给镂空和蒙皮选错属性步长。`MeshletPipeline::Resolve` 和 `Find` 都接收原始 `attributeFlags`。两者共用同一段构造键的逻辑，在传入的 `MeshPipelineKey` 副本上补回需要的属性位。纯刚性深度只有位置变体，任何需要读取属性流的变体都用切线、UV0、UV1、蒙皮存在位确定编译期步长和各字段偏移。间接路径排除蒙皮。基础色选择哪套 UV 仍由材质决定，不能用某个实例的材质预设整个批次。保留原语义键用于透明同距排序，Indexed 的键与输入布局不变。
+
+**兼容和校验。** `ModelCache.cpp` 同步修改读写、描述长度、流范围和球覆盖校验。以 64 位校验所有乘积与区间，再转窄。要求描述大小为 `36×geometryCount`，各流连续且恰好填满几何区，各局部角小于组内顶点数，球有限并包住对应连续位置，累计数量与描述一致。`ModelLoader.h`、`RenderScene.h` 和 HLSL 同步更新大小及偏移断言。版本迁移和回退见文末。
+
+### 7. 单帧核验
+
+删除全局可见列表后，仅靠间接命令可以知道 AS 启动了多少组，却不知道 MS 最终画了哪些 Meshlet。另一个问题是两个绘制项可能恰好共用变换和材质，不能把它们当作同一个实例。
+
+- `SceneRenderer` 在准备视图前取得已有的 `Renderer/Verify GPU Frame` 请求并传给 Meshlet 提交器。只在核验帧使用带记录输出的实例剔除、AS 和 MS 变体，沿用相同的分配、剔除、载荷与位置计算。普通帧没有逐 Meshlet 诊断分配、写入或读回等待。
+- 剔除线程按实际写入槽位额外记录 `slot → objectID`。全量档按原始组顺序直接对应。通过已保留的 `objectID → itemIndex` 还原场景项。核验时分别读取实例记录和命令字，检查变换、材质、几何、阶段、批次和分段。
+- 每阶段为有效候选预留独立诊断容量，上限为该阶段各组的 `实例容量 × 每实例 Meshlet 数` 之和。AS 记录通过边界检查、尚未做球测试的候选，MS 每组记录一次实际消费项。记录包含阶段内批次、几何、实例槽和局部编号。计数原子追加，越界先标记失败，禁止截断后通过。全量档只记录 MS。按视图和阶段分开清零，禁止阴影复用尚待回读的主视图记录。
+- `GpuDrivenDiagnostics` 按模式选择只读全量表或本帧可见表，复用既有复制、恢复状态、提交并等待本帧栅栏的流程。CPU 从场景项、当帧变换、实际相机平面和局部球独立推导集合，逐阶段按 `(itemIndex, meshletID)` 比较多重集和 PSO 归属，按描述累加三角形数。区分批次调用、固定槽、非空命令、AS 组数、MS 组数。主视图几何削减只计一次。首处失败报告期望值、实际值和对象。
+- 记录只供核验使用。由 `MeshletSubmission` 在请求时分配，核验结束并等到本帧栅栏后释放。计算入口额外用 `u4` 写每视图的对象编号。图形入口用 `b3 space3` 传入当前批次号和容量，用 `u0 space3` 绑定每阶段独立的字节缓冲。前 16 字节依次放 AS 候选数、MS 消费数、溢出标志和保留字，随后是分别存放 AS 和 MS 记录的两个区域，各自按上述容量预留，单条为 `uint4(batchID, geometryIndex, visibleSlot, meshletID)`。全量档只需 MS 区域。创建前检查字节容量，无法核验时明确报告，不影响正常绘制。核验版增加的绑定保持在 Core 的 16 个根参数以内，间接命令的常量槽与签名必须匹配实际根签名。
+- Indexed 仍核对每条 56 字节的索引命令（14 个 32 位字段）。CPU 直接绘制不产生间接命令，请求核验时明确报告跳过。
+
+**本轮功能验收范围**
+
+核验 Bistro 负载，核对两种几何、CPU Culling 和 GPU Driven Culling 的组合。[任务 9.1](tasks.md)列出这四组对应的菜单项。固定同一机位、姿态、曝光、采样抖动和默认光照 Forward+。日志中的 `effective` 表示实际生效的模式，若与请求不符，该组合没有得到验证。
+
+在相同剔除方式下比较 Indexed 与 Meshlet 的主相机深度、阴影深度和后处理前颜色。两种几何可以提交不同数量的三角形，但不能少画可见表面。缺面、纹理坐标错误、透明混合顺序颠倒、漏灯或残留上一帧的物体都判失败。若差异来自浮点舍入、颜色量化或同深度表面重叠，需指出对应位置和依据。
+
+两个 GPU Cull 组合还要核对各自实际绘制的内容。Meshlet 的 AS 测试前后分别按几何描述累加三角形数，用同一次核验判断细剔除是否确实减少了工作量。CPU 组合看直接绘制命令和画面，不要求生成间接核验记录。
+
+### 8. 性能归因与严格验收
+
+**绘制指令的来源**
+
+ 传统输入装配会处理索引和部分属性格式转换。MS 自行读取顶点、解码三角形并写出图元，执行的着色器指令可能增加，但现有绘制事件计数还包含像素着色，无法据此判断哪一步最贵。先看无镂空、无蒙皮、无像素着色器的纯深度绘制命令。若已有两种几何的 Indirect All 记录，可用来排除 AS 和局部剔除量不同造成的干扰，不为此增加验收组合。按实际命令核实几何量，对照传统顶点着色器（VS）与 MS 的顶点处理次数、按实际处理顶点数归一化的指令和访存、图元写出、组内空闲及跨组重复顶点。区分编译后的静态指令、实际执行计数和时间。工具不能按阶段拆分时注明不可分离，不把整个绘制事件记作 MS，也不通过相减估算 AS 时间。
+
+**两次改动各自带来的影响**
+
+第一阶段暂用现有模型布局，在 Meshlet + GPU Cull 下对比两种 AS 分配。第二阶段固定选出的分配方式，仅替换几何编码和访问方式。记录准备、深度、阴影、颜色、直接子集、整帧以及资产和可写缓冲字节。用轻量 CSV 筛选，代表性组合再用 VS CPU Usage 和 Nsight GPU Trace，复核实际命令及绑定。单帧核验、截图及分析器均与计时分开。
+
+**最终判定**
+
+ 按[频率验证规则](../../../memory/gpu-clock-comparison.md)和[项目归档规则](../../../AGENTS.md)执行。同一 x64 Profile 程序只切换几何后端，两边均为 GPU Cull。沿用 Bistro 默认相机、95 盏灯、Forward+、独立深度预绘制、1920×1080、VSync 关闭和相同 TAA 设置。默认机位按[历史配置](../../../profile-result/2026-12-27-Bistro-Meshlet/README.md)固定，边缘机位使用其中的门窗机位，三实例使用默认机位并将两个额外 Bistro 节点沿 Z 轴分别平移 ±35，灯数不变。三种非空负载分别配对报告，不能用有利机位抵消另一负载的回退。记录驱动、相机、动画区间、实际生效路径和干扰进程。无效回退、空场景和未就绪的 GPU 时间不得参评。
+
+1. 沿用八对同频补测的顺序和窗口。以 I 表示 Indexed、M 表示 Meshlet，按 I、M、M、I、M、I、I、M 的顺序执行两轮，相邻两段配对。每段 480 帧，取段内帧号 150 至 449 的 300 帧，预热不充分或计时无效时重测该对。在同一 GPU 上同步记录实际核心、显存时钟及采样窗口，默认动态频率单列。没有可验证的同频配对时不通过。
+2. 对无分析器 CSV 的 `cpu_ms`（帧循环扣除 Present）和 `gpu_graphics_ms`（含图形队列空隙）按最邻近秩分别计算每段中位数，汇总各段及配对差值时偶数个样本取中间两项均值。每对相邻采样段算出一个差值 `Δ = Meshlet 段中位数 − Indexed 段中位数`，以毫秒计。每个场景共得到八个差值。列出逐对结果、两边中位数、差值中位数和波动。另报 `frame_ms` 的 P50、P95、P99，不用帧间隔或局部计时替代整帧两项。
+3. 对每个指标，先求八个 `Δ` 的中位数，再取每个 `Δ` 与该中位数之差的绝对值。这八个绝对值的中位数（MAD）表示配对结果的波动。要求两边中位数严格满足 `Meshlet < Indexed`，且 `median(Δ) + MAD(Δ) < 0`。CPU、GPU 必须同时满足，且画面和实际工作核验通过。持平或变慢记为未达标，波动掩盖收益记为证据不足，均不得勾选最终验收。
 
 ## Risks / Trade-offs
 
-- [双驻留] → 两份独立缓存和缓冲增加磁盘与显存。只按模型保存一次，两种提交共享同后端数据，不缓存所有模型的 CPU 顶点副本。
-- [显式候选开销] → 视锥内占比高时多次计算和写入可能抵消收益。先对照实际三角形数与 GPU 时间，不以历史离线估算或命令条数作提速承诺。
-- [绑定及设备限制] → 独立检查直接和间接能力，几何表容量、Wave 与绑定级别仅限制需要它们的路径。保持传统路径的资源布局和功能。
-- [透明、蒙皮范围] → 本案按完整双后端交付，将这两类对象的 Mesh Shader 直接提交包含在内。透明连续分组会降低填充率，蒙皮没有细剔除收益。两者不进入 GPU 无序列表。
+- **空命令与重复测试。** 固定槽省去命令压紧，但看不见的组仍占用命令，主深度与颜色也各做一次细剔除。对照非空稀疏视图和密集视图，分别报告有效命令占比和 AS 工作量。
+- **CPU 提交和着色器变体。** 逐项直绘可能增加重复刚性实例的命令数，静态布局会增加部分 PSO。核对实际批数、直接绘制时间和管线选择，计入整帧结果。
+- **性能未达标。** 按 CPU 准备、命令提交、AS 与 MS 工作、访存和绘制阶段报告瓶颈。若需要新剔除算法、精度调整或更改既定提交方式，先复核设计范围。不得放宽对照、降低画质或把局部优化当作通过。
 
 ## Migration Plan
 
-1. 以 Indexed 当前可见集合和绘制命令为基线，先分离逻辑身份、传统资源和旧输入适配器，再接通两份新缓存。转换工具与运行时同步使用新协议。
-2. 在支持设备上先验证 Meshlet CPU 与单独缓存启动，再接间接全量、两级剔除、切换和核验。保留现有默认组合。任务完整顺序见 [tasks.md](tasks.md)。
-3. 运行时可切回 Indexed。回退程序版本时旧版仍读取原 `.mini`，不识别新后缀。若需删除新缓存，先确认有对应源文件或备份。实施时同步应用说明和新 ADR，保留此前决策的适用边界。
+1. 在现有 Meshlet 编码 1 上完成控制流和访问层改造，核验后再切换编码。第 1 至 5 节的调度与第 6 节的存储优化分别测量，实施顺序见[任务清单](tasks.md)。
+2. 同步更新转换器和运行时。源模型可读时只重建缺失、过期、失配或不兼容的编码，保留有效同源 Indexed。强制重建沿用原规则。新文件经临时写入、发布和回读校验，按公共记录及来源标识配对。无源时旧 Meshlet 编码 1 不能作为新格式使用。保留可用的新 Indexed 或 v14 回退，只有旧 Meshlet 时报告文件和所需版本。支持设备仍可以仅用有效编码 2 启动。
+3. 场景仍按模型去重，一次交接两套独立上传，切换不重建缓存。发布前为无源部署提供新版 Meshlet 文件。运行时可选择 Indexed。回退旧程序需使用匹配的旧 Meshlet 文件或从源重建，不能把编码 2 当成编码 1。

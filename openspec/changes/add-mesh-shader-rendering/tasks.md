@@ -1,6 +1,13 @@
+本轮从**第 7 节**开始。首版能少画三角形，但每帧先把所有可见实例拆成 Meshlet 清单，再筛选、重新分组，准备绘制花掉了更多时间。本轮先去掉这些步骤，再减少着色器读取顶点时的查表。最终看整帧 CPU 和 GPU 是否都比传统索引绘制更快。
+
+[设计文档](design.md)给出接口、字段顺序和计算公式。下文的“设计第几节”均指该文档。第 7、8 节列出实现时要检查的结果，可以共用同一次构建和同一份绘制记录。**本轮功能验收只做 9.1 的四种组合**。规格中的兼容行为不逐条追加测试。
+
+<details>
+<summary>第 1 至 6 节是 ea44a535 已完成的首版记录，无需重做或复测。旧版的合并、显式展开和命令格式已由第 7、8 节替代。</summary>
+
 ## 1. 基线和公共数据边界
 
-- [x] 1.1 在独立 worktree 确认基线、依赖及本地缓存写入位置，阅读 [设计第 1 节](design.md) 和四份规格。按用户要求复用已有 Bistro 对照数据，跳过基线构建和重复采样。不得覆盖主 worktree 的缓存。
+- [x] 1.1 在独立 worktree 确认基线、依赖及本地缓存写入位置，阅读 首版设计第 1 节 和四份规格。按用户要求复用已有 Bistro 对照数据，跳过基线构建和重复采样。不得覆盖主 worktree 的缓存。
 - [x] 1.2 在 `Model.h` 分开几何元数据与节点网格引用，在 `ModelLoader.*` 隔离 v14 读取，迁移原 `RegisterGeometry` 等价规则。用真实旧缓存检查重复节点共用几何、多个 Draw 范围和材质编号均保留。
 - [x] 1.3 按设计第 1、4 节修改 `RenderScene.*`、`SceneRenderer.*` 和上传交接，拆出 Indexed 专属缓冲、视图和自有 Draw 数组。核对加载器销毁后仍能绘制、失败可清理、每模型只上传一次。
 - [x] 1.4 在 `MeshPipeline.*`、`CpuRenderer.*`、`GpuDrivenRenderer.*` 将阶段规则和几何取数分开，保持 Indexed 原有 PSO、根绑定及 56 字节命令。核对三档画面和现有单帧核验仍通过，不需要 Meshlet 资源。
@@ -43,3 +50,66 @@
 - [x] 6.2 在非空 Bistro 负载对照融合前后的准备和绘制成本、指令数与整帧耗时，归档第一阶段结论。
 - [x] 6.3 分析间接 Mesh Shader 绘制指令，优化重复取数或解码，保持绘制集合和输出一致。
 - [x] 6.4 单独对照第二阶段的绘制指令和各阶段耗时，归档结果及限制。
+
+</details>
+
+## 7. 实例剔除后直接绘制
+
+先保留 Meshlet 缓存编码 1。这样可以单独判断提交方式带来了多少变化。以下渲染文件位于 `MiniEngine/Rendering/`，着色器在其 `Shaders/` 目录下。
+
+CPU 按排好的顺序逐个绘制对象。Indirect All 直接绘制所有符合间接绘制条件的实例。这两条路径都直接启动网格着色器（MS）。GPU Cull 先剔除整个实例，再由放大着色器（AS）筛选实例内部的小块（Meshlet），仅为保留的块启动 MS。
+
+- [x] 7.1 先把数据读取从 `MeshletMS.hlsli` 的几何处理代码中移出。参照 `DefaultVS.hlsl`，由 `ObjectAccess.hlsli` 读取变换和材质编号，`MeshletData.hlsli` 定义字段，新增的 `MeshletAccess.hlsli` 选择模型缓冲并解码几何。按设计第 5 节检查直接、间接和镂空变体。MS 主体应能共用 `VertexTransform.hlsli` 和 `MaterialAccess.hlsli`，无需按提交方式分支、查剔除表或计算字节地址。Indexed 的资源绑定保持不变。
+
+- [x] 7.2 在 `CpuRenderer.cpp` 和 `MeshletPipeline.*` 中按排好的绘制项逐个传入变换编号，删除相邻实例合并和 `TransformIDs` 上传。按设计第 1 节检查每条直接命令。每次 `DispatchMesh(K,1,1)` 只画一个对象的 K 个连续 Meshlet，超过 65,535 个时才分段。相邻对象各用自己的变换，不运行 AS，透明排序和蒙皮姿态沿用原逻辑。
+
+- [ ] 7.3 在 `MiniEngine/Core/PipelineState.*` 中让网格管线可以带或不带 AS，并把 AS 字节码计入缓存键。在 `MeshletPipeline.*` 中按设计第 5 节为两种间接方式共用一份根签名，即着色器资源绑定约定。检查同一批次可分别选到只含 MS 和含 AS、MS 的管线，缓存不会把二者认成同一项。
+
+- [ ] 7.4 在 `GpuDrivenRenderer::Initialize` 和 `MeshletSubmission.*` 中按设计第 2 节预排命令。几何和三个阶段的管线状态都相同才归入一个实例组。每阶段再按管线状态对象（PSO）排列各组命令，保存每组首条命令的位置。核对每条实例记录 8 字节（变换和材质编号）、组信息 24 字节、命令 32 字节及各字段偏移。全量命令和零工作量模板应使用同一套分段位置。
+
+- [ ] 7.5 按设计第 1 节从 `SceneRenderer.cpp` 将本帧生效的提交方式传给 `GpuDrivenRenderer::Prepare/Draw` 和 `MeshletSubmission::Draw`。Indirect All 绑定加载时生成的全量实例表和命令。检查它跳过实例剔除和 AS，每个阶段的每个 PSO 只调用一次 `ExecuteIndirect`，其中允许有多条来自不同实例组或模型的 `DispatchMesh`。
+
+- [ ] 7.6 按设计第 3 节修改 `CullInstancesCS.hlsl` 的 Meshlet 分支、`CullMeshletInstancesCS.hlsl` 及对应资源绑定。每个视图先恢复零工作量模板并清零组计数。剔除线程写入可见实例的变换、材质编号，同时用原子最大值更新该段调度量。检查空组工作量为零、末段只覆盖实际数量。绘制前完成资源状态转换，阴影不能覆盖主颜色仍要使用的实例和命令。
+
+- [ ] 7.7 在新增的 `MeshletAS.hlsl` 中实现设计第 4 节的方案 A，每组 32 个线程处理同一实例的最多 32 个 Meshlet。通过包围球测试的项只在组内传给 `MeshletMS.hlsli`。检查末组无效线程不取数但参与同步，整组未通过时启动零个 MS 组。主深度和主颜色分别筛选，阴影使用自己的视图参数。
+
+- [ ] 7.8 在 `SceneRenderer.cpp`、`GpuDrivenDiagnostics.*` 和相关着色器接入设计第 7 节的单帧核验。触发时按场景绘制项和局部 Meshlet 编号，分别把 AS 测试的候选、MS 画出的结果与 CPU 独立计算的结果逐项比较。相同变换和材质的两个对象也要分得开，漏画或重复时能指出首处差异。普通帧不写这些记录，CPU 报告跳过，Indexed 仍核对原索引命令。
+
+- [ ] 7.9 在 `Rendering.vcxproj` 和 `Rendering.vcxproj.filters` 登记第 7.3 至 7.8 项的着色器入口及包含文件，使用 `as_6_5` 和 `ms_6_5`。删除`ExpandMeshletsCS`、`BuildComputeArgsCS`、`CullMeshletsCS`、`BuildMeshDispatchArgsCS` 四个旧计算入口及其专用缓冲、绑定和计时。增量构建 x64 Profile 后，检查 GPU Cull 的实际命令顺序为实例剔除、按管线提交、AS 筛选、MS 绘制，无额外展开或生成命令的计算调度，调试层无绑定和资源状态错误。
+
+  `BuildDrawCommandsCS` 仍为 Indexed 生成索引绘制命令，须保留。
+
+- [ ] 7.10 在编码 1 上对照设计第 4 节的方案 B。让同一命令内的多个实例共用 AS 线程组，用同一编译选项切换剔除线程的写法和 AS 的读法。两种方案在同一 Bistro 机位画出的对象、每块出现次数和三角形数必须一致。用无分析器的引擎 CSV 对照整帧及各阶段耗时。只有 B 的整帧 GPU 收益超过波动且 CPU 没有可重复的退化时才选 B，否则保留 A。记录依据，只保留选定实现。
+
+## 8. 让 Meshlet 直接读取连续顶点
+
+固定第 7.10 项选出的分配方式。设计第 6 节规定文件字段、地址公式和属性步长。以下路径相对 `MiniEngine/`。缓存升级只影响 Meshlet。开发目录下的 Bistro 资产与主工作树共享，旧缓存兼容性检查使用隔离副本。
+
+- [ ] 8.1 在 `Model/MeshletConvert.cpp` 复用 `Model/MeshConvert.cpp` 的属性打包方式，按每个 Meshlet 的局部编号分别写位置和其他属性。局部到源顶点的映射只在转换时使用。从生成的数据还原三角形，检查范围、绕序、重复面的出现次数、透明图元顺序及属性精度与源几何一致，包围球覆盖所有局部顶点。
+
+- [ ] 8.2 在 `Model/ModelLoader.h` 和 `Model/ModelCache.cpp` 将 Meshlet 专用编码从 1 升到 2，更新读写和范围校验。检查转换工具和应用共用的 v15 文件头仍为 140 字节，每份 Meshlet 几何描述为 36 字节。按[缓存规格](specs/geometry-encodings/spec.md)核对 `Model/ModelLoader.cpp` 的分支。有源时只替换过期缓存，无源时能用有效的 Indexed（包括 v14），只有旧 Meshlet 时明确报错。
+
+- [ ] 8.3 同步 `Rendering/RenderScene.h`、`Rendering/Shaders/MeshletData.hlsli` 和 `Rendering/Shaders/MeshletAccess.hlsli`。GPU 几何记录在 36 字节描述前增加 4 字节模型缓冲编号。检查直接和间接绘制都按模型编号及局部顶点编号寻址，不再读取顶点映射。无蒙皮、无镂空的纯深度绘制只读取位置流中的顶点数据。
+
+- [ ] 8.4 在 `Rendering/MeshletPipeline.*` 的 `Resolve` 和 `Find` 及其 CPU、GPU 初始化和诊断调用处传入原始 `attributeFlags`。同步着色器入口和工程登记。按切线、两套纹理坐标和蒙皮字段是否存在核对编译期步长。镂空各阶段须选用材质指定的同一套坐标，深度与颜色位置计算相同。Indexed 输入布局和透明同距排序不变。
+
+- [ ] 8.5 对照第 7.10 项保留的编码 1 结果与编码 2 结果。按设计第 8 节分别列出文件大小、上传字节、常驻显存、纯深度绘制的指令与访存、各阶段和整帧耗时。分开说明重复存储的边界顶点增加了多少字节、取消映射表节省了多少字节。无法测到的项注明原因，不能用字节估算推断提速。
+
+## 9. Bistro 功能和性能验收
+
+- [ ] 9.1 核验 Bistro 负载，核对两种几何、CPU Culling 和 GPU Driven Culling 的组合。
+
+  用[应用启动脚本](../../../MiniEngine/Application/README.md)的 `-Configuration Profile` 选项加载 `Bistro.scene.json`，四组共用同一个 `MiniEngine.exe`，保持相机、姿态和默认光照（Forward+）不变，开启独立深度预绘制。按 Backspace 打开调试菜单，在 `Renderer` 下选择以下四组。
+
+  | `Geometry Pipeline` 选择的几何 | CPU Culling，`Drawing Mode` 选 `CPU` | GPU Driven Culling，`Drawing Mode` 选 `GPU Cull` |
+  |---|---|---|
+  | Indexed（传统索引绘制） | CPU 剔除后直接绘制索引 | GPU 剔除后间接绘制索引 |
+  | Meshlet（网格着色器绘制） | CPU 剔除后直接启动 MS | GPU 剔除实例后由 AS 筛选，MS 绘制 |
+
+  四组的调试日志中 `effective` 都要与所选模式一致。以同机位 Indexed 画面为参照，按设计第 7 节比对主深度、阴影和后处理前的颜色。两个 GPU Cull 组合使用 `Renderer/Verify GPU Frame` 核对实际命令与绘制内容。发生回退、漏画、重复绘制或有无法解释的画面差异时，这项保持未完成。
+
+- [ ] 9.2 按设计第 8 节记录性能数据。只用无分析器的引擎 CSV 判定整帧耗时，同步核对 GPU 核心和显存的实测频率。用 Visual Studio CPU Usage 和 Nsight GPU Trace 分析有代表性的准备与绘制命令。报告分清静态指令数、实际执行次数和耗时，不能把整条绘制命令的耗时都记给 MS。按[项目规则](../../../AGENTS.md)在主工作树归档原始数据和报告，实测同频与默认频率分别列出。
+
+- [ ] 9.3 更新 `MiniEngine/Application/README.md` 和 `MiniEngine/ModelConverter/readme.md`，说明三种提交方式的实际行为、单帧核验输出以及旧 Meshlet 缓存如何升级。按菜单和加载日志核对说明。运行 `openspec validate add-mesh-shader-rendering --strict` 和 `git diff --check`，两项均应通过。
+
+- [ ] 9.4 仅对比 Meshlet + GPU Cull 与 Indexed + GPU Cull。按设计第 8 节逐个 Bistro 场景报告整帧 CPU 和 GPU 的中位数、配对差值和波动。第 9.1 项通过，且每个场景的 CPU 和 GPU 两项都严格快于 Indexed、收益都超过波动，才可勾选。持平、只有一项胜出或证据不足都保留未完成并说明原因。

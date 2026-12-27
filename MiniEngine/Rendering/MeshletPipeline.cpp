@@ -96,7 +96,6 @@ void MeshletPipeline::Initialize(bool indirect)
     else
     {
         root[ModelData].InitAsBufferSRV(1, ms, 3);
-        root[TransformIDs].InitAsBufferSRV(2, ms, 3);
         root[Joints].InitAsBufferSRV(20, ms);
     }
     root.Finalize(indirect ? L"Meshlet indirect" : L"Meshlet direct", D3D12_ROOT_SIGNATURE_FLAG_NONE, mask);

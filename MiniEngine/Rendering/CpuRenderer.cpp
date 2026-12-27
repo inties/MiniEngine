@@ -286,32 +286,13 @@ void CpuRenderer::DrawMeshlets(GraphicsContext& context, const Scene& scene, con
     const auto& draws = m_Draws[size_t(pass)];
     m_MeshletPipeline.Bind(context, data, *m_Meshlets, view);
 
-    // SetDynamicSRV copies complete 16-byte blocks.
-    std::vector<uint32_t> transforms(Math::AlignUp(draws.size(), 4));
-    for (size_t i = 0; i < draws.size(); ++i)
-        transforms[i] = data.items[draws[i].itemIndex].transformIndex;
-    context.SetDynamicSRV(Slot::TransformIDs, transforms.size() * sizeof(uint32_t), transforms.data());
     context.SetBufferSRV(Slot::Joints, data.transforms.buffer);
 
-    for (uint32_t first = 0; first < draws.size(); )
+    for (const auto& draw : draws)
     {
-        const auto& draw = draws[first];
         const auto& item = data.items[draw.itemIndex];
         const auto& mat = data.materials[item.materialIndex];
         const auto& geometry = m_Meshlets->geometries[item.geometryIndex];
-        uint32_t end = first + 1;
-        if (pass != RenderPass::Transparent && !scene.GetInstance(item.instanceIndex).GetModel()->hasSkin)
-        {
-            while (end < draws.size())
-            {
-                const auto& next = data.items[draws[end].itemIndex];
-                if (draws[end].psoIndex != draw.psoIndex || item.geometryIndex != next.geometryIndex ||
-                    item.materialIndex != next.materialIndex)
-                    break;
-                ++end;
-            }
-        }
-
         context.SetPipelineState(m_MeshletPipeline.Get(draw.psoIndex));
         context.SetBufferSRV(Slot::ModelData, *m_Meshlets->buffers[geometry.bufferIndex]);
         context.SetBufferSRV(Slot::Materials, data.materialBuffer, uint64_t(item.materialIndex) * sizeof(GpuMaterial));
@@ -326,17 +307,10 @@ void CpuRenderer::DrawMeshlets(GraphicsContext& context, const Scene& scene, con
         for (uint32_t x = 0; x < geometry.data.meshletCount; )
         {
             const uint32_t width = std::min(65535u, geometry.data.meshletCount - x);
-            const uint32_t limit = std::min(65535u, (1u << 22) / width);
-            for (uint32_t y = first; y < end; )
-            {
-                const uint32_t height = std::min(limit, end - y);
-                context.SetConstants(Slot::Constants, item.geometryIndex, x, y, mat.baseColorUV);
-                context.DispatchMesh(width, height, 1);
-                y += height;
-            }
+            context.SetConstants(Slot::Constants, item.geometryIndex, x, item.transformIndex, mat.baseColorUV);
+            context.DispatchMesh(width, 1, 1);
             x += width;
         }
-        first = end;
     }
 }
 
