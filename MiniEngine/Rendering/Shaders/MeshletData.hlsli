@@ -3,8 +3,8 @@
 
 struct GpuMeshletGeometry
 {
-    uint bufferIndex, vertexOffset, vertexCount, vertexStride;
-    uint meshletOffset, meshletCount, meshletVertexOffset, vertexIndexCount;
+    uint bufferIndex, positionOffset, attributeOffset, vertexCount;
+    uint meshletOffset, meshletCount;
     uint meshletTriangleOffset, triangleCount, meshletBoundsOffset, attributeFlags;
 };
 

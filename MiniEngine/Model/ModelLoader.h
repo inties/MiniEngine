@@ -28,6 +28,7 @@
 namespace glTF { class Asset; struct Mesh; }
 
 constexpr uint32_t kMiniFileVersion = 15;
+constexpr uint32_t kMeshletEncodingVersion = 2;
 
 enum class GeometryKind : uint32_t { Indexed = 1, Meshlet = 2 };
 
@@ -52,15 +53,15 @@ struct IndexedUpload
 
 struct MeshletDescriptor
 {
-    uint32_t vertexOffset, vertexCount, vertexStride;
-    uint32_t meshletOffset, meshletCount, meshletVertexOffset, vertexIndexCount;
+    uint32_t positionOffset, attributeOffset, vertexCount;
+    uint32_t meshletOffset, meshletCount;
     uint32_t meshletTriangleOffset, triangleCount, meshletBoundsOffset, attributeFlags;
 };
 
 struct MeshletDesc { uint32_t vertexFirst, vertexCount, triangleFirst, triangleCount; };
 struct MeshletBounds { Math::XMFLOAT3 center; float radius; };
 
-static_assert(sizeof(IndexedDraw) == 12 && sizeof(MeshletDescriptor) == 44);
+static_assert(sizeof(IndexedDraw) == 12 && sizeof(MeshletDescriptor) == 36);
 static_assert(sizeof(MeshletDesc) == 16 && sizeof(MeshletBounds) == 16);
 
 struct MeshletUpload

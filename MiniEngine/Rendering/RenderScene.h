@@ -32,8 +32,12 @@ struct GpuMeshletGeometry
     MeshletDescriptor data;
 };
 
-static_assert(sizeof(GpuMeshletGeometry) == 48 && offsetof(GpuMeshletGeometry, data) == 4);
-static_assert(offsetof(MeshletDescriptor, meshletOffset) == 12 && offsetof(MeshletDescriptor, meshletBoundsOffset) == 36);
+static_assert(sizeof(GpuMeshletGeometry) == 40 && offsetof(GpuMeshletGeometry, data) == 4);
+static_assert(offsetof(MeshletDescriptor, positionOffset) == 0 && offsetof(MeshletDescriptor, attributeOffset) == 4 &&
+    offsetof(MeshletDescriptor, vertexCount) == 8 && offsetof(MeshletDescriptor, meshletOffset) == 12 &&
+    offsetof(MeshletDescriptor, meshletCount) == 16 && offsetof(MeshletDescriptor, meshletTriangleOffset) == 20 &&
+    offsetof(MeshletDescriptor, triangleCount) == 24 && offsetof(MeshletDescriptor, meshletBoundsOffset) == 28 &&
+    offsetof(MeshletDescriptor, attributeFlags) == 32);
 
 struct MeshletGeometryResources
 {

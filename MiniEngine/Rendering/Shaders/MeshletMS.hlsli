@@ -1,5 +1,13 @@
-#ifndef GPU_DRIVEN
+// MESH_LAYOUT stores tangent, UV0, UV1 and skin in bits 0 through 3.
+#if !(MESH_LAYOUT & 1)
+#define NO_TANGENT_FRAME
+#endif
+#if MESH_LAYOUT & 8
 #define ENABLE_SKINNING
+#endif
+#ifdef CUTOUT
+#define DEPTH_PASS
+#define ENABLE_ALPHATEST
 #endif
 #include "VertexTransform.hlsli"
 #include "MeshletAccess.hlsli"
@@ -41,7 +49,6 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
     MeshletVertex v = LoadVertex(work.geometry, d.x + lane, work.obj.materialIndex);
     TransformData transform = LoadTransform(work.obj.transformIndex);
 #ifdef ENABLE_SKINNING
-    if (work.geometry.attributeFlags & 32)
     {
         float4 weights = NormalizeWeights(v.weights);
         v.pos = mul(SkinPositionMatrix(v.indices, weights), v.pos);
@@ -65,9 +72,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
 #ifndef NO_TANGENT_FRAME
     result.tangent = float4(mul(NormalMatrix(transform), v.tangent.xyz), v.tangent.w);
 #endif
-#ifndef NO_SECOND_UV
-    result.uv1 = v.uv1;
-#endif
+    result.uv1 = v.uv1; // Missing UV1 stays zero, as in the cutout depth pass.
 #endif
 #if defined(ENABLE_ALPHATEST) || !defined(DEPTH_PASS)
     result.uv0 = v.uv0;

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "GpuDrivenRenderer.h"
-#include "../Core/ReadbackBuffer.h"
+#include "../Core/GpuBuffer.h"
 
 #include <cstdint>
 #include <string>
@@ -14,6 +14,13 @@ namespace Math
 {
     class BaseCamera;
 }
+
+// Only verification may skip allocation. Regular rendering retains Core's creation contract.
+class DiagnosticBuffer final : public ByteAddressBuffer
+{
+public:
+    HRESULT TryCreate(const wchar_t* name, uint32_t count, uint32_t stride, D3D12_HEAP_TYPE heap);
+};
 
 // Single-frame, stack-scoped diagnostic verifier for GPU-driven culling and indirect
 // command generation. Owned strictly by the caller for one frame when explicitly
@@ -46,20 +53,20 @@ public:
 private:
     struct ViewReadback
     {
-        ReadbackBuffer visibleIDs;
-        ReadbackBuffer instanceCounts;
-        ReadbackBuffer instances;
+        DiagnosticBuffer visibleIDs;
+        DiagnosticBuffer instanceCounts;
+        DiagnosticBuffer instances;
         bool active = false;
     };
 
     struct PassReadback
     {
-        ReadbackBuffer drawItems;
-        ReadbackBuffer binRanges;
-        ReadbackBuffer templates;
-        ReadbackBuffer records;
-        ReadbackBuffer args;
-        ReadbackBuffer commandCounts;
+        DiagnosticBuffer drawItems;
+        DiagnosticBuffer binRanges;
+        DiagnosticBuffer templates;
+        DiagnosticBuffer records;
+        DiagnosticBuffer args;
+        DiagnosticBuffer commandCounts;
         uint32_t templateCount = 0;
         std::vector<PipelineBatch> batches;
         bool active = false;
@@ -70,15 +77,15 @@ private:
         const std::vector<Math::AffineTransform>& worlds, const Math::BaseCamera& camera, uint32_t view, DrawingMode mode, const InstanceGroup* ranges, const uint32_t* ids, const uint32_t* counts);
 
     MeshletSubmission* m_Mesh = nullptr;
-    ReadbackBuffer m_GroupInfo, m_Descriptors, m_Bounds;
+    DiagnosticBuffer m_GroupInfo, m_Descriptors, m_Bounds;
     std::vector<uint32_t> m_Offsets;
     bool m_Recorded = false;
     bool m_IncludeShadowAndColor = false;
     uint32_t m_ObjectCount = 0;
     uint32_t m_GroupCount = 0;
 
-    ReadbackBuffer m_ObjectsReadback;
-    ReadbackBuffer m_GroupsReadback;
+    DiagnosticBuffer m_ObjectsReadback;
+    DiagnosticBuffer m_GroupsReadback;
     ViewReadback m_ViewReadbacks[GpuDrivenRenderer::kViewCount];
     PassReadback m_PassReadbacks[kIndirectPasses.size()];
 };

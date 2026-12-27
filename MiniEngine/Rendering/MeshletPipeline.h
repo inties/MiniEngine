@@ -13,14 +13,10 @@ public:
     enum IndirectSlot { Instances = ModelData, Models, Frustum, VerifyConstants, Records, IndirectCount };
 
     void Initialize(bool indirect);
-    uint32_t Resolve(const MeshPipelineKey& key, std::wstring& error);
+    uint32_t Resolve(MeshPipelineKey key, uint32_t attributes, std::wstring& error);
     void Bind(GraphicsContext& context, const RenderScene& scene, const MeshletGeometryResources& resources,
         const RenderView& view) const;
-    uint32_t Find(const MeshPipelineKey& key) const
-    {
-        const auto it = m_Ids.find(key);
-        return it == m_Ids.end() ? kInvalidPipeline : it->second;
-    }
+    uint32_t Find(MeshPipelineKey key, uint32_t attributes) const;
     const MeshPSO& Get(uint32_t id, bool cull = false, bool verify = false) const
     {
         return m_Pipelines[2 * verify + cull][id];

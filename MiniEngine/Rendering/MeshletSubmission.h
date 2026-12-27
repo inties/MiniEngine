@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GpuDrivenRenderer.h"
+#include "GpuDrivenDiagnostics.h"
 #include "MeshletPipeline.h"
 #include "MeshDispatchLayout.h"
 #include "../Core/CommandSignature.h"
@@ -33,7 +34,7 @@ struct MeshletSubmission
         ByteAddressBuffer all, zero;
         IndirectArgsBuffer args;
         uint64_t capacity = 0;
-        ByteAddressBuffer records;
+        DiagnosticBuffer records;
     };
 
     explicit MeshletSubmission(const MeshletGeometryResources& resources) : geometry(resources)
@@ -53,7 +54,7 @@ struct MeshletSubmission
     std::vector<uint32_t> itemIndices;
     ByteAddressBuffer groupTable, allInstances;
     CullConstants constants[GpuDrivenRenderer::kViewCount] = {};
-    ByteAddressBuffer objectIDs[GpuDrivenRenderer::kViewCount];
+    DiagnosticBuffer objectIDs[GpuDrivenRenderer::kViewCount];
     Pass passes[kIndirectPasses.size()];
     CommandSignature signature{2};
 };

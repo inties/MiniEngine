@@ -21,7 +21,7 @@ RWByteAddressBuffer ColorCommands : register(u3);
 RWByteAddressBuffer ObjectIDs : register(u4);
 #endif
 
-void UpdateCommand(RWByteAddressBuffer commands, uint first, uint segment, uint count, uint width)
+void UpdateCommand(RWByteAddressBuffer commands, uint first, uint segment, uint count)
 {
     if (first == 0xffffffff)
         return;
@@ -96,10 +96,9 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     for (uint col = 0; col < columns; ++col)
     {
         uint segment = row * columns + col;
-        uint width = min(MESH_SEGMENT_LIMIT, info.meshletCount - col * MESH_SEGMENT_LIMIT);
-        UpdateCommand(DepthCommands, passIndex == 2 ? info.shadowFirst : info.depthFirst, segment, count, width);
+        UpdateCommand(DepthCommands, passIndex == 2 ? info.shadowFirst : info.depthFirst, segment, count);
         if (passIndex == 1)
-            UpdateCommand(ColorCommands, info.opaqueFirst, segment, count, width);
+            UpdateCommand(ColorCommands, info.opaqueFirst, segment, count);
     }
 #else
     bool keep = (forceAll != 0u) || IntersectsViewFrustum(obj);

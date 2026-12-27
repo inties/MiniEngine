@@ -518,7 +518,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
             MeshPipelineKey pipeline;
             if (!SelectPipeline(kIndirectPasses[p], true, geometry.attributeFlags, material, pipeline))
                 continue;
-            key.passPSO[p] = mesh ? mesh->pipeline.Resolve(pipeline, reason) : ResolvePSO(pipeline);
+            key.passPSO[p] = mesh ? mesh->pipeline.Resolve(pipeline, geometry.attributeFlags, reason) : ResolvePSO(pipeline);
             if (key.passPSO[p] == kInvalidPipeline)
             {
                 if (reason.empty())

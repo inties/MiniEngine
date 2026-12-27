@@ -202,7 +202,7 @@ bool ModelConversion::SaveModel(const std::wstring& filePath, const ModelData& m
     std::memcpy(h.minPos, &lo, 12);
     std::memcpy(h.maxPos, &hi, 12);
     header.kind = kind;
-    header.encodingVersion = 1;
+    header.encodingVersion = indexed ? 1 : kMeshletEncodingVersion;
     header.geometryCount = uint32_t(m.geometries.size());
     header.descriptorBytes = uint32_t(descriptors.size());
     std::memcpy(header.sourceKey, m.sourceKey, sizeof(header.sourceKey));
@@ -371,9 +371,9 @@ namespace
             offset += uint64_t(count) * size;
             return offset <= bytes.size();
         };
-        if (g.attributeFlags != flags || g.vertexStride != stride ||
-            !stream(g.vertexOffset, g.vertexCount, stride) || !stream(g.meshletOffset, g.meshletCount, 16) ||
-            !stream(g.meshletVertexOffset, g.vertexIndexCount, 4) || !stream(g.meshletTriangleOffset, g.triangleCount, 4) ||
+        if (g.attributeFlags != flags || !stream(g.positionOffset, g.vertexCount, 12) ||
+            !stream(g.attributeOffset, g.vertexCount, stride - 12) || !stream(g.meshletOffset, g.meshletCount, 16) ||
+            !stream(g.meshletTriangleOffset, g.triangleCount, 4) ||
             !stream(g.meshletBoundsOffset, g.meshletCount, 16))
             return false;
         uint64_t v = 0, t = 0;
@@ -382,7 +382,7 @@ namespace
             const auto d = Load<MeshletDesc>(bytes.data() + g.meshletOffset + 16 * m);
             const auto b = Load<MeshletBounds>(bytes.data() + g.meshletBoundsOffset + 16 * m);
             if (v != d.vertexFirst || t != d.triangleFirst || !d.vertexCount || d.vertexCount > 64 ||
-                !d.triangleCount || d.triangleCount > 126 || v + d.vertexCount > g.vertexIndexCount ||
+                !d.triangleCount || d.triangleCount > 126 || v + d.vertexCount > g.vertexCount ||
                 t + d.triangleCount > g.triangleCount || !std::isfinite(b.radius) || b.radius < 0)
             {
                 reason = L"invalid meshlet range or radius at " + std::to_wstring(m);
@@ -390,13 +390,7 @@ namespace
             }
             for (uint32_t j = 0; j < d.vertexCount; ++j, ++v)
             {
-                const uint32_t index = Load<uint32_t>(bytes.data() + g.meshletVertexOffset + 4 * v);
-                if (index >= g.vertexCount)
-                {
-                    reason = L"invalid vertex map at " + std::to_wstring(v);
-                    return false;
-                }
-                const auto p = Load<XMFLOAT3>(bytes.data() + g.vertexOffset + stride * index);
+                const auto p = Load<XMFLOAT3>(bytes.data() + g.positionOffset + 12 * v);
                 const double x = double(p.x) - b.center.x, y = double(p.y) - b.center.y, z = double(p.z) - b.center.z;
                 if (!(x*x + y*y + z*z <= double(b.radius) * b.radius))
                 {
@@ -414,7 +408,7 @@ namespace
                 }
             }
         }
-        return v == g.vertexIndexCount && t == g.triangleCount;
+        return v == g.vertexCount && t == g.triangleCount;
     }
 
     bool ValidateGeometry(const Cache& cache, std::wstring& error)
@@ -585,8 +579,21 @@ bool ModelConversion::ReadCache(const std::wstring& path, Cache& c, std::wstring
     else if (h.version != kMiniFileVersion ||
         !in.read(reinterpret_cast<char*>(&header.kind), sizeof(header) - sizeof(h)) ||
         (header.kind != GeometryKind::Indexed && header.kind != GeometryKind::Meshlet) ||
-        header.encodingVersion != 1 || (uint64_t(header.geometryCount) + h.numMeshes) * 20 != h.meshDataSize)
+        (uint64_t(header.geometryCount) + h.numMeshes) * 20 != h.meshDataSize)
         return false;
+
+    if (!legacy)
+    {
+        const bool meshlet = header.kind == GeometryKind::Meshlet;
+        const uint32_t required = meshlet ? kMeshletEncodingVersion : 1;
+        if (header.encodingVersion != required)
+        {
+            error = std::wstring(meshlet ? L"Meshlet" : L"Indexed") + L" encoding " +
+                std::to_wstring(header.encodingVersion) + L" is incompatible. Rebuild from source or provide encoding " +
+                std::to_wstring(required) + L".";
+            return false;
+        }
+    }
 
     const auto lower = Utility::ToLower(path);
     const auto ends = [&](const std::wstring& suffix)

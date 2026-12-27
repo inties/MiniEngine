@@ -90,15 +90,15 @@ CPU 按排好的顺序逐个绘制对象。Indirect All 直接绘制所有符合
 
 固定第 7.10 项选出的分配方式。设计第 6 节规定文件字段、地址公式和属性步长。以下路径相对 `MiniEngine/`。缓存升级只影响 Meshlet。开发目录下的 Bistro 资产与主工作树共享，旧缓存兼容性检查使用隔离副本。
 
-- [ ] 8.1 在 `Model/MeshletConvert.cpp` 复用 `Model/MeshConvert.cpp` 的属性打包方式，按每个 Meshlet 的局部编号分别写位置和其他属性。局部到源顶点的映射只在转换时使用。从生成的数据还原三角形，检查范围、绕序、重复面的出现次数、透明图元顺序及属性精度与源几何一致，包围球覆盖所有局部顶点。
+- [x] 8.1 在 `Model/MeshletConvert.cpp` 复用 `Model/MeshConvert.cpp` 的属性打包方式，按每个 Meshlet 的局部编号分别写位置和其他属性。局部到源顶点的映射只在转换时使用。从生成的数据还原三角形，检查范围、绕序、重复面的出现次数、透明图元顺序及属性精度与源几何一致，包围球覆盖所有局部顶点。
 
-- [ ] 8.2 在 `Model/ModelLoader.h` 和 `Model/ModelCache.cpp` 中将 Meshlet 专用编码从 1 升到 2，更新读写和范围校验。检查转换工具和应用共用的 v15 文件头仍为 140 字节，每份 Meshlet 几何描述为 36 字节。按[缓存规格](specs/geometry-encodings/spec.md)核对 `Model/ModelLoader.cpp` 的分支。源模型可读时保留有效的同源 Indexed 文件，仅升级旧 Meshlet。缺少源模型时可使用有效的 Indexed（包括 v14），仅有旧 Meshlet 时明确报错。
+- [x] 8.2 在 `Model/ModelLoader.h` 和 `Model/ModelCache.cpp` 中将 Meshlet 专用编码从 1 升到 2，更新读写和范围校验。检查转换工具和应用共用的 v15 文件头仍为 140 字节，每份 Meshlet 几何描述为 36 字节。按[缓存规格](specs/geometry-encodings/spec.md)核对 `Model/ModelLoader.cpp` 的分支。源模型可读时保留有效的同源 Indexed 文件，仅升级旧 Meshlet。缺少源模型时可使用有效的 Indexed（包括 v14），仅有旧 Meshlet 时明确报错。
 
-- [ ] 8.3 同步 `Rendering/RenderScene.h`、`Rendering/Shaders/MeshletData.hlsli` 和 `Rendering/Shaders/MeshletAccess.hlsli`。GPU 几何记录在 36 字节描述前增加 4 字节模型缓冲编号。检查直接和间接绘制都按模型编号及局部顶点编号寻址，不再读取顶点映射。无蒙皮、无镂空的纯深度绘制只读取位置流中的顶点数据。
+- [x] 8.3 同步 `Rendering/RenderScene.h`、`Rendering/Shaders/MeshletData.hlsli` 和 `Rendering/Shaders/MeshletAccess.hlsli`。GPU 几何记录在 36 字节描述前增加 4 字节模型缓冲编号。检查直接和间接绘制都按模型编号及局部顶点编号寻址，不再读取顶点映射。无蒙皮、无镂空的纯深度绘制只读取位置流中的顶点数据。
 
-- [ ] 8.4 在 `Rendering/MeshletPipeline.*` 的 `Resolve` 和 `Find` 及其 CPU、GPU 初始化和诊断调用处传入原始 `attributeFlags`。同步着色器入口和工程登记。按切线、两套纹理坐标和蒙皮字段是否存在核对编译期步长。镂空各阶段须选用材质指定的同一套坐标，深度与颜色位置计算相同。Indexed 输入布局和透明同距排序不变。
+- [x] 8.4 在 `Rendering/MeshletPipeline.*` 的 `Resolve` 和 `Find` 及其 CPU、GPU 初始化和诊断调用处传入原始 `attributeFlags`。同步着色器入口和工程登记。按切线、两套纹理坐标和蒙皮字段是否存在核对编译期步长。镂空各阶段须选用材质指定的同一套坐标，深度与颜色位置计算相同。Indexed 输入布局和透明同距排序不变。
 
-- [ ] 8.5 对照第 7.10 项保留的编码 1 结果与编码 2 结果。按设计第 8 节分别列出文件大小、上传字节、常驻显存、纯深度绘制的指令与访存、各阶段和整帧耗时。分开说明重复存储的边界顶点增加了多少字节、取消映射表节省了多少字节。无法测到的项注明原因，不能用字节估算推断提速。
+- [x] 8.5 对照第 7.10 项保留的编码 1 结果与编码 2 结果。按设计第 8 节分别列出文件大小、上传字节、常驻显存、纯深度绘制的指令与访存、各阶段和整帧耗时。分开说明重复存储的边界顶点增加了多少字节、取消映射表节省了多少字节。无法测到的项注明原因，不能用字节估算推断提速。
 
 ## 9. Bistro 功能和性能验收
 

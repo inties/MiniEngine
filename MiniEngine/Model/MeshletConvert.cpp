@@ -83,19 +83,18 @@ bool ModelConversion::EncodeMeshlets(ModelData& model, const std::vector<const P
     std::vector<MeshletBounds> bounds;
     auto& bytes = model.meshletBytes;
     MeshletDescriptor geometry = {};
-    geometry.vertexOffset = uint32_t(bytes.size());
-    geometry.vertexStride = ranges.front()->vertexStride;
+    const uint32_t stride = ranges.front()->vertexStride;
+    std::vector<byte> packed;
     geometry.attributeFlags = ranges.front()->vertexFlags;
     for (const Primitive* p : ranges)
     {
         const uint64_t size = uint64_t(p->vertexCount) * p->vertexStride;
-        if (bytes.size() + size > UINT32_MAX || (vertices.size() + p->indices.size()) * 4 > UINT32_MAX ||
+        if (packed.size() + size > UINT32_MAX || vertices.size() + p->indices.size() > UINT32_MAX ||
             (triangles.size() + p->indices.size() / 3) * 4 > UINT32_MAX)
             return false;
-        const uint32_t base = geometry.vertexCount;
-        geometry.vertexCount += p->vertexCount;
-        bytes.resize(bytes.size() + size);
-        if (!WriteVertices(*p, bytes.data() + bytes.size() - size))
+        const uint32_t base = uint32_t(packed.size() / stride);
+        packed.resize(packed.size() + size);
+        if (!WriteVertices(*p, packed.data() + packed.size() - size))
             return false;
 
         std::vector<DirectX::Meshlet> groups;
@@ -128,8 +127,20 @@ bool ModelConversion::EncodeMeshlets(ModelData& model, const std::vector<const P
         }
     }
 
-    if (bytes.size() + descs.size() * 32 + (vertices.size() + triangles.size()) * 4 > UINT32_MAX)
+    const uint64_t vertexBytes = uint64_t(vertices.size()) * stride;
+    if (bytes.size() + vertexBytes + descs.size() * 32 + triangles.size() * 4 > UINT32_MAX)
         return false;
+    geometry.positionOffset = uint32_t(bytes.size());
+    geometry.attributeOffset = geometry.positionOffset + uint32_t(vertices.size()) * 12;
+    geometry.vertexCount = uint32_t(vertices.size());
+    bytes.resize(bytes.size() + vertexBytes);
+    for (size_t i = 0; i < vertices.size(); ++i)
+    {
+        const byte* src = packed.data() + size_t(vertices[i]) * stride;
+        std::memcpy(bytes.data() + geometry.positionOffset + 12 * i, src, 12);
+        std::memcpy(bytes.data() + geometry.attributeOffset + (stride - 12) * i, src + 12, stride - 12);
+    }
+
     const auto append = [&](const auto& stream)
     {
         const auto start = uint32_t(bytes.size());
@@ -139,8 +150,6 @@ bool ModelConversion::EncodeMeshlets(ModelData& model, const std::vector<const P
     };
     geometry.meshletOffset = append(descs);
     geometry.meshletCount = uint32_t(descs.size());
-    geometry.meshletVertexOffset = append(vertices);
-    geometry.vertexIndexCount = uint32_t(vertices.size());
     geometry.meshletTriangleOffset = append(triangles);
     geometry.triangleCount = uint32_t(triangles.size());
     geometry.meshletBoundsOffset = append(bounds);

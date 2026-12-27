@@ -2,112 +2,70 @@
 #include "Renderer.h"
 #include "../Core/CommandContext.h"
 
-#include "CompiledShaders/DepthOnlyMS.h"
-#include "CompiledShaders/CutoutDepthMS.h"
-#include "CompiledShaders/DefaultNoTangentNoUV1MS.h"
-#include "CompiledShaders/DefaultNoTangentMS.h"
-#include "CompiledShaders/DefaultNoUV1MS.h"
-#include "CompiledShaders/DefaultMS.h"
 #include "CompiledShaders/CutoutDepthPS.h"
-#include "CompiledShaders/DefaultNoTangentNoUV1PS.h"
 #include "CompiledShaders/DefaultNoTangentPS.h"
-#include "CompiledShaders/DefaultNoUV1PS.h"
 #include "CompiledShaders/DefaultPS.h"
-#include "CompiledShaders/GpuDepthOnlyMS.h"
-#include "CompiledShaders/GpuCutoutDepthMS.h"
-#include "CompiledShaders/GpuDefaultNoTangentNoUV1MS.h"
-#include "CompiledShaders/GpuDefaultNoTangentMS.h"
-#include "CompiledShaders/GpuDefaultNoUV1MS.h"
-#include "CompiledShaders/GpuDefaultMS.h"
 #include "CompiledShaders/GpuCutoutDepthPS.h"
-#include "CompiledShaders/GpuDefaultNoTangentNoUV1PS.h"
 #include "CompiledShaders/GpuDefaultNoTangentPS.h"
-#include "CompiledShaders/GpuDefaultNoUV1PS.h"
 #include "CompiledShaders/GpuDefaultPS.h"
 
 #include "CompiledShaders/MeshletAS.h"
 #include "CompiledShaders/VerifyMeshletAS.h"
-#include "CompiledShaders/CullDepthOnlyMS.h"
-#include "CompiledShaders/CullCutoutDepthMS.h"
-#include "CompiledShaders/CullDefaultNoTangentNoUV1MS.h"
-#include "CompiledShaders/CullDefaultNoTangentMS.h"
-#include "CompiledShaders/CullDefaultNoUV1MS.h"
-#include "CompiledShaders/CullDefaultMS.h"
-#include "CompiledShaders/VerifyDepthOnlyMS.h"
-#include "CompiledShaders/VerifyCutoutDepthMS.h"
-#include "CompiledShaders/VerifyDefaultNoTangentNoUV1MS.h"
-#include "CompiledShaders/VerifyDefaultNoTangentMS.h"
-#include "CompiledShaders/VerifyDefaultNoUV1MS.h"
-#include "CompiledShaders/VerifyDefaultMS.h"
-#include "CompiledShaders/VerifyCullDepthOnlyMS.h"
-#include "CompiledShaders/VerifyCullCutoutDepthMS.h"
-#include "CompiledShaders/VerifyCullDefaultNoTangentNoUV1MS.h"
-#include "CompiledShaders/VerifyCullDefaultNoTangentMS.h"
-#include "CompiledShaders/VerifyCullDefaultNoUV1MS.h"
-#include "CompiledShaders/VerifyCullDefaultMS.h"
+
+#include "CompiledShaders/MeshletVariants.h"
 
 namespace
 {
     const D3D12_SHADER_BYTECODE AS[4] = {
         {}, {g_pMeshletAS, sizeof(g_pMeshletAS)}, {}, {g_pVerifyMeshletAS, sizeof(g_pVerifyMeshletAS)}
     };
-    const D3D12_SHADER_BYTECODE MS[5][6] = {
-        {
-            {g_pDepthOnlyMS, sizeof(g_pDepthOnlyMS)},
-            {g_pCutoutDepthMS, sizeof(g_pCutoutDepthMS)},
-            {g_pDefaultNoTangentNoUV1MS, sizeof(g_pDefaultNoTangentNoUV1MS)},
-            {g_pDefaultNoTangentMS, sizeof(g_pDefaultNoTangentMS)},
-            {g_pDefaultNoUV1MS, sizeof(g_pDefaultNoUV1MS)},
-            {g_pDefaultMS, sizeof(g_pDefaultMS)}
-        },
-        {
-            {g_pGpuDepthOnlyMS, sizeof(g_pGpuDepthOnlyMS)},
-            {g_pGpuCutoutDepthMS, sizeof(g_pGpuCutoutDepthMS)},
-            {g_pGpuDefaultNoTangentNoUV1MS, sizeof(g_pGpuDefaultNoTangentNoUV1MS)},
-            {g_pGpuDefaultNoTangentMS, sizeof(g_pGpuDefaultNoTangentMS)},
-            {g_pGpuDefaultNoUV1MS, sizeof(g_pGpuDefaultNoUV1MS)},
-            {g_pGpuDefaultMS, sizeof(g_pGpuDefaultMS)}
-        },
-        {
-            {g_pCullDepthOnlyMS, sizeof(g_pCullDepthOnlyMS)},
-            {g_pCullCutoutDepthMS, sizeof(g_pCullCutoutDepthMS)},
-            {g_pCullDefaultNoTangentNoUV1MS, sizeof(g_pCullDefaultNoTangentNoUV1MS)},
-            {g_pCullDefaultNoTangentMS, sizeof(g_pCullDefaultNoTangentMS)},
-            {g_pCullDefaultNoUV1MS, sizeof(g_pCullDefaultNoUV1MS)},
-            {g_pCullDefaultMS, sizeof(g_pCullDefaultMS)}
-        },
-        {
-            {g_pVerifyDepthOnlyMS, sizeof(g_pVerifyDepthOnlyMS)},
-            {g_pVerifyCutoutDepthMS, sizeof(g_pVerifyCutoutDepthMS)},
-            {g_pVerifyDefaultNoTangentNoUV1MS, sizeof(g_pVerifyDefaultNoTangentNoUV1MS)},
-            {g_pVerifyDefaultNoTangentMS, sizeof(g_pVerifyDefaultNoTangentMS)},
-            {g_pVerifyDefaultNoUV1MS, sizeof(g_pVerifyDefaultNoUV1MS)},
-            {g_pVerifyDefaultMS, sizeof(g_pVerifyDefaultMS)}
-        },
-        {
-            {g_pVerifyCullDepthOnlyMS, sizeof(g_pVerifyCullDepthOnlyMS)},
-            {g_pVerifyCullCutoutDepthMS, sizeof(g_pVerifyCullCutoutDepthMS)},
-            {g_pVerifyCullDefaultNoTangentNoUV1MS, sizeof(g_pVerifyCullDefaultNoTangentNoUV1MS)},
-            {g_pVerifyCullDefaultNoTangentMS, sizeof(g_pVerifyCullDefaultNoTangentMS)},
-            {g_pVerifyCullDefaultNoUV1MS, sizeof(g_pVerifyCullDefaultNoUV1MS)},
-            {g_pVerifyCullDefaultMS, sizeof(g_pVerifyCullDefaultMS)}
-        }
-    };
-    const D3D12_SHADER_BYTECODE PS[2][6] = {
+    MeshPipelineKey LayoutKey(MeshPipelineKey key, uint32_t attributes)
+    {
+        if (key.shader != ShaderFamily::DepthOnly || (attributes & kHasSkin))
+            key.vertexFlags = uint8_t(attributes);
+        return key;
+    }
+
+    // The path order matches the five sets of entry points in Rendering.vcxproj.
+#define BYTECODE(name) {g_p##name, sizeof(g_p##name)}
+#define RIGID(name) BYTECODE(name##0), BYTECODE(name##1), BYTECODE(name##2), BYTECODE(name##3), \
+    BYTECODE(name##4), BYTECODE(name##5), BYTECODE(name##6), BYTECODE(name##7)
+#define SKIN(name) BYTECODE(name##8), BYTECODE(name##9), BYTECODE(name##10), BYTECODE(name##11), \
+    BYTECODE(name##12), BYTECODE(name##13), BYTECODE(name##14), BYTECODE(name##15)
+#define PATHS(pass) {RIGID(Direct##pass), SKIN(Direct##pass)}, {RIGID(All##pass)}, {RIGID(Cull##pass)}, \
+    {RIGID(VerifyAll##pass)}, {RIGID(VerifyCull##pass)}
+    const D3D12_SHADER_BYTECODE RigidDepth[] = {BYTECODE(DirectDepth0), BYTECODE(AllDepth0),
+        BYTECODE(CullDepth0), BYTECODE(VerifyAllDepth0), BYTECODE(VerifyCullDepth0)};
+    const D3D12_SHADER_BYTECODE SkinDepth[] = {SKIN(DirectDepth)};
+    const D3D12_SHADER_BYTECODE Cutout[5][16] = {PATHS(Cutout)};
+    const D3D12_SHADER_BYTECODE Color[5][16] = {PATHS(Color)};
+#undef PATHS
+#undef SKIN
+#undef RIGID
+#undef BYTECODE
+
+    D3D12_SHADER_BYTECODE MeshShader(const MeshPipelineKey& key, uint32_t path)
+    {
+        static_assert(kHasTangent == 4 && kHasUV0 == 8 && kHasUV1 == 16 && kHasSkin == 32);
+        const uint32_t layout = key.vertexFlags >> 2;
+        if (key.shader == ShaderFamily::DepthOnly)
+            return layout ? SkinDepth[layout - 8] : RigidDepth[path];
+        if (key.shader == ShaderFamily::CutoutDepth)
+            return Cutout[path][layout];
+        return Color[path][layout];
+    }
+
+    const D3D12_SHADER_BYTECODE PS[2][4] = {
         {
             {},
             {g_pCutoutDepthPS, sizeof(g_pCutoutDepthPS)},
-            {g_pDefaultNoTangentNoUV1PS, sizeof(g_pDefaultNoTangentNoUV1PS)},
             {g_pDefaultNoTangentPS, sizeof(g_pDefaultNoTangentPS)},
-            {g_pDefaultNoUV1PS, sizeof(g_pDefaultNoUV1PS)},
             {g_pDefaultPS, sizeof(g_pDefaultPS)}
         },
         {
             {},
             {g_pGpuCutoutDepthPS, sizeof(g_pGpuCutoutDepthPS)},
-            {g_pGpuDefaultNoTangentNoUV1PS, sizeof(g_pGpuDefaultNoTangentNoUV1PS)},
             {g_pGpuDefaultNoTangentPS, sizeof(g_pGpuDefaultNoTangentPS)},
-            {g_pGpuDefaultNoUV1PS, sizeof(g_pGpuDefaultNoUV1PS)},
             {g_pGpuDefaultPS, sizeof(g_pGpuDefaultPS)}
         }
     };
@@ -149,13 +107,20 @@ void MeshletPipeline::Initialize(bool indirect)
     root.Finalize(indirect ? L"Meshlet indirect" : L"Meshlet direct", D3D12_ROOT_SIGNATURE_FLAG_NONE, mask);
 }
 
-uint32_t MeshletPipeline::Resolve(const MeshPipelineKey& key, std::wstring& error)
+uint32_t MeshletPipeline::Find(MeshPipelineKey key, uint32_t attributes) const
 {
+    const auto it = m_Ids.find(LayoutKey(key, attributes));
+    return it == m_Ids.end() ? kInvalidPipeline : it->second;
+}
+
+uint32_t MeshletPipeline::Resolve(MeshPipelineKey key, uint32_t attributes, std::wstring& error)
+{
+    key = LayoutKey(key, attributes);
     const auto found = m_Ids.find(key);
     if (found != m_Ids.end())
         return found->second;
     const uint32_t variant = key.shader == ShaderFamily::DepthOnly ? 0 :
-        key.shader == ShaderFamily::CutoutDepth ? 1 : 2 + ColorShaderIndex(key.vertexFlags);
+        key.shader == ShaderFamily::CutoutDepth ? 1 : 2 + ((key.vertexFlags & kHasTangent) != 0);
     const uint32_t id = uint32_t(m_Pipelines[0].size());
     const uint32_t count = m_Indirect ? 4 : 1;
     for (uint32_t i = 0; i < count; ++i)
@@ -164,7 +129,7 @@ uint32_t MeshletPipeline::Resolve(const MeshPipelineKey& key, std::wstring& erro
         pso.SetRootSignature(*m_Root);
         ConfigureMeshState(pso, key);
         pso.SetPixelShader(PS[m_Indirect][variant]);
-        const HRESULT hr = pso.FinalizeMesh(MS[m_Indirect ? i + 1 : 0][variant], AS[i]);
+        const HRESULT hr = pso.FinalizeMesh(MeshShader(key, m_Indirect ? i + 1 : 0), AS[i]);
         if (FAILED(hr))
         {
             error = L"Could not create Meshlet pipeline " + std::to_wstring(i) +

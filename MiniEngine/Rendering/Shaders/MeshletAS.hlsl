@@ -1,3 +1,4 @@
+#define MESHLET_AS
 #define AMPLIFIED
 #define GPU_DRIVEN
 #include "../MeshDispatchLayout.h"

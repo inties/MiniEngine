@@ -17,6 +17,28 @@
 using namespace Math;
 using namespace Graphics;
 
+HRESULT DiagnosticBuffer::TryCreate(const wchar_t* name, uint32_t count, uint32_t stride, D3D12_HEAP_TYPE heap)
+{
+    Destroy();
+    const bool readback = heap == D3D12_HEAP_TYPE_READBACK;
+    m_ElementCount = count;
+    m_ElementSize = stride;
+    m_BufferSize = size_t(count) * stride;
+    m_ResourceFlags = readback ? D3D12_RESOURCE_FLAG_NONE : D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+    m_UsageState = readback ? D3D12_RESOURCE_STATE_COPY_DEST : D3D12_RESOURCE_STATE_COMMON;
+    const auto desc = DescribeBuffer();
+    const CD3DX12_HEAP_PROPERTIES props(heap);
+    const HRESULT hr = g_Device->CreateCommittedResource(&props, D3D12_HEAP_FLAG_NONE, &desc,
+        m_UsageState, nullptr, IID_PPV_ARGS(GetAddressOf()));
+    if (FAILED(hr))
+        return hr;
+    m_pResource->SetName(name);
+    m_GpuVirtualAddress = m_pResource->GetGPUVirtualAddress();
+    if (!readback)
+        CreateDerivedViews();
+    return S_OK;
+}
+
 namespace
 {
     constexpr uint32_t kPassCount = static_cast<uint32_t>(kIndirectPasses.size());
@@ -50,15 +72,20 @@ namespace
     }
 
     void CopyDiagnosticBuffer(
+        bool& recorded,
         GraphicsContext& gfxContext,
-        ReadbackBuffer& dst,
+        DiagnosticBuffer& dst,
         const wchar_t* name,
         const GpuDrivenRenderer::DiagnosticResources::BufferEntry& src,
         uint32_t elementCount,
         uint32_t elementSize)
     {
         ASSERT(elementCount > 0 && HasValidDiagnosticBuffer(src));
-        dst.Create(name, elementCount, elementSize);
+        if (!recorded || FAILED(dst.TryCreate(name, elementCount, elementSize, D3D12_HEAP_TYPE_READBACK)))
+        {
+            recorded = false;
+            return;
+        }
         const size_t byteSize = static_cast<size_t>(elementCount) * elementSize;
         if (src.requiresTransition)
         {
@@ -96,22 +123,30 @@ namespace
 
     struct ScopedReadbackMap
     {
-        ReadbackBuffer* buffer = nullptr;
+        DiagnosticBuffer* buffer = nullptr;
         const void* data = nullptr;
 
-        explicit ScopedReadbackMap(ReadbackBuffer& buf)
+        explicit ScopedReadbackMap(DiagnosticBuffer& buf)
         {
             if (buf.GetResource() != nullptr)
             {
-                buffer = &buf;
-                data = buf.Map();
+                void* mapped = nullptr;
+                const D3D12_RANGE range{0, buf.GetBufferSize()};
+                if (SUCCEEDED(buf->Map(0, &range, &mapped)))
+                {
+                    buffer = &buf;
+                    data = mapped;
+                }
             }
         }
 
         ~ScopedReadbackMap()
         {
             if (buffer != nullptr)
-                buffer->Unmap();
+            {
+                const D3D12_RANGE written{0, 0};
+                (*buffer)->Unmap(0, &written);
+            }
         }
 
         template <typename T>
@@ -519,7 +554,7 @@ void GpuDrivenFrameVerifier::LogSkippedCpuMode(DrawingMode requestedMode, const 
 
 void GpuDrivenFrameVerifier::LogCapacityFailure()
 {
-    EmitDiagnosticLine(L"[GPU Verify] FAIL: Meshlet recording exceeds 32-bit buffer capacity.");
+    EmitDiagnosticLine(L"[GPU Verify] FAIL: Cannot allocate Meshlet records within buffer capacity or available memory.");
 }
 
 void GpuDrivenFrameVerifier::RecordCopies(
@@ -527,6 +562,7 @@ void GpuDrivenFrameVerifier::RecordCopies(
     const GpuDrivenRenderer::DiagnosticResources& resources,
     bool includeShadowAndColor, DrawingMode mode)
 {
+    m_Mesh = resources.mesh;
     m_Recorded = false;
     m_IncludeShadowAndColor = includeShadowAndColor;
     if (resources.objectCount == 0 || resources.groupCount == 0)
@@ -539,7 +575,7 @@ void GpuDrivenFrameVerifier::RecordCopies(
         passActive[p] = (kIndirectPasses[p] == RenderPass::Depth || includeShadowAndColor) &&
             resources.passes[p].templateCount != 0;
 
-    // Pre-validate every required buffer before creating any ReadbackBuffer or recording
+    // Pre-validate every required buffer before creating any DiagnosticBuffer or recording
     // any CopyBufferRegion so a missing resource never leaves partial GPU copies in flight.
     if (!HasValidDiagnosticBuffer(resources.objects) || !HasValidDiagnosticBuffer(resources.groups))
         return;
@@ -571,12 +607,13 @@ void GpuDrivenFrameVerifier::RecordCopies(
         }
     }
 
+    m_Recorded = true;
     m_ObjectCount = resources.objectCount;
     m_GroupCount = resources.groupCount;
 
-    CopyDiagnosticBuffer(gfxContext, m_ObjectsReadback, L"Diag Objects RB",
+    CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ObjectsReadback, L"Diag Objects RB",
         resources.objects, m_ObjectCount, sizeof(GpuObject));
-    CopyDiagnosticBuffer(gfxContext, m_GroupsReadback, L"Diag Groups RB",
+    CopyDiagnosticBuffer(m_Recorded, gfxContext, m_GroupsReadback, L"Diag Groups RB",
         resources.groups, m_GroupCount, sizeof(InstanceGroup));
 
     for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
@@ -589,16 +626,16 @@ void GpuDrivenFrameVerifier::RecordCopies(
         {
             if (all)
                 continue;
-            CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].instances, L"Diag instances",
+            CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].instances, L"Diag instances",
                 resources.views[v].visibleIDs, m_ObjectCount, sizeof(MeshletSubmission::Instance));
-            CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].visibleIDs, L"Diag object IDs",
+            CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].visibleIDs, L"Diag object IDs",
                 {&resources.mesh->objectIDs[v], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true}, m_ObjectCount, 4);
         }
         else
-            CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].visibleIDs,
+            CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].visibleIDs,
             v == GpuDrivenRenderer::kViewShadow ? L"Diag VisibleIDs Shadow RB" : L"Diag VisibleIDs Main RB",
             resources.views[v].visibleIDs, m_ObjectCount, sizeof(uint32_t));
-        CopyDiagnosticBuffer(gfxContext, m_ViewReadbacks[v].instanceCounts,
+        CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].instanceCounts,
             v == GpuDrivenRenderer::kViewShadow ? L"Diag InstanceCounts Shadow RB" : L"Diag InstanceCounts Main RB",
             resources.views[v].instanceCounts, m_GroupCount, sizeof(uint32_t));
     }
@@ -615,22 +652,20 @@ void GpuDrivenFrameVerifier::RecordCopies(
 
         dstPass.batches.assign(srcPass.batches, srcPass.batches + srcPass.batchCount);
 
-        CopyDiagnosticBuffer(gfxContext, dstPass.drawItems, L"Diag DrawItems RB",
+        CopyDiagnosticBuffer(m_Recorded, gfxContext, dstPass.drawItems, L"Diag DrawItems RB",
             srcPass.drawItems, srcPass.templateCount, sizeof(DrawItem));
-        CopyDiagnosticBuffer(gfxContext, dstPass.binRanges, L"Diag BinRanges RB",
+        CopyDiagnosticBuffer(m_Recorded, gfxContext, dstPass.binRanges, L"Diag BinRanges RB",
             srcPass.binRanges, srcPass.batchCount, sizeof(BinRange));
-        CopyDiagnosticBuffer(gfxContext, dstPass.templates, L"Diag Templates RB",
+        CopyDiagnosticBuffer(m_Recorded, gfxContext, dstPass.templates, L"Diag Templates RB",
             srcPass.templates, srcPass.templateCount, sizeof(IndirectDrawCommand));
-        CopyDiagnosticBuffer(gfxContext, dstPass.args, L"Diag Args RB",
+        CopyDiagnosticBuffer(m_Recorded, gfxContext, dstPass.args, L"Diag Args RB",
             srcPass.args, srcPass.templateCount, sizeof(IndirectDrawCommand));
-        CopyDiagnosticBuffer(gfxContext, dstPass.commandCounts, L"Diag CommandCounts RB",
+        CopyDiagnosticBuffer(m_Recorded, gfxContext, dstPass.commandCounts, L"Diag CommandCounts RB",
             srcPass.commandCounts, srcPass.batchCount, sizeof(uint32_t));
     }
 
-    m_Mesh = resources.mesh;
     if (m_Mesh)
         RecordMeshlets(gfxContext, all);
-    m_Recorded = true;
 }
 
 bool GpuDrivenFrameVerifier::WaitAndVerify(
@@ -646,7 +681,7 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
         m_Mesh->EndVerification();
     if (!m_Recorded)
     {
-        EmitDiagnosticLine(L"[GPU Verify] FAIL: no GPU diagnostic buffers were recorded.");
+        EmitDiagnosticLine(L"[GPU Verify] FAIL: missing GPU diagnostics or readback allocation failed.");
         return false;
     }
 
@@ -656,6 +691,14 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
     ScopedReadbackMap groupsMap(m_GroupsReadback);
     const GpuObject* objects = objectsMap.As<GpuObject>();
     const InstanceGroup* groups = groupsMap.As<InstanceGroup>();
+
+    const auto mapFailure = []()
+    {
+        EmitDiagnosticLine(L"[GPU Verify] FAIL: cannot map diagnostic readback.");
+        return false;
+    };
+    if (!objects || !groups)
+        return mapFailure();
 
     FailureRecorder failure;
     VerifyStaticGroups(groups, m_GroupCount, m_ObjectCount, failure);
@@ -693,6 +736,8 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
             ids = identity.data();
             counts = sizes.data();
         }
+        if (!ids || !counts)
+            return mapFailure();
         VerifySingleView(
             v,
             *cameras[v],
@@ -732,6 +777,8 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
         ScopedReadbackMap argsMap(passRB.args);
         ScopedReadbackMap cmdCountsMap(passRB.commandCounts);
 
+        if (!drawItemsMap.data || !binRangesMap.data || !templatesMap.data || !argsMap.data || !cmdCountsMap.data)
+            return mapFailure();
         VerifySinglePass(
             passId,
             passRB.templateCount,
@@ -798,9 +845,9 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
 
 void GpuDrivenFrameVerifier::RecordMeshlets(GraphicsContext& context, bool all)
 {
-    const auto copy = [&](ReadbackBuffer& dst, GpuBuffer& src, D3D12_RESOURCE_STATES state)
+    const auto copy = [&](DiagnosticBuffer& dst, GpuBuffer& src, D3D12_RESOURCE_STATES state)
     {
-        CopyDiagnosticBuffer(context, dst, L"Diag Meshlet RB",
+        CopyDiagnosticBuffer(m_Recorded, context, dst, L"Diag Meshlet RB",
             {&src, state, state != D3D12_RESOURCE_STATE_GENERIC_READ}, src.GetElementCount(), src.GetElementSize());
     };
     constexpr auto indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
@@ -815,8 +862,12 @@ void GpuDrivenFrameVerifier::RecordMeshlets(GraphicsContext& context, bool all)
         m_Offsets.push_back(total);
         total += g.data.meshletCount;
     }
-    m_Descriptors.Create(L"Diag Meshlet descriptors", total, sizeof(MeshletDesc));
-    m_Bounds.Create(L"Diag Meshlet bounds", total, sizeof(MeshletBounds));
+    if (!m_Recorded || FAILED(m_Descriptors.TryCreate(L"Diag Meshlet descriptors", total, sizeof(MeshletDesc), D3D12_HEAP_TYPE_READBACK)) ||
+        FAILED(m_Bounds.TryCreate(L"Diag Meshlet bounds", total, sizeof(MeshletBounds), D3D12_HEAP_TYPE_READBACK)))
+    {
+        m_Recorded = false;
+        return;
+    }
     for (size_t i = 0; i < resources.geometries.size(); ++i)
     {
         const auto& g = resources.geometries[i];
@@ -859,6 +910,8 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
     ScopedReadbackMap infos(m_GroupInfo), descs(m_Descriptors), bounds(m_Bounds);
     ScopedReadbackMap instances(rb.instances);
     const auto* groups = infos.As<MeshletSubmission::GroupInfo>();
+    if (!groups || !descs.data || !bounds.data || !instances.data)
+        return L"cannot map Meshlet group, geometry or instance readback";
     const auto& geometries = m_Mesh->geometry.geometries;
     const bool all = mode == DrawingMode::IndirectAll;
     const AffineTransform viewMatrix(camera.GetViewMatrix());
@@ -950,6 +1003,8 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
         const auto& pass = m_Mesh->passes[p];
         auto& buffers = m_PassReadbacks[p];
         ScopedReadbackMap args(buffers.args), records(buffers.records);
+        if (!args.data || !records.data)
+            return label + L"cannot map Meshlet command or work readback";
         const uint32_t slots = buffers.args.GetElementCount();
         std::vector<uint32_t> batches(slots, UINT32_MAX);
         uint32_t end = 0;
@@ -989,7 +1044,7 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
                 if (!SelectPipeline(id, true, data.geometries[item.geometryIndex].attributeFlags,
                     data.materials[item.materialIndex], key))
                     return label + L"unexpected item=" + to_wstring(i);
-                const auto pso = m_Mesh->pipeline.Find(key);
+                const auto pso = m_Mesh->pipeline.Find(key, data.geometries[item.geometryIndex].attributeFlags);
                 if (batch >= pass.batches.size() || pass.batches[batch].psoID != pso)
                     return label + L"item=" + to_wstring(i) + L" expected PSO=" + to_wstring(pso) +
                         L" actual batch=" + to_wstring(batch);
@@ -1027,8 +1082,12 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
             return label + L"unclaimed command";
 
         const auto* header = records.As<uint32_t>();
-        if (!header || header[2] || header[0] > pass.capacity || header[1] > pass.capacity || (all && header[0]))
-            return label + L"missing or overflowing records, or unexpected AS work";
+        if (!header)
+            return label + L"missing recording header";
+        if (header[2] || header[0] > pass.capacity || header[1] > pass.capacity || (all && header[0]))
+            return label + L"invalid records: capacity=" + std::to_wstring(pass.capacity) +
+                L", AS=" + std::to_wstring(header[0]) + L", MS=" + std::to_wstring(header[1]) +
+                L", overflow=" + std::to_wstring(header[2]);
         auto remaining = expected;
         uint64_t triangles = 0;
         for (uint32_t stage = all ? 1 : 0; stage < 2; ++stage)

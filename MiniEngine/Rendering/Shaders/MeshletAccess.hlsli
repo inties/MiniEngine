@@ -110,6 +110,7 @@ uint4 DecodeShorts(uint2 packed)
     return uint4(packed.x & 65535, packed.x >> 16, packed.y & 65535, packed.y >> 16);
 }
 
+#ifndef MESHLET_AS
 struct MeshletVertex
 {
     float4 pos;
@@ -124,35 +125,36 @@ MeshletVertex LoadVertex(GpuMeshletGeometry g, uint index, uint material)
 {
     MeshletVertex vertex = (MeshletVertex)0;
     ByteAddressBuffer data = LoadModel(g);
-    uint v = data.Load(g.meshletVertexOffset + 4 * index);
-    uint address = g.vertexOffset + g.vertexStride * v;
-    vertex.pos = float4(asfloat(data.Load3(address)), 1);
-    bool hasUV0 = (g.attributeFlags & 8) != 0;
-    bool hasUV1 = (g.attributeFlags & 16) != 0;
-    uint uvAddress = address + 16 + ((g.attributeFlags & 4) ? 4 : 0);
+    vertex.pos = float4(asfloat(data.Load3(g.positionOffset + 12 * index)), 1);
+#if !defined(DEPTH_PASS) || defined(ENABLE_ALPHATEST) || defined(ENABLE_SKINNING)
+    const uint tangent = MESH_LAYOUT & 1;
+    const uint uv0 = (MESH_LAYOUT >> 1) & 1;
+    const uint uv1 = (MESH_LAYOUT >> 2) & 1;
+    const uint skin = (MESH_LAYOUT >> 3) & 1;
+    const uint stride = 4 * (1 + tangent + uv0 + uv1) + 16 * skin;
+    uint address = g.attributeOffset + stride * index;
+    uint uvAddress = address + 4 + 4 * tangent;
 #ifdef ENABLE_ALPHATEST
 #ifdef GPU_DRIVEN
     uint baseColorUV = LoadMaterial(material).flags & 1;
 #endif
-    bool present = baseColorUV ? hasUV1 : hasUV0;
-    vertex.uv0 = present ? DecodeUV(data.Load(uvAddress + (baseColorUV && hasUV0 ? 4 : 0))) : 0;
+    if (baseColorUV ? uv1 : uv0)
+        vertex.uv0 = DecodeUV(data.Load(uvAddress + (baseColorUV ? 4 * uv0 : 0)));
 #elif !defined(DEPTH_PASS)
-    vertex.normal = DecodeDirection(data.Load(address + 12)).xyz;
-#ifndef NO_TANGENT_FRAME
-    vertex.tangent = DecodeDirection(data.Load(address + 16));
-#endif
-    vertex.uv0 = hasUV0 ? DecodeUV(data.Load(uvAddress)) : 0;
-#ifndef NO_SECOND_UV
-    vertex.uv1 = DecodeUV(data.Load(uvAddress + (hasUV0 ? 4 : 0)));
-#endif
+    vertex.normal = DecodeDirection(data.Load(address)).xyz;
+    if (tangent)
+        vertex.tangent = DecodeDirection(data.Load(address + 4));
+    if (uv0)
+        vertex.uv0 = DecodeUV(data.Load(uvAddress));
+    if (uv1)
+        vertex.uv1 = DecodeUV(data.Load(uvAddress + 4 * uv0));
 #endif
 #ifdef ENABLE_SKINNING
-    if (g.attributeFlags & 32)
-    {
-        uint4 joint = data.Load4(address + g.vertexStride - 16);
-        vertex.indices = DecodeShorts(joint.xy);
-        vertex.weights = float4(DecodeShorts(joint.zw)) * (1.0 / 65535);
-    }
+    uint4 joint = data.Load4(address + stride - 16);
+    vertex.indices = DecodeShorts(joint.xy);
+    vertex.weights = float4(DecodeShorts(joint.zw)) * (1.0 / 65535);
+#endif
 #endif
     return vertex;
 }
+#endif

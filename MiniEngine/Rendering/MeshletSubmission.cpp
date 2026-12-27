@@ -103,12 +103,19 @@ bool MeshletSubmission::BeginVerification(bool needColor, bool cull)
         if (passes[p].capacity > (UINT32_MAX - 16) / (16 * regions))
             return false;
     for (size_t p = 0; p < count; ++p)
-        passes[p].records.Create(L"Meshlet verification", 1 + regions * uint32_t(passes[p].capacity), 16);
-    if (cull)
     {
-        objectIDs[0].Create(L"Main object IDs", uint32_t(itemIndices.size()), 4);
-        if (needColor)
-            objectIDs[1].Create(L"Shadow object IDs", uint32_t(itemIndices.size()), 4);
+        auto& pass = passes[p];
+        if (FAILED(pass.records.TryCreate(L"Meshlet verification", 1 + regions * uint32_t(pass.capacity), 16, D3D12_HEAP_TYPE_DEFAULT)))
+        {
+            EndVerification();
+            return false;
+        }
+    }
+    if (cull && (FAILED(objectIDs[0].TryCreate(L"Main object IDs", uint32_t(itemIndices.size()), 4, D3D12_HEAP_TYPE_DEFAULT)) ||
+        (needColor && FAILED(objectIDs[1].TryCreate(L"Shadow object IDs", uint32_t(itemIndices.size()), 4, D3D12_HEAP_TYPE_DEFAULT)))))
+    {
+        EndVerification();
+        return false;
     }
     return true;
 }

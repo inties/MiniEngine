@@ -133,8 +133,7 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
         m_MeshletPipeline.Initialize(false);
     else
         InitializeRoot();
-    // Mesh shaders can share one PSO across skinned and rigid meshes. Keep
-    // the first-seen Indexed variant order for equal-distance blending.
+    // Keep the first-seen Indexed variant order for equal-distance blending.
     std::map<MeshPipelineKey, uint32_t> transparentOrder;
     m_Pipelines.resize(data.items.size());
     for (size_t i = 0; i < data.items.size(); ++i)
@@ -148,7 +147,7 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
             MeshPipelineKey key;
             if (!SelectPipeline(pass, separateZ, geometry.attributeFlags, material, key))
                 return true;
-            id = m_Meshlets ? m_MeshletPipeline.Resolve(key, error) : ResolvePSO(key);
+            id = m_Meshlets ? m_MeshletPipeline.Resolve(key, geometry.attributeFlags, error) : ResolvePSO(key);
             if (pass == RenderPass::Transparent)
                 pipelines.transparentOrder = m_Meshlets ?
                     transparentOrder.emplace(key, uint32_t(transparentOrder.size())).first->second : id;
