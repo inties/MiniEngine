@@ -6,7 +6,7 @@
 
 using namespace Graphics;
 
-bool SelectPipeline(RenderPass pass, bool separateZ, const Geometry& geometry,
+bool SelectPipeline(RenderPass pass, bool separateZ, uint32_t attributeFlags,
     const RenderMaterial& material, MeshPipelineKey& key)
 {
     const bool blend = material.alpha == AlphaMode::Blend;
@@ -16,7 +16,7 @@ bool SelectPipeline(RenderPass pass, bool separateZ, const Geometry& geometry,
         (pass == RenderPass::Depth && !separateZ && !cutout))
         return false;
 
-    key = {pass, geometry.vertexFlags, ShaderFamily::Default, DepthMode::Write, material.twoSided};
+    key = {pass, static_cast<uint8_t>(attributeFlags), ShaderFamily::Default, DepthMode::Write, material.twoSided};
     if (depthOnly)
     {
         key.vertexFlags &= kHasPosition | kHasSkin;
@@ -50,7 +50,10 @@ void ConfigureMeshState(GraphicsPSO& pso, const MeshPipelineKey& key)
         pso.SetRenderTargetFormat(g_SceneColorBuffer.GetFormat(), depthFormat);
     else
         pso.SetDepthTargetFormat(depthFormat);
+}
 
+void ConfigureIndexedLayout(GraphicsPSO& pso, const MeshPipelineKey& key)
+{
     D3D12_INPUT_ELEMENT_DESC layout[7];
     uint32_t count = 0;
     const auto add = [&](const char* semantic, DXGI_FORMAT format, uint32_t slot = 0, uint32_t index = 0)
@@ -59,7 +62,7 @@ void ConfigureMeshState(GraphicsPSO& pso, const MeshPipelineKey& key)
             D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
     };
     add("POSITION", DXGI_FORMAT_R32G32B32_FLOAT);
-    if (color)
+    if (key.shader == ShaderFamily::Default)
     {
         add("NORMAL", DXGI_FORMAT_R10G10B10A2_UNORM);
         if (key.vertexFlags & kHasTangent)
@@ -80,7 +83,7 @@ void ConfigureMeshState(GraphicsPSO& pso, const MeshPipelineKey& key)
     pso.SetInputLayout(count, layout);
 }
 
-const D3D12_VERTEX_BUFFER_VIEW& SelectVertexView(const Geometry& geometry, RenderPass pass)
+const D3D12_VERTEX_BUFFER_VIEW& SelectVertexView(const IndexedGeometry& geometry, RenderPass pass)
 {
     return (pass == RenderPass::Depth || pass == RenderPass::Shadow) ? geometry.depthVB : geometry.colorVB;
 }

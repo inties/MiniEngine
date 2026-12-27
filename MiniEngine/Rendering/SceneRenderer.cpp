@@ -117,7 +117,8 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
 
     Renderer::SetIBLBias(env.bias);
 
-    if (!m_Data.Initialize(scene, uploads, errorOut) || !m_CpuRenderer.Initialize(m_Data, errorOut))
+    if (!m_Data.Initialize(scene, errorOut) || !m_Indexed.Initialize(m_Data.models, uploads, errorOut) ||
+        !m_CpuRenderer.Initialize(m_Data, m_Indexed, errorOut))
     {
         Shutdown();
         return false;
@@ -135,7 +136,7 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
             else
                 candidates.push_back(i);
         }
-        const GpuInitResult result = m_GpuDrivenRenderer.Initialize(m_Data, candidates, m_GpuUnavailableReason);
+        const GpuInitResult result = m_GpuDrivenRenderer.Initialize(m_Data, m_Indexed, candidates, m_GpuUnavailableReason);
         if (result == GpuInitResult::Error)
         {
             errorOut = m_GpuUnavailableReason;
@@ -153,6 +154,7 @@ void SceneRenderer::Shutdown()
     m_GpuDrivenRenderer.Shutdown();
     m_CpuRenderer.Shutdown();
     m_DirectOnly.clear();
+    m_Indexed = {};
     m_Data.Shutdown();
     m_GpuReady = false;
     m_GpuUnavailableReason.clear();

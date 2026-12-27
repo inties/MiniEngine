@@ -38,6 +38,7 @@ private:
     D3D12_RECT m_MainScissor = {};
     ShadowCamera m_SunShadowCamera;
     RenderScene m_Data;
+    IndexedGeometryResources m_Indexed;
     CpuRenderer m_CpuRenderer;
     std::vector<uint32_t> m_DirectOnly;
     bool m_GpuReady = false;

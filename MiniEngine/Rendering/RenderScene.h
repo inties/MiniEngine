@@ -11,14 +11,19 @@ namespace Math { class Frustum; }
 
 enum class AlphaMode { Opaque, Mask, Blend };
 
-struct Geometry
+struct IndexedGeometry
 {
     D3D12_VERTEX_BUFFER_VIEW colorVB, depthVB;
     D3D12_INDEX_BUFFER_VIEW ib;
-    uint8_t vertexFlags;
-    Math::BoundingSphere localBounds;
-    const Mesh::Draw* draws;
-    uint32_t drawCount;
+    std::vector<IndexedDraw> draws;
+};
+
+struct IndexedGeometryResources
+{
+    std::vector<std::unique_ptr<ByteAddressBuffer>> buffers;
+    std::vector<IndexedGeometry> geometries;
+
+    bool Initialize(const std::vector<const Model*>& models, GeometryUploads& uploads, std::wstring& error);
 };
 
 struct RenderMaterial
@@ -31,13 +36,7 @@ struct RenderMaterial
 struct RenderItem
 {
     uint32_t geometryIndex, materialIndex, transformIndex, instanceIndex;
-    uint16_t startJoint, numJoints;
-};
-
-struct ModelRenderResources
-{
-    ByteAddressBuffer geometryBuffer;
-    uint32_t materialBase;
+    uint32_t startJoint, numJoints;
 };
 
 struct SceneTransforms
@@ -49,14 +48,14 @@ struct SceneTransforms
 
 struct RenderScene
 {
-    std::vector<std::unique_ptr<ModelRenderResources>> models;
-    std::vector<Geometry> geometries;
+    std::vector<const Model*> models;
+    std::vector<GeometryMetadata> geometries;
     std::vector<RenderMaterial> materials;
     std::vector<RenderItem> items;
     ByteAddressBuffer materialBuffer;
     SceneTransforms transforms;
 
-    bool Initialize(const Scene& scene, GeometryUploads& uploads, std::wstring& error);
+    bool Initialize(const Scene& scene, std::wstring& error);
     void UploadTransforms(GraphicsContext& context, const Scene& scene);
     void Shutdown();
 };

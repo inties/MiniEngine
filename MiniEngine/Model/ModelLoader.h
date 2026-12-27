@@ -29,6 +29,51 @@ namespace glTF { class Asset; struct Mesh; }
 
 constexpr uint32_t kMiniFileVersion = 14;
 
+struct IndexedDraw
+{
+    uint32_t primCount, startIndex, baseVertex;
+};
+
+struct IndexedDescriptor
+{
+    uint32_t vbOffset, vbSize, vbDepthOffset, vbDepthSize, ibOffset, ibSize;
+    uint32_t vbStride, depthStride, ibFormat;
+    std::vector<IndexedDraw> draws;
+};
+
+struct IndexedUpload
+{
+    std::vector<IndexedDescriptor> descriptors;
+    uint32_t bytes = 0;
+    std::unique_ptr<UploadBuffer> buffer;
+};
+
+// v14 variable-length disk record.
+struct Mesh
+{
+    float bounds[4];
+    uint32_t vbOffset, vbSize;
+    uint32_t vbDepthOffset, vbDepthSize;
+    uint32_t ibOffset, ibSize;
+    uint8_t vbStride, ibFormat, depthStride, vertexFlags;
+    uint16_t transformIndex, materialIndex;
+    uint16_t numJoints, startJoint;
+    uint16_t numDraws;
+
+    using Draw = IndexedDraw;
+    Draw draw[1];
+
+    static constexpr size_t RecordSize(uint16_t drawCount);
+};
+
+constexpr size_t Mesh::RecordSize(uint16_t drawCount)
+{
+    return offsetof(Mesh, draw) + drawCount * sizeof(Draw);
+}
+
+static_assert(offsetof(Mesh, draw) == 56);
+static_assert(sizeof(Mesh::Draw) == 12);
+
 namespace ModelConversion
 {
     using namespace Math;
@@ -87,7 +132,11 @@ namespace ModelConversion
     bool SaveModel( const std::wstring& filePath, const ModelData& model );
 }
 
-using GeometryUploads = std::unordered_map<const Model*, std::unique_ptr<UploadBuffer>>;
+struct GeometryUpload
+{
+    std::unique_ptr<IndexedUpload> indexed;
+};
+using GeometryUploads = std::unordered_map<const Model*, GeometryUpload>;
 
 class ModelLoader
 {

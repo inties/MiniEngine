@@ -106,6 +106,7 @@ namespace
         GraphicsPSO pso(L"CPU mesh");
         pso.SetRootSignature(*s_Root);
         ConfigureMeshState(pso, key);
+        ConfigureIndexedLayout(pso, key);
         SetShaders(pso, key);
         pso.Finalize();
         if (pso.GetPipelineStateObject() == nullptr)
@@ -123,20 +124,21 @@ namespace
     }
 }
 
-bool CpuRenderer::Initialize(const RenderScene& data, std::wstring& error)
+bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources& indexed, std::wstring& error)
 {
+    m_Indexed = &indexed;
     InitializeRoot();
     m_Pipelines.resize(data.items.size());
     for (size_t i = 0; i < data.items.size(); ++i)
     {
         const RenderItem& item = data.items[i];
-        const Geometry& geometry = data.geometries[item.geometryIndex];
+        const auto& geometry = data.geometries[item.geometryIndex];
         const RenderMaterial& material = data.materials[item.materialIndex];
         CpuItemPipelines& pipelines = m_Pipelines[i];
         const auto prepare = [&](RenderPass pass, bool separateZ, uint32_t& id)
         {
             MeshPipelineKey key;
-            if (!SelectPipeline(pass, separateZ, geometry, material, key))
+            if (!SelectPipeline(pass, separateZ, geometry.attributeFlags, material, key))
                 return true;
             id = ResolvePSO(key);
             return id != kInvalidPipeline;
@@ -169,7 +171,7 @@ void CpuRenderer::Prepare(const Scene& scene, const RenderScene& data, const Ren
     const auto collect = [&](uint32_t i)
     {
         const RenderItem& item = data.items[i];
-        const Geometry& geometry = data.geometries[item.geometryIndex];
+        const auto& geometry = data.geometries[item.geometryIndex];
         const CpuItemPipelines& pipelines = m_Pipelines[i];
         const uint32_t active[] = {
             options.separateZ ? pipelines.depthWithPrepass : pipelines.depthWithoutPrepass,
@@ -183,7 +185,7 @@ void CpuRenderer::Prepare(const Scene& scene, const RenderScene& data, const Ren
         const uint32_t node = item.transformIndex - data.transforms.base[item.instanceIndex];
         const auto& world = scene.GetInstance(item.instanceIndex).GetNodeWorldTransforms()[node];
         float distance;
-        if (!IntersectMeshSphere(geometry.localBounds, world, Math::AffineTransform(view.camera.GetViewMatrix()),
+        if (!IntersectMeshSphere(Math::BoundingSphere(geometry.localSphere), world, Math::AffineTransform(view.camera.GetViewMatrix()),
             view.camera.GetViewSpaceFrustum(), &distance))
             return;
 
@@ -236,7 +238,7 @@ void CpuRenderer::Draw(GraphicsContext& context, const Scene& scene, const Rende
     for (const CpuDrawItem& draw : draws)
     {
         const RenderItem& item = data.items[draw.itemIndex];
-        const Geometry& geometry = data.geometries[item.geometryIndex];
+        const auto& geometry = m_Indexed->geometries[item.geometryIndex];
         const RenderMaterial& material = data.materials[item.materialIndex];
         context.SetPipelineState(s_Pipelines[draw.psoIndex]);
         context.SetBufferSRV(kTransform, data.transforms.buffer, uint64_t(item.transformIndex) * sizeof(TransformData));
@@ -251,11 +253,8 @@ void CpuRenderer::Draw(GraphicsContext& context, const Scene& scene, const Rende
 
         context.SetVertexBuffer(0, SelectVertexView(geometry, pass));
         context.SetIndexBuffer(geometry.ib);
-        for (uint32_t i = 0; i < geometry.drawCount; ++i)
-        {
-            const Mesh::Draw& range = geometry.draws[i];
+        for (const auto& range : geometry.draws)
             context.DrawIndexed(range.primCount, range.startIndex, static_cast<int32_t>(range.baseVertex));
-        }
     }
 }
 
@@ -264,6 +263,7 @@ void CpuRenderer::Shutdown()
     for (auto& draws : m_Draws)
         draws.clear();
     m_Pipelines.clear();
+    m_Indexed = nullptr;
 }
 
 void CpuRenderer::ShutdownDeviceResources()

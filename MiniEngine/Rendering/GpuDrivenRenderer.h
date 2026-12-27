@@ -9,6 +9,7 @@
 
 class GraphicsContext;
 struct RenderScene;
+struct IndexedGeometryResources;
 struct SceneTransforms;
 
 constexpr std::array<RenderPass, 3> kIndirectPasses = {
@@ -140,7 +141,7 @@ public:
     GpuDrivenRenderer& operator=(const GpuDrivenRenderer&) = delete;
 
     static bool QuerySupport(std::wstring& reason);
-    GpuInitResult Initialize(const RenderScene& data, const std::vector<uint32_t>& candidates, std::wstring& reason);
+    GpuInitResult Initialize(const RenderScene& data, const IndexedGeometryResources& indexed, const std::vector<uint32_t>& candidates, std::wstring& reason);
     void Prepare(GraphicsContext& context, const RenderScene& data, const RenderView& view, const FrameOptions& options);
     void Draw(GraphicsContext& context, const RenderScene& data, const RenderView& view, RenderPass pass);
     void Shutdown();

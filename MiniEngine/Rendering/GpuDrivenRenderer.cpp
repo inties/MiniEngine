@@ -203,6 +203,7 @@ namespace
         GraphicsPSO pso(L"GPU mesh");
         pso.SetRootSignature(*s_GpuGraphicsRootSig);
         ConfigureMeshState(pso, key);
+        ConfigureIndexedLayout(pso, key);
 
         if (key.shader == ShaderFamily::DepthOnly)
         {
@@ -287,7 +288,7 @@ namespace
     }
 
     IndirectDrawCommand PackIndirectCommandTemplate(uint32_t visibleBase,
-        const Geometry& geometry, const Mesh::Draw& range, RenderPass pass)
+        const IndexedGeometry& geometry, const IndexedDraw& range, RenderPass pass)
     {
         IndirectDrawCommand cmd = {};
         cmd.words[INDIRECT_DRAW_VISIBLE_BASE_WORD] = visibleBase;
@@ -323,7 +324,7 @@ namespace
     }
 
     bool BuildPassTemplatesAndBatches(
-        const RenderScene& data,
+        const IndexedGeometryResources& indexed,
         const std::vector<GroupBuilder>& groupBuilders,
         const std::vector<InstanceGroup>& groups,
         std::vector<DrawItem>& outDrawItems,
@@ -342,14 +343,14 @@ namespace
             const uint32_t psoID = builder.key.passPSO[passIdx];
             if (psoID == kInvalidPipeline)
                 continue;
-            const Geometry& geometry = data.geometries[builder.key.geometryIndex];
-            if (!FitsUint32ByteSize(uint64_t(rows.size()) + geometry.drawCount, INDIRECT_DRAW_BYTE_STRIDE))
+            const auto& geometry = indexed.geometries[builder.key.geometryIndex];
+            if (!FitsUint32ByteSize(uint64_t(rows.size()) + geometry.draws.size(), INDIRECT_DRAW_BYTE_STRIDE))
             {
                 unavailableReasonOut = L"Pass command template table exceeds 32-bit byte-addressing limits.";
                 return false;
             }
 
-            for (uint32_t drawIdx = 0; drawIdx < geometry.drawCount; ++drawIdx)
+            for (uint32_t drawIdx = 0; drawIdx < geometry.draws.size(); ++drawIdx)
             {
                 TemplateRow row;
                 row.psoID = psoID;
@@ -435,7 +436,7 @@ bool GpuDrivenRenderer::QuerySupport(std::wstring& reasonOut)
     return true;
 }
 
-GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
+GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources& indexed,
     const std::vector<uint32_t>& candidates, std::wstring& reason)
 {
     Shutdown();
@@ -463,14 +464,14 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
     for (uint32_t itemIndex : candidates)
     {
         const RenderItem& item = data.items[itemIndex];
-        const Geometry& geometry = data.geometries[item.geometryIndex];
+        const auto& geometry = data.geometries[item.geometryIndex];
         const RenderMaterial& material = data.materials[item.materialIndex];
         GroupKey key{item.geometryIndex, {}};
         key.passPSO.fill(kInvalidPipeline);
         for (uint32_t p = 0; p < kPassCount; ++p)
         {
             MeshPipelineKey pipeline;
-            if (!SelectPipeline(kIndirectPasses[p], true, geometry, material, pipeline))
+            if (!SelectPipeline(kIndirectPasses[p], true, geometry.attributeFlags, material, pipeline))
                 continue;
             key.passPSO[p] = ResolvePSO(pipeline);
             if (key.passPSO[p] == kInvalidPipeline)
@@ -484,7 +485,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
             builders.push_back({key, {}});
         const uint32_t groupID = result.first->second;
         GpuObject object = {};
-        StoreVector4(object.localSphere, static_cast<Vector4>(geometry.localBounds));
+        std::memcpy(object.localSphere, &geometry.localSphere, sizeof(object.localSphere));
         object.transformIndex = item.transformIndex;
         object.materialIndex = item.materialIndex;
         object.groupID = groupID;
@@ -505,7 +506,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
     for (uint32_t p = 0; p < kPassCount; ++p)
     {
         auto& pass = passData[p];
-        if (!BuildPassTemplatesAndBatches(data, builders, groups, pass.drawItems, pass.binRanges,
+        if (!BuildPassTemplatesAndBatches(indexed, builders, groups, pass.drawItems, pass.binRanges,
             pass.templates, pass.batches, kIndirectPasses[p], reason))
             return GpuInitResult::Unavailable;
     }

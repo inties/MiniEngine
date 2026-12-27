@@ -1,9 +1,9 @@
 ## 1. 基线和公共数据边界
 
-- [ ] 1.1 在独立 worktree 确认基线、依赖及本地缓存写入位置，阅读 [设计第 1 节](design.md) 和四份规格。用 `MiniEngine/Application/Build.ps1 -Configuration Profile` 增量构建并前台运行默认 Bistro，记录实际 CPU、Indirect All、GPU Cull 的主视图、阴影、透明画面和现有 GPU 帧核验结果。不得覆盖主 worktree 的缓存。
-- [ ] 1.2 在 `Model.h` 分开几何元数据与节点网格引用，在 `ModelLoader.*` 隔离 v14 读取，迁移原 `RegisterGeometry` 等价规则。用真实旧缓存检查重复节点共用几何、多个 Draw 范围和材质编号均保留。
-- [ ] 1.3 按设计第 1、4 节修改 `RenderScene.*`、`SceneRenderer.*` 和上传交接，拆出 Indexed 专属缓冲、视图和自有 Draw 数组。核对加载器销毁后仍能绘制、失败可清理、每模型只上传一次。
-- [ ] 1.4 在 `MeshPipeline.*`、`CpuRenderer.*`、`GpuDrivenRenderer.*` 将阶段规则和几何取数分开，保持 Indexed 原有 PSO、根绑定及 56 字节命令。核对三档画面和现有单帧核验仍通过，不需要 Meshlet 资源。
+- [x] 1.1 在独立 worktree 确认基线、依赖及本地缓存写入位置，阅读 [设计第 1 节](design.md) 和四份规格。按用户要求复用已有 Bistro 对照数据，跳过基线构建和重复采样。不得覆盖主 worktree 的缓存。
+- [x] 1.2 在 `Model.h` 分开几何元数据与节点网格引用，在 `ModelLoader.*` 隔离 v14 读取，迁移原 `RegisterGeometry` 等价规则。用真实旧缓存检查重复节点共用几何、多个 Draw 范围和材质编号均保留。
+- [x] 1.3 按设计第 1、4 节修改 `RenderScene.*`、`SceneRenderer.*` 和上传交接，拆出 Indexed 专属缓冲、视图和自有 Draw 数组。核对加载器销毁后仍能绘制、失败可清理、每模型只上传一次。
+- [x] 1.4 在 `MeshPipeline.*`、`CpuRenderer.*`、`GpuDrivenRenderer.*` 将阶段规则和几何取数分开，保持 Indexed 原有 PSO、根绑定及 56 字节命令。核对三档画面和现有单帧核验仍通过，不需要 Meshlet 资源。
 
 ## 2. 双编码资产与加载
 

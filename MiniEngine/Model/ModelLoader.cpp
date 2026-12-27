@@ -22,6 +22,8 @@
 #include "../Core/Utility.h"
 
 #include <algorithm>
+#include <array>
+#include <map>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -83,6 +85,9 @@ std::wstring ModelLoader::NormalizeCacheKey(const std::wstring& filePath)
     std::replace(normalized.begin(), normalized.end(), L'/', L'\\');
     return Utility::ToLower(normalized);
 }
+
+static std::shared_ptr<const Model> ReadV14(std::ifstream& inFile, const FileHeader& header,
+    const std::wstring& filePath, GeometryUpload& upload, std::wstring* errorOut);
 
 std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std::wstring* errorOut)
 {
@@ -216,6 +221,19 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         return nullptr;
     }
 
+    GeometryUpload upload;
+    auto readyModel = ReadV14(inFile, header, miniFileName, upload, errorOut);
+    if (!readyModel)
+        return nullptr;
+    if (upload.indexed)
+        m_Pending.emplace(readyModel.get(), std::move(upload));
+    m_Cache.emplace(cacheKey, readyModel);
+    return readyModel;
+}
+
+static std::shared_ptr<const Model> ReadV14(std::ifstream& inFile, const FileHeader& header,
+    const std::wstring& filePath, GeometryUpload& upload, std::wstring* errorOut)
+{
     // Use the encoded section sizes as bounds before allocating memory for them.
     const std::streampos payload = inFile.tellg();
     inFile.seekg(0, std::ios::end);
@@ -237,14 +255,14 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
     }
 
     auto model = std::make_shared<Model>();
-    model->geometryBytes = header.geometrySize;
     model->m_NumNodes = header.numNodes;
-    model->m_NumMeshes = header.numMeshes;
     model->m_NumAnimations = header.numAnimations;
     model->m_NumJoints = header.numJoints;
     model->hasSkin = header.numJoints != 0;
 
-    std::unique_ptr<UploadBuffer> geometryUpload;
+    auto indexed = std::make_unique<IndexedUpload>();
+    indexed->bytes = header.geometrySize;
+    auto& geometryUpload = indexed->buffer;
     if (header.geometrySize > 0)
     {
         geometryUpload = std::make_unique<UploadBuffer>();
@@ -276,11 +294,9 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         }
     }
 
-    if (header.meshDataSize > 0)
-    {
-        model->m_MeshData = std::make_unique<uint8_t[]>(header.meshDataSize);
-        inFile.read(reinterpret_cast<char*>(model->m_MeshData.get()), header.meshDataSize);
-    }
+    std::vector<uint8_t> meshData(header.meshDataSize);
+    if (!meshData.empty())
+        inFile.read(reinterpret_cast<char*>(meshData.data()), header.meshDataSize);
 
     model->materialConstants.resize(header.numMaterials);
     model->materialTextures.resize(header.numMaterials);
@@ -290,6 +306,7 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         inFile.read(reinterpret_cast<char*>(model->materialTextures.data()), uint64_t(header.numMaterials) * sizeof(MaterialTextureData));
     }
 
+    std::map<std::array<uint32_t, 10>, std::vector<uint32_t>> geometryMap;
     uint32_t meshOffset = 0;
     for (uint32_t i = 0; i < header.numMeshes; ++i)
     {
@@ -303,7 +320,7 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
             meshError(L"truncated record");
             return nullptr;
         }
-        const auto& mesh = *reinterpret_cast<const Mesh*>(model->m_MeshData.get() + meshOffset);
+        const auto& mesh = *reinterpret_cast<const Mesh*>(meshData.data() + meshOffset);
         const size_t recordBytes = Mesh::RecordSize(mesh.numDraws);
         if (mesh.numDraws == 0 || recordBytes > remaining)
         {
@@ -361,7 +378,33 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
                 return nullptr;
             }
         }
-        model->hasSkin |= skinned || mesh.numJoints != 0;
+        auto& matches = geometryMap[{mesh.vbOffset, mesh.vbSize, mesh.vbDepthOffset, mesh.vbDepthSize,
+            mesh.ibOffset, mesh.ibSize, mesh.vbStride, mesh.depthStride, mesh.ibFormat, mesh.vertexFlags}];
+        uint32_t id = static_cast<uint32_t>(model->geometries.size());
+        for (uint32_t index : matches)
+        {
+            const auto& draws = indexed->descriptors[index].draws;
+            if (draws.size() != mesh.numDraws ||
+                std::memcmp(draws.data(), mesh.draw, draws.size() * sizeof(IndexedDraw)) != 0)
+                continue;
+            if (std::memcmp(&model->geometries[index].localSphere, mesh.bounds, sizeof(mesh.bounds)) != 0)
+            {
+                meshError(L"conflicting bounds for shared geometry");
+                return nullptr;
+            }
+            id = index;
+            break;
+        }
+        if (id == model->geometries.size())
+        {
+            matches.push_back(id);
+            model->geometries.push_back({XMFLOAT4(mesh.bounds), mesh.vertexFlags});
+            indexed->descriptors.push_back({mesh.vbOffset, mesh.vbSize, mesh.vbDepthOffset, mesh.vbDepthSize,
+                mesh.ibOffset, mesh.ibSize, mesh.vbStride, mesh.depthStride, mesh.ibFormat,
+                std::vector<IndexedDraw>(mesh.draw, mesh.draw + mesh.numDraws)});
+        }
+        model->meshes.push_back({id, mesh.transformIndex, mesh.materialIndex, mesh.startJoint, mesh.numJoints});
+        model->hasSkin |= skinned;
         meshOffset += static_cast<uint32_t>(recordBytes);
     }
     if (meshOffset != header.meshDataSize)
@@ -494,9 +537,7 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
         return nullptr;
     }
 
-    std::shared_ptr<const Model> readyModel = std::move(model);
     if (geometryUpload)
-        m_Pending.emplace(readyModel.get(), std::move(geometryUpload));
-    m_Cache.emplace(cacheKey, readyModel);
-    return readyModel;
+        upload.indexed = std::move(indexed);
+    return model;
 }

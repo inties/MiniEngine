@@ -8,11 +8,12 @@
 class GraphicsContext;
 class Scene;
 struct RenderScene;
+struct IndexedGeometryResources;
 
 class CpuRenderer
 {
 public:
-    bool Initialize(const RenderScene& data, std::wstring& error);
+    bool Initialize(const RenderScene& data, const IndexedGeometryResources& indexed, std::wstring& error);
     void Prepare(const Scene& scene, const RenderScene& data, const RenderView& view,
         const FrameOptions& options, const std::vector<uint32_t>& directOnly);
     void Draw(GraphicsContext& context, const Scene& scene, const RenderScene& data,
@@ -37,6 +38,7 @@ private:
         float distance;
     };
 
+    const IndexedGeometryResources* m_Indexed = nullptr;
     std::vector<CpuItemPipelines> m_Pipelines;
     std::array<std::vector<CpuDrawItem>, size_t(RenderPass::Count)> m_Draws;
 };
