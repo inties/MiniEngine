@@ -102,7 +102,7 @@ CPU 按排好的顺序逐个绘制对象。Indirect All 直接绘制所有符合
 
 ## 9. Bistro 功能和性能验收
 
-- [ ] 9.1 核验 Bistro 负载，核对两种几何、CPU Culling 和 GPU Driven Culling 的组合。
+- [x] 9.1 核验 Bistro 负载，核对两种几何、CPU Culling 和 GPU Driven Culling 的组合。
 
   从仓库根目录运行 `./MiniEngine/Application/LaunchBistro.ps1 -Configuration Profile`。[启动脚本](../../../MiniEngine/Application/LaunchBistro.ps1)会加载 `Bistro.scene.json`。在同一次运行中按 Backspace 打开调试菜单，保持机位、姿态和默认光照（Forward+）不变，开启 `Renderer/Separate Z Pass`。下表两项设置均在 `Renderer` 菜单中。
 
@@ -115,8 +115,8 @@ CPU 按排好的顺序逐个绘制对象。Indirect All 直接绘制所有符合
   - **画面**　按表格同一列比较 Indexed 和 Meshlet 的主深度、阴影深度及后处理前颜色。漏画、重复绘制或无法解释的差异均不通过。
   - **绘制内容**　在右列的两组中分别触发 `Renderer/Verify GPU Frame`。按设计第 7 节检查实际命令和绘制内容，并从同一次 Meshlet 核验中确认局部剔除后实际绘制的三角形数减少。
 
-- [ ] 9.2 按设计第 8 节记录性能数据。只用无分析器的引擎 CSV 判定整帧耗时，同步核对 GPU 核心和显存的实测频率。用 Visual Studio CPU Usage 和 Nsight GPU Trace 分析有代表性的准备与绘制命令。报告分清静态指令数、实际执行次数和耗时，不能把整条绘制命令的耗时都记给 MS。按[项目规则](../../../AGENTS.md)在主工作树归档原始数据和报告，实测同频与默认频率分别列出。
+- [x] 9.2 按设计第 8 节记录性能数据。只用无分析器的引擎 CSV 判定整帧耗时，同步核对 GPU 核心和显存的实测频率。用 Visual Studio CPU Usage 和 Nsight GPU Trace 分析有代表性的准备与绘制命令。报告分清静态指令数、实际执行次数和耗时，不能把整条绘制命令的耗时都记给 MS。按[项目规则](../../../AGENTS.md)在主工作树归档原始数据和报告，实测同频与默认频率分别列出。
 
-- [ ] 9.3 更新 `MiniEngine/Application/README.md` 和 `MiniEngine/ModelConverter/readme.md`，说明三种提交方式的实际行为、单帧核验输出以及旧 Meshlet 缓存如何升级。按菜单和加载日志核对说明。运行 `openspec validate add-mesh-shader-rendering --strict` 和 `git diff --check`，两项均应通过。
+- [x] 9.3 更新 `MiniEngine/Application/README.md` 和 `MiniEngine/ModelConverter/readme.md`，说明三种提交方式的实际行为、单帧核验输出以及旧 Meshlet 缓存如何升级。按菜单和加载日志核对说明。运行 `openspec validate add-mesh-shader-rendering --strict` 和 `git diff --check`，两项均应通过。
 
 - [ ] 9.4 仅对比 Meshlet + GPU Cull 与 Indexed + GPU Cull。按设计第 8 节逐个 Bistro 场景报告整帧 CPU 和 GPU 的中位数、配对差值和波动。第 9.1 项通过，且每个场景的 CPU 和 GPU 两项都严格快于 Indexed、收益都超过波动，才可勾选。持平、只有一项胜出或证据不足都保留未完成并说明原因。
