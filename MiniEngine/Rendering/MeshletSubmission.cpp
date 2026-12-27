@@ -189,7 +189,7 @@ void MeshletSubmission::Prepare(GraphicsContext& context, GpuDrivenRenderer& gpu
     };
     const auto computeArgs = [&](const GpuBuffer& count)
     {
-        ScopedTimer timer(L"Meshlet Compute Args", context);
+        ScopedTimer timer(&count == &view.candidateCount ? L"Meshlet Cull Args" : L"Meshlet Bin Args", context);
         buildCompute.Bind(context, {&count}, view.computeArgs, view.computeCounts);
         dispatch(view.computeArgs, view.computeCounts, chunks, Dispatch::BuildArgs);
     };
@@ -218,7 +218,8 @@ void MeshletSubmission::Prepare(GraphicsContext& context, GpuDrivenRenderer& gpu
             (!needColor && id == RenderPass::Opaque))
             continue;
         {
-            ScopedTimer timer(L"Bin Meshlets", context);
+            const wchar_t* names[] = {L"Bin Meshlets Depth", L"Bin Meshlets Opaque", L"Bin Meshlets Shadow"};
+            ScopedTimer timer(names[p], context);
             cs.FillBuffer(pass.binCounts, 0, 0u, pass.binCounts.GetBufferSize());
             constants.passIndex = p;
             bin.Bind(context, {&view.visible, &view.visibleCount, &gpu.m_ObjectsBuffer, &groupTable, &pass.ranges},
@@ -226,7 +227,8 @@ void MeshletSubmission::Prepare(GraphicsContext& context, GpuDrivenRenderer& gpu
             dispatch(pass.indices, pass.binCounts, view.visible.GetElementCount(), Dispatch::Indirect);
         }
         {
-            ScopedTimer timer(L"Build DispatchMesh Args", context);
+            const wchar_t* names[] = {L"Build DispatchMesh Depth", L"Build DispatchMesh Opaque", L"Build DispatchMesh Shadow"};
+            ScopedTimer timer(names[p], context);
             buildMesh.Bind(context, {&pass.binCounts, &pass.segmentTable}, pass.args, pass.commandCounts);
             dispatch(pass.args, pass.commandCounts, uint32_t(pass.segments.size()), Dispatch::BuildArgs);
         }

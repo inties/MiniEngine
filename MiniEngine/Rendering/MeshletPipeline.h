@@ -16,6 +16,11 @@ public:
     uint32_t Resolve(const MeshPipelineKey& key, std::wstring& error);
     void Bind(GraphicsContext& context, const RenderScene& scene, const MeshletGeometryResources& resources,
         const RenderView& view) const;
+    uint32_t Find(const MeshPipelineKey& key) const
+    {
+        const auto it = m_Ids.find(key);
+        return it == m_Ids.end() ? kInvalidPipeline : it->second;
+    }
     const MeshPSO& Get(uint32_t id) const { return m_Pipelines[id]; }
     void Shutdown();
 

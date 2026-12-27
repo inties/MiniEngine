@@ -822,8 +822,9 @@ void GpuDrivenRenderer::Draw(GraphicsContext& context, const RenderScene& data,
 GpuDrivenRenderer::DiagnosticResources GpuDrivenRenderer::GetDiagnosticResources()
 {
     DiagnosticResources res = {};
-    if (!m_Available || m_Mesh)
+    if (!m_Available)
         return res;
+    res.mesh = m_Mesh.get();
 
     res.objects = { &m_ObjectsBuffer, D3D12_RESOURCE_STATE_GENERIC_READ, false };
     res.groups = { &m_GroupsBuffer, D3D12_RESOURCE_STATE_GENERIC_READ, false };
@@ -835,6 +836,9 @@ GpuDrivenRenderer::DiagnosticResources GpuDrivenRenderer::GetDiagnosticResources
         res.views[v].visibleIDs = { &m_Views[v].visibleIDs, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, true };
         res.views[v].instanceCounts = { &m_Views[v].instanceCounts, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, true };
     }
+
+    if (m_Mesh)
+        return res;
 
     for (uint32_t p = 0; p < kPassCount; ++p)
     {

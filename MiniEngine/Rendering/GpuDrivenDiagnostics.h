@@ -37,7 +37,7 @@ public:
     bool WaitAndVerify(
         uint64_t fenceValue,
         const Scene& scene,
-        const SceneTransforms& transforms,
+        const RenderScene& data,
         const Math::BaseCamera& mainCamera,
         const Math::BaseCamera& shadowCamera,
         DrawingMode effectiveMode);
@@ -47,6 +47,7 @@ private:
     {
         ReadbackBuffer visibleIDs;
         ReadbackBuffer instanceCounts;
+        ReadbackBuffer candidates, candidateCount, visible, visibleCount;
         bool active = false;
     };
 
@@ -55,6 +56,7 @@ private:
         ReadbackBuffer drawItems;
         ReadbackBuffer binRanges;
         ReadbackBuffer templates;
+        ReadbackBuffer indices, binCounts, segments;
         ReadbackBuffer args;
         ReadbackBuffer commandCounts;
         uint32_t templateCount = 0;
@@ -62,6 +64,14 @@ private:
         bool active = false;
     };
 
+    void RecordMeshlets(GraphicsContext& context);
+    std::wstring VerifyMeshlets(const Scene& scene, const RenderScene& data, const GpuObject* objects,
+        const std::vector<Math::AffineTransform>& worlds, const Math::BaseCamera& camera, uint32_t view,
+        DrawingMode mode);
+
+    MeshletSubmission* m_Mesh = nullptr;
+    ReadbackBuffer m_GroupInfo, m_Descriptors, m_Bounds;
+    std::vector<uint32_t> m_Offsets;
     bool m_Recorded = false;
     bool m_IncludeShadowAndColor = false;
     uint32_t m_ObjectCount = 0;

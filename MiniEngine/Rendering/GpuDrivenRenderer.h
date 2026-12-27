@@ -123,6 +123,7 @@ public:
             bool requiresTransition = false;
         };
 
+        MeshletSubmission* mesh = nullptr;
         BufferEntry objects;
         BufferEntry groups;
         uint32_t objectCount = 0;
