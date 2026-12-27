@@ -9,6 +9,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="MeshletPipeline.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="IndirectDrawLayout.h">
       <Filter>Rendering</Filter>
     </ClInclude>
@@ -44,6 +47,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="MeshletPipeline.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="MeshPipeline.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
@@ -73,6 +79,12 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\MeshletMS.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\MeshletData.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
     <None Include="Shaders\VertexTransform.hlsli">
       <Filter>Shaders</Filter>
     </None>
@@ -108,6 +120,42 @@
     </None>
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\GpuDefaultNoTangentNoUV1MS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDefaultNoTangentMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDefaultNoUV1MS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDefaultMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuCutoutDepthMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDepthOnlyMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultNoTangentNoUV1MS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultNoTangentMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultNoUV1MS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\CutoutDepthMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\DepthOnlyMS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
     <FxCompile Include="Shaders\BuildDrawCommandsCS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>

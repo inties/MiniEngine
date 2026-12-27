@@ -26,11 +26,13 @@ using namespace std;
 
 static map< size_t, ComPtr<ID3D12PipelineState> > s_GraphicsPSOHashMap;
 static map< size_t, ComPtr<ID3D12PipelineState> > s_ComputePSOHashMap;
+static map< size_t, ComPtr<ID3D12PipelineState> > s_MeshPSOHashMap;
 
 void PSO::DestroyAll(void)
 {
     s_GraphicsPSOHashMap.clear();
     s_ComputePSOHashMap.clear();
+    s_MeshPSOHashMap.clear();
 }
 
 
@@ -158,6 +160,65 @@ void GraphicsPSO::Finalize()
             this_thread::yield();
         m_PSO = *PSORef;
     }
+}
+
+HRESULT MeshPSO::FinalizeMesh(D3D12_SHADER_BYTECODE shader)
+{
+    auto& d = m_PSODesc;
+    d.pRootSignature = GetRootSignature().GetSignature();
+    const size_t key = Utility::HashState(&shader, 1, Utility::HashState(&d));
+    static mutex cacheMutex;
+    lock_guard<mutex> lock(cacheMutex);
+    auto cached = s_MeshPSOHashMap.find(key);
+    if (cached != s_MeshPSOHashMap.end())
+    {
+        m_PSO = cached->second.Get();
+        return S_OK;
+    }
+
+    struct MeshStream
+    {
+        CD3DX12_PIPELINE_STATE_STREAM_ROOT_SIGNATURE root;
+        CD3DX12_PIPELINE_STATE_STREAM_MS ms;
+        CD3DX12_PIPELINE_STATE_STREAM_PS ps;
+        CD3DX12_PIPELINE_STATE_STREAM_PRIMITIVE_TOPOLOGY topology;
+        CD3DX12_PIPELINE_STATE_STREAM_BLEND_DESC blend;
+        CD3DX12_PIPELINE_STATE_STREAM_RASTERIZER rasterizer;
+        CD3DX12_PIPELINE_STATE_STREAM_DEPTH_STENCIL depth;
+        CD3DX12_PIPELINE_STATE_STREAM_DEPTH_STENCIL_FORMAT dsv;
+        CD3DX12_PIPELINE_STATE_STREAM_RENDER_TARGET_FORMATS rtv;
+        CD3DX12_PIPELINE_STATE_STREAM_SAMPLE_DESC samples;
+        CD3DX12_PIPELINE_STATE_STREAM_SAMPLE_MASK mask;
+    } stream;
+    stream.root = d.pRootSignature;
+    stream.ms = shader;
+    stream.ps = d.PS;
+    stream.topology = d.PrimitiveTopologyType;
+    stream.blend = CD3DX12_BLEND_DESC(d.BlendState);
+    stream.rasterizer = CD3DX12_RASTERIZER_DESC(d.RasterizerState);
+    stream.depth = CD3DX12_DEPTH_STENCIL_DESC(d.DepthStencilState);
+    stream.dsv = d.DSVFormat;
+    D3D12_RT_FORMAT_ARRAY targets = {};
+    targets.NumRenderTargets = d.NumRenderTargets;
+    memcpy(targets.RTFormats, d.RTVFormats, sizeof(targets.RTFormats));
+    stream.rtv = targets;
+    stream.samples = d.SampleDesc;
+    stream.mask = d.SampleMask;
+
+    ComPtr<ID3D12Device2> device;
+    HRESULT hr = g_Device->QueryInterface(IID_PPV_ARGS(&device));
+    if (FAILED(hr))
+        return hr;
+    const D3D12_PIPELINE_STATE_STREAM_DESC desc = {sizeof(stream), &stream};
+    hr = device->CreatePipelineState(&desc, IID_PPV_ARGS(&m_PSO));
+    if (SUCCEEDED(hr))
+    {
+        s_MeshPSOHashMap[key].Attach(m_PSO);
+#ifndef RELEASE
+        m_PSO->SetName(m_Name);
+#endif
+    }
+    return hr;
 }
 
 void ComputePSO::Finalize()

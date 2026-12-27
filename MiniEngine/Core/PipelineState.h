@@ -92,10 +92,18 @@ public:
 
 private:
 
+    friend class MeshPSO;
     D3D12_GRAPHICS_PIPELINE_STATE_DESC m_PSODesc;
     std::shared_ptr<const D3D12_INPUT_ELEMENT_DESC> m_InputLayouts;
 };
 
+
+class MeshPSO : public GraphicsPSO
+{
+public:
+    MeshPSO(const wchar_t* name) : GraphicsPSO(name) {}
+    HRESULT FinalizeMesh(D3D12_SHADER_BYTECODE shader);
+};
 
 class ComputePSO : public PSO
 {

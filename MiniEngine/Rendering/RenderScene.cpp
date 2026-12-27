@@ -164,7 +164,7 @@ bool RenderScene::Initialize(const Scene& scene, std::wstring& error)
             const auto tables = Renderer::AllocateMaterialTables(model->materialTextures[i], model->textures);
             const AlphaMode alpha = (values.flags & kMaterialAlphaBlend) ? AlphaMode::Blend :
                 (values.flags & kMaterialAlphaTest) ? AlphaMode::Mask : AlphaMode::Opaque;
-            materials.push_back({alpha, (values.flags & kMaterialTwoSided) != 0, tables.texture, tables.sampler});
+            materials.push_back({alpha, (values.flags & kMaterialTwoSided) != 0, values.flags & 1u, tables.texture, tables.sampler});
             packedMaterials.push_back({values, tables.texture - Renderer::kCommonTextureCount, tables.sampler, {}});
         }
     }
@@ -222,6 +222,33 @@ void RenderScene::Shutdown()
     transforms.buffer.Destroy();
     transforms.base.clear();
     transforms.nodeCount = 0;
+}
+
+bool IntersectMeshletSphere(const BoundingSphere& localBounds, const AffineTransform& nodeWorld,
+    const AffineTransform& view, const Frustum& viewFrustum, float* distance)
+{
+    const auto a = view.GetBasis() * nodeWorld.GetBasis();
+    const Vector3 center = view * (nodeWorld * localBounds.GetCenter());
+    const float scale = Sqrt(Max(LengthSquare(a.GetX()), Max(LengthSquare(a.GetY()), LengthSquare(a.GetZ()))));
+    const float r = localBounds.GetRadius();
+    for (uint32_t i = 0; i < 6; ++i)
+    {
+        const auto plane = viewFrustum.GetFrustumPlane(static_cast<Frustum::PlaneID>(i));
+        const Vector3 n = plane.GetNormal();
+        const float projected = Dot(n, center);
+        const float d = Vector4(plane).GetW();
+        const float radius = r * Max(scale, float(Length(Transpose(a) * n)));
+        const float epsilon = 1e-5f * Max(1.0f, Max(fabsf(projected), Max(fabsf(d), radius)));
+        if (projected + d + radius < -epsilon)
+            return false;
+    }
+    if (distance)
+    {
+        const float sortScale = Sqrt(Max(LengthSquare(nodeWorld.GetX()),
+            Max(LengthSquare(nodeWorld.GetY()), LengthSquare(nodeWorld.GetZ()))));
+        *distance = Max(0.0f, -float(center.GetZ()) - r * sortScale);
+    }
+    return true;
 }
 
 bool IntersectMeshSphere(const BoundingSphere& localBounds, const AffineTransform& nodeWorld,

@@ -11,6 +11,7 @@
 // Author(s):  James Stanard
 //
 
+#include "ObjectAccess.hlsli"
 #include "VertexTransform.hlsli"
 
 struct VSInput

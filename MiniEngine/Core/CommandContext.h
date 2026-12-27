@@ -168,6 +168,7 @@ protected:
 
     CommandListManager* m_OwningManager;
     ID3D12GraphicsCommandList* m_CommandList;
+    Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList6> m_MeshList;
     ID3D12CommandAllocator* m_CurrentAllocator;
 
     ID3D12RootSignature* m_CurGraphicsRootSignature;
@@ -258,6 +259,9 @@ public:
     void DrawIndexed(UINT IndexCount, UINT StartIndexLocation = 0, INT BaseVertexLocation = 0);
     void DrawInstanced(UINT VertexCountPerInstance, UINT InstanceCount,
         UINT StartVertexLocation = 0, UINT StartInstanceLocation = 0);
+    static bool SupportsMeshShaders(std::wstring& reason);
+    void DispatchMesh(UINT x, UINT y, UINT z);
+
     void DrawIndexedInstanced(UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,
         INT BaseVertexLocation, UINT StartInstanceLocation);
     void DrawIndirect( GpuBuffer& ArgumentBuffer, uint64_t ArgumentBufferOffset = 0 );
@@ -689,6 +693,15 @@ inline void GraphicsContext::DrawInstanced(UINT VertexCountPerInstance, UINT Ins
     m_DynamicViewDescriptorHeap.CommitGraphicsRootDescriptorTables(m_CommandList);
     m_DynamicSamplerDescriptorHeap.CommitGraphicsRootDescriptorTables(m_CommandList);
     m_CommandList->DrawInstanced(VertexCountPerInstance, InstanceCount, StartVertexLocation, StartInstanceLocation);
+}
+
+inline void GraphicsContext::DispatchMesh(UINT x, UINT y, UINT z)
+{
+    ASSERT(m_MeshList && x <= 65535 && y <= 65535 && z <= 65535 && uint64_t(x) * y * z <= (1u << 22));
+    FlushResourceBarriers();
+    m_DynamicViewDescriptorHeap.CommitGraphicsRootDescriptorTables(m_CommandList);
+    m_DynamicSamplerDescriptorHeap.CommitGraphicsRootDescriptorTables(m_CommandList);
+    m_MeshList->DispatchMesh(x, y, z);
 }
 
 inline void GraphicsContext::DrawIndexedInstanced(UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,

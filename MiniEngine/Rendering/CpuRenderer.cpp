@@ -124,10 +124,18 @@ namespace
     }
 }
 
-bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources& indexed, std::wstring& error)
+bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
+    const MeshletGeometryResources* meshlets, std::wstring& error)
 {
-    m_Indexed = &indexed;
-    InitializeRoot();
+    m_Indexed = indexed;
+    m_Meshlets = meshlets;
+    if (m_Meshlets)
+        m_MeshletPipeline.Initialize(false);
+    else
+        InitializeRoot();
+    // Mesh shaders can share one PSO across skinned and rigid meshes. Keep
+    // the first-seen Indexed variant order for equal-distance blending.
+    std::map<MeshPipelineKey, uint32_t> transparentOrder;
     m_Pipelines.resize(data.items.size());
     for (size_t i = 0; i < data.items.size(); ++i)
     {
@@ -140,7 +148,10 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
             MeshPipelineKey key;
             if (!SelectPipeline(pass, separateZ, geometry.attributeFlags, material, key))
                 return true;
-            id = ResolvePSO(key);
+            id = m_Meshlets ? m_MeshletPipeline.Resolve(key, error) : ResolvePSO(key);
+            if (pass == RenderPass::Transparent)
+                pipelines.transparentOrder = m_Meshlets ?
+                    transparentOrder.emplace(key, uint32_t(transparentOrder.size())).first->second : id;
             return id != kInvalidPipeline;
         };
         if (!prepare(RenderPass::Depth, true, pipelines.depthWithPrepass) ||
@@ -150,7 +161,7 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
             !prepare(RenderPass::Opaque, true, pipelines.opaqueEqual) ||
             !prepare(RenderPass::Transparent, true, pipelines.transparent))
         {
-            error = L"Could not create a direct draw pipeline for render item " + std::to_wstring(i) + L".";
+            error += L" Could not create a direct draw pipeline for render item " + std::to_wstring(i) + L".";
             return false;
         }
     }
@@ -185,7 +196,8 @@ void CpuRenderer::Prepare(const Scene& scene, const RenderScene& data, const Ren
         const uint32_t node = item.transformIndex - data.transforms.base[item.instanceIndex];
         const auto& world = scene.GetInstance(item.instanceIndex).GetNodeWorldTransforms()[node];
         float distance;
-        if (!IntersectMeshSphere(Math::BoundingSphere(geometry.localSphere), world, Math::AffineTransform(view.camera.GetViewMatrix()),
+        const auto intersect = m_Meshlets ? IntersectMeshletSphere : IntersectMeshSphere;
+        if (!intersect(Math::BoundingSphere(geometry.localSphere), world, Math::AffineTransform(view.camera.GetViewMatrix()),
             view.camera.GetViewSpaceFrustum(), &distance))
             return;
 
@@ -212,10 +224,13 @@ void CpuRenderer::Prepare(const Scene& scene, const RenderScene& data, const Ren
     {
         const bool reverse = passes[p] == RenderPass::Transparent;
         auto& draws = m_Draws[size_t(passes[p])];
-        std::sort(draws.begin(), draws.end(), [reverse](const CpuDrawItem& lhs, const CpuDrawItem& rhs)
+        std::sort(draws.begin(), draws.end(), [this, reverse](const CpuDrawItem& lhs, const CpuDrawItem& rhs)
         {
             if (lhs.distance != rhs.distance)
                 return reverse ? lhs.distance > rhs.distance : lhs.distance < rhs.distance;
+            if (reverse)
+                return std::tie(m_Pipelines[lhs.itemIndex].transparentOrder, lhs.itemIndex) <
+                    std::tie(m_Pipelines[rhs.itemIndex].transparentOrder, rhs.itemIndex);
             return std::tie(lhs.psoIndex, lhs.itemIndex) < std::tie(rhs.psoIndex, rhs.itemIndex);
         });
     }
@@ -227,6 +242,12 @@ void CpuRenderer::Draw(GraphicsContext& context, const Scene& scene, const Rende
     const auto& draws = m_Draws[size_t(pass)];
     if (draws.empty())
         return;
+
+    if (m_Meshlets)
+    {
+        DrawMeshlets(context, scene, data, view, pass);
+        return;
+    }
 
     context.SetRootSignature(*s_Root);
     Renderer::BindSceneHeaps(context);
@@ -258,12 +279,75 @@ void CpuRenderer::Draw(GraphicsContext& context, const Scene& scene, const Rende
     }
 }
 
+void CpuRenderer::DrawMeshlets(GraphicsContext& context, const Scene& scene, const RenderScene& data,
+    const RenderView& view, RenderPass pass) const
+{
+    using Slot = MeshletPipeline;
+    const auto& draws = m_Draws[size_t(pass)];
+    m_MeshletPipeline.Bind(context, data, *m_Meshlets, view);
+
+    // SetDynamicSRV copies complete 16-byte blocks.
+    std::vector<uint32_t> transforms(Math::AlignUp(draws.size(), 4));
+    for (size_t i = 0; i < draws.size(); ++i)
+        transforms[i] = data.items[draws[i].itemIndex].transformIndex;
+    context.SetDynamicSRV(Slot::TransformIDs, transforms.size() * sizeof(uint32_t), transforms.data());
+    context.SetBufferSRV(Slot::Joints, data.transforms.buffer);
+
+    for (uint32_t first = 0; first < draws.size(); )
+    {
+        const auto& draw = draws[first];
+        const auto& item = data.items[draw.itemIndex];
+        const auto& mat = data.materials[item.materialIndex];
+        const auto& geometry = m_Meshlets->geometries[item.geometryIndex];
+        uint32_t end = first + 1;
+        if (pass != RenderPass::Transparent && !scene.GetInstance(item.instanceIndex).GetModel()->hasSkin)
+        {
+            while (end < draws.size())
+            {
+                const auto& next = data.items[draws[end].itemIndex];
+                if (draws[end].psoIndex != draw.psoIndex || item.geometryIndex != next.geometryIndex ||
+                    item.materialIndex != next.materialIndex)
+                    break;
+                ++end;
+            }
+        }
+
+        context.SetPipelineState(m_MeshletPipeline.Get(draw.psoIndex));
+        context.SetBufferSRV(Slot::ModelData, *m_Meshlets->buffers[geometry.bufferIndex]);
+        context.SetBufferSRV(Slot::Materials, data.materialBuffer, uint64_t(item.materialIndex) * sizeof(GpuMaterial));
+        context.SetDescriptorTable(Slot::Textures, Renderer::TextureHandle(mat.textureTable));
+        context.SetDescriptorTable(Slot::Samplers, Renderer::SamplerHandle(mat.samplerTable));
+        if (item.numJoints)
+        {
+            const Joint* skeleton = scene.GetInstance(item.instanceIndex).GetSkeleton();
+            context.SetDynamicSRV(Slot::Joints, sizeof(Joint) * item.numJoints, skeleton + item.startJoint);
+        }
+
+        for (uint32_t x = 0; x < geometry.data.meshletCount; )
+        {
+            const uint32_t width = std::min(65535u, geometry.data.meshletCount - x);
+            const uint32_t limit = std::min(65535u, (1u << 22) / width);
+            for (uint32_t y = first; y < end; )
+            {
+                const uint32_t height = std::min(limit, end - y);
+                context.SetConstants(Slot::Constants, item.geometryIndex, x, y, mat.baseColorUV);
+                context.DispatchMesh(width, height, 1);
+                y += height;
+            }
+            x += width;
+        }
+        first = end;
+    }
+}
+
 void CpuRenderer::Shutdown()
 {
     for (auto& draws : m_Draws)
         draws.clear();
     m_Pipelines.clear();
     m_Indexed = nullptr;
+    m_Meshlets = nullptr;
+    m_MeshletPipeline.Shutdown();
 }
 
 void CpuRenderer::ShutdownDeviceResources()

@@ -9,6 +9,7 @@
 
 enum class RenderPass { Depth, Opaque, Shadow, Transparent, Count };
 enum class ViewId { Main, Shadow };
+enum class GeometryPipeline { Indexed, Meshlet };
 enum class DrawingMode { CPU, IndirectAll, GpuCull };
 
 inline const wchar_t* DrawingModeName(DrawingMode mode)
@@ -66,6 +67,7 @@ struct RenderView
 
 struct FrameOptions
 {
+    GeometryPipeline geometry;
     DrawingMode mode;
     bool separateZ, needColor;
 };

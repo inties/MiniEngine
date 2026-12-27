@@ -26,6 +26,9 @@ using namespace Graphics;
 
 namespace
 {
+    const char* s_GeometryLabels[] = { "Indexed", "Meshlet" };
+    EnumVar s_Geometry("Renderer/Geometry Pipeline", int32_t(GeometryPipeline::Indexed), 2, s_GeometryLabels);
+
     const char* s_DrawingModeLabels[] = { "CPU", "Indirect All", "GPU Cull" };
     EnumVar s_DrawingMode("Renderer/Drawing Mode", static_cast<int32_t>(DrawingMode::CPU), 3, s_DrawingModeLabels);
 
@@ -117,48 +120,84 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
 
     Renderer::SetIBLBias(env.bias);
 
-    if (!m_Data.Initialize(scene, errorOut) || !m_Indexed.Initialize(m_Data.models, uploads, errorOut) ||
-        !m_CpuRenderer.Initialize(m_Data, m_Indexed, errorOut))
+    if (!m_Data.Initialize(scene, errorOut))
     {
         Shutdown();
         return false;
     }
 
-    if (GpuDrivenRenderer::QuerySupport(m_GpuUnavailableReason))
+    std::vector<uint32_t> candidates;
+    for (uint32_t i = 0; i < m_Data.items.size(); ++i)
     {
-        std::vector<uint32_t> candidates;
-        for (uint32_t i = 0; i < m_Data.items.size(); ++i)
-        {
-            const RenderItem& item = m_Data.items[i];
-            if (scene.GetInstance(item.instanceIndex).GetModel()->hasSkin ||
-                m_Data.materials[item.materialIndex].alpha == AlphaMode::Blend)
-                m_DirectOnly.push_back(i);
-            else
-                candidates.push_back(i);
-        }
-        const GpuInitResult result = m_GpuDrivenRenderer.Initialize(m_Data, m_Indexed, candidates, m_GpuUnavailableReason);
+        const auto& item = m_Data.items[i];
+        if (scene.GetInstance(item.instanceIndex).GetModel()->hasSkin ||
+            m_Data.materials[item.materialIndex].alpha == AlphaMode::Blend)
+            m_DirectOnly.push_back(i);
+        else
+            candidates.push_back(i);
+    }
+
+    auto& indexed = m_Backends[size_t(GeometryPipeline::Indexed)];
+    auto& meshlet = m_Backends[size_t(GeometryPipeline::Meshlet)];
+    for (const Model* model : m_Data.models)
+    {
+        if (model->geometries.empty())
+            continue;
+        const auto it = uploads.find(model);
+        if (it == uploads.end() || !it->second.indexed)
+            indexed.directReason = L"Scene lacks complete Indexed geometry.";
+        if (it == uploads.end() || !it->second.meshlet)
+            meshlet.directReason = L"Scene lacks complete Meshlet geometry.";
+    }
+    indexed.directReady = indexed.directReason.empty();
+    meshlet.directReady = !m_Data.items.empty() && GraphicsContext::SupportsMeshShaders(meshlet.directReason) &&
+        meshlet.directReason.empty();
+    if (m_Data.items.empty())
+        meshlet.directReason = L"Empty scene.";
+    if (!indexed.directReady && !meshlet.directReady)
+    {
+        errorOut = indexed.directReason + L" " + meshlet.directReason;
+        Shutdown();
+        return false;
+    }
+    if ((indexed.directReady && (!m_Indexed.Initialize(m_Data.models, uploads, errorOut) ||
+            !indexed.cpu.Initialize(m_Data, &m_Indexed, nullptr, errorOut))) ||
+        (meshlet.directReady && (!m_Meshlets.Initialize(m_Data.models, uploads, errorOut) ||
+            !meshlet.cpu.Initialize(m_Data, nullptr, &m_Meshlets, errorOut))))
+    {
+        Shutdown();
+        return false;
+    }
+
+    if (indexed.directReady && GpuDrivenRenderer::QuerySupport(indexed.indirectReason))
+    {
+        const auto result = indexed.gpu.Initialize(m_Data, m_Indexed, candidates, indexed.indirectReason);
         if (result == GpuInitResult::Error)
         {
-            errorOut = m_GpuUnavailableReason;
+            errorOut = indexed.indirectReason;
             Shutdown();
             return false;
         }
-        m_GpuReady = result == GpuInitResult::Ready;
+        indexed.indirectReady = result == GpuInitResult::Ready;
     }
-
+    meshlet.indirectReason = L"Meshlet indirect submission is unavailable.";
     return true;
 }
 
 void SceneRenderer::Shutdown()
 {
-    m_GpuDrivenRenderer.Shutdown();
-    m_CpuRenderer.Shutdown();
+    for (auto& backend : m_Backends)
+    {
+        backend.gpu.Shutdown();
+        backend.cpu.Shutdown();
+        backend.directReady = backend.indirectReady = false;
+        backend.directReason.clear();
+        backend.indirectReason.clear();
+    }
     m_DirectOnly.clear();
     m_Meshlets.Shutdown();
     m_Indexed = {};
     m_Data.Shutdown();
-    m_GpuReady = false;
-    m_GpuUnavailableReason.clear();
     m_LastLightingStatus.clear();
     m_HasLoggedMode = false;
     m_LastFallbackReason.clear();
@@ -171,30 +210,26 @@ void SceneRenderer::ShutdownDeviceResources()
     CpuRenderer::ShutdownDeviceResources();
 }
 
-void SceneRenderer::LogModeStateIfChanged(DrawingMode requested, DrawingMode effective, const std::wstring& reason)
+void SceneRenderer::LogModeStateIfChanged(GeometryPipeline geometry, DrawingMode mode, const FrameOptions& options,
+    const std::wstring& reason)
 {
-    if (m_HasLoggedMode &&
-        requested == m_LastRequestedMode &&
-        effective == m_LastEffectiveMode &&
-        reason == m_LastFallbackReason)
-    {
+    if (m_HasLoggedMode && geometry == m_LastRequestedGeometry && options.geometry == m_LastEffectiveGeometry &&
+        mode == m_LastRequestedMode && options.mode == m_LastEffectiveMode && reason == m_LastFallbackReason &&
+        options.needColor == m_LastNeedColor && options.separateZ == m_LastSeparateZ)
         return;
-    }
 
     m_HasLoggedMode = true;
-    m_LastRequestedMode = requested;
-    m_LastEffectiveMode = effective;
+    m_LastRequestedGeometry = geometry;
+    m_LastEffectiveGeometry = options.geometry;
+    m_LastRequestedMode = mode;
+    m_LastEffectiveMode = options.mode;
     m_LastFallbackReason = reason;
-
-    if (effective != requested)
-    {
-        Utility::Printf(L"[SceneRenderer] Drawing Mode: requested=%ls, effective=%ls (fallback: %ls)\n",
-            DrawingModeName(requested), DrawingModeName(effective), reason.c_str());
-    }
-    else
-    {
-        Utility::Printf(L"[SceneRenderer] Drawing Mode: %ls\n", DrawingModeName(effective));
-    }
+    m_LastNeedColor = options.needColor;
+    m_LastSeparateZ = options.separateZ;
+    Utility::Printf(L"[SceneRenderer] Geometry Pipeline: requested=%hs, effective=%hs; Drawing Mode: requested=%ls, "
+        L"effective=%ls; separateZ=%d, color=%d%ls%ls\n", s_GeometryLabels[size_t(geometry)],
+        s_GeometryLabels[size_t(options.geometry)], DrawingModeName(mode), DrawingModeName(options.mode),
+        options.separateZ, options.needColor, reason.empty() ? L"" : L"; fallback: ", reason.c_str());
 }
 
 void SceneRenderer::UpdateViewport()
@@ -256,14 +291,24 @@ void SceneRenderer::Render(const Scene& scene)
     UpdateViewport();
     const Camera& camera = scene.GetActiveCamera();
     const auto requestedMode = static_cast<DrawingMode>(static_cast<int32_t>(s_DrawingMode));
-    FrameOptions options = {requestedMode, static_cast<bool>(s_SeparateZPass), !SSAO::DebugDraw};
+    const auto requestedGeometry = static_cast<GeometryPipeline>(int32_t(s_Geometry));
+    FrameOptions options = {requestedGeometry, requestedMode, bool(s_SeparateZPass), !SSAO::DebugDraw};
     std::wstring fallbackReason;
-    if (requestedMode != DrawingMode::CPU && (!options.separateZ || !m_GpuReady))
+    const auto& requested = m_Backends[size_t(requestedGeometry)];
+    if (!requested.directReady)
+    {
+        fallbackReason = requested.directReason;
+        options.geometry = requestedGeometry == GeometryPipeline::Indexed ? GeometryPipeline::Meshlet : GeometryPipeline::Indexed;
+    }
+    auto& backend = m_Backends[size_t(options.geometry)];
+    if (requestedMode != DrawingMode::CPU && (!options.separateZ || !backend.indirectReady))
     {
         options.mode = DrawingMode::CPU;
-        fallbackReason = !options.separateZ ? L"Separate Z Pass disabled." : m_GpuUnavailableReason;
+        if (!fallbackReason.empty())
+            fallbackReason += L" ";
+        fallbackReason += !options.separateZ ? L"Separate Z Pass disabled." : backend.indirectReason;
     }
-    LogModeStateIfChanged(requestedMode, options.mode, fallbackReason);
+    LogModeStateIfChanged(requestedGeometry, requestedMode, options, fallbackReason);
     const bool useGpuPath = options.mode != DrawingMode::CPU;
     const bool verifyGpuFrame = std::exchange(s_VerifyGpuFrameRequested, false);
 
@@ -299,19 +344,19 @@ void SceneRenderer::Render(const Scene& scene)
 
     {
         ScopedTimer _prof(L"CPU Collect & Sort Main", gfxContext);
-        m_CpuRenderer.Prepare(scene, m_Data, mainView, options, m_DirectOnly);
+        backend.cpu.Prepare(scene, m_Data, mainView, options, m_DirectOnly);
     }
     if (useGpuPath)
-        m_GpuDrivenRenderer.Prepare(gfxContext, m_Data, mainView, options);
+        backend.gpu.Prepare(gfxContext, m_Data, mainView, options);
 
     auto draw = [&](const RenderView& view, RenderPass pass, const wchar_t* gpuTimer)
     {
         if (useGpuPath)
         {
             ScopedTimer _prof(gpuTimer, gfxContext);
-            m_GpuDrivenRenderer.Draw(gfxContext, m_Data, view, pass);
+            backend.gpu.Draw(gfxContext, m_Data, view, pass);
         }
-        m_CpuRenderer.Draw(gfxContext, scene, m_Data, view, pass);
+        backend.cpu.Draw(gfxContext, scene, m_Data, view, pass);
     };
 
     {
@@ -333,10 +378,10 @@ void SceneRenderer::Render(const Scene& scene)
             ScopedTimer _shadow(L"Sun Shadow Map", gfxContext);
             {
                 ScopedTimer _collect(L"CPU Collect & Sort Shadow", gfxContext);
-                m_CpuRenderer.Prepare(scene, m_Data, shadowView, options, m_DirectOnly);
+                backend.cpu.Prepare(scene, m_Data, shadowView, options, m_DirectOnly);
             }
             if (useGpuPath)
-                m_GpuDrivenRenderer.Prepare(gfxContext, m_Data, shadowView, options);
+                backend.gpu.Prepare(gfxContext, m_Data, shadowView, options);
 
             D3D12_VIEWPORT viewport = {};
             D3D12_RECT scissor = {};
@@ -363,7 +408,7 @@ void SceneRenderer::Render(const Scene& scene)
         Renderer::DrawSkybox(gfxContext, camera);
         {
             ScopedTimer _transparent(L"Render Transparent", gfxContext);
-            m_CpuRenderer.Draw(gfxContext, scene, m_Data, mainView, RenderPass::Transparent);
+            backend.cpu.Draw(gfxContext, scene, m_Data, mainView, RenderPass::Transparent);
         }
     }
 
@@ -382,7 +427,7 @@ void SceneRenderer::Render(const Scene& scene)
     if (verifyGpuFrame && useGpuPath)
     {
         GpuDrivenFrameVerifier verifier;
-        verifier.RecordCopies(gfxContext, m_GpuDrivenRenderer.GetDiagnosticResources(), options.needColor);
+        verifier.RecordCopies(gfxContext, backend.gpu.GetDiagnosticResources(), options.needColor);
         const uint64_t fence = gfxContext.Finish();
         verifier.WaitAndVerify(fence, scene, m_Data.transforms, camera, m_SunShadowCamera, options.mode);
     }

@@ -145,7 +145,8 @@ using GeometryUploads = std::unordered_map<const Model*, GeometryUpload>;
 class ModelLoader
 {
 public:
-    explicit ModelLoader(bool forceRebuild = false) : m_ForceRebuild(forceRebuild) {}
+    explicit ModelLoader(bool forceRebuild = false, bool uploadMeshlets = true)
+        : m_ForceRebuild(forceRebuild), m_UploadMeshlets(uploadMeshlets) {}
 
     std::shared_ptr<const Model> Load(const std::wstring& filePath, std::wstring* errorOut = nullptr);
 
@@ -158,5 +159,6 @@ private:
 
     GeometryUploads m_Pending;
     bool m_ForceRebuild = false;
+    bool m_UploadMeshlets;
     std::unordered_map<std::wstring, std::shared_ptr<const Model>> m_Cache;
 };

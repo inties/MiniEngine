@@ -63,6 +63,7 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="MeshletPipeline.h" />
     <ClInclude Include="IndirectDrawLayout.h" />
     <ClInclude Include="MeshPipeline.h" />
     <ClInclude Include="CpuRenderer.h" />
@@ -76,6 +77,7 @@
     <ClInclude Include="SceneRenderer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="MeshletPipeline.cpp" />
     <ClCompile Include="MeshPipeline.cpp" />
     <ClCompile Include="CpuRenderer.cpp" />
     <ClCompile Include="GpuDrivenDiagnostics.cpp" />
@@ -87,6 +89,8 @@
     <ClCompile Include="SceneRenderer.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\MeshletMS.hlsli" />
+    <None Include="Shaders\MeshletData.hlsli" />
     <None Include="Shaders\VertexTransform.hlsli" />
     <None Include="Shaders\ModelShaderInterface.hlsli" />
     <None Include="Shaders\MaterialEvaluation.hlsli" />
@@ -100,6 +104,54 @@
     <None Include="Shaders\Lighting.hlsli" />
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\GpuDefaultNoTangentNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDefaultNoTangentMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDefaultNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDefaultMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuCutoutDepthMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\GpuDepthOnlyMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultNoTangentNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultNoTangentMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\DefaultMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\CutoutDepthMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\DepthOnlyMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
     <FxCompile Include="Shaders\BuildDrawCommandsCS.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>

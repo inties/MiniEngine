@@ -50,6 +50,7 @@ struct RenderMaterial
 {
     AlphaMode alpha;
     bool twoSided;
+    uint32_t baseColorUV;
     uint32_t textureTable, samplerTable;
 };
 
@@ -79,6 +80,9 @@ struct RenderScene
     void UploadTransforms(GraphicsContext& context, const Scene& scene);
     void Shutdown();
 };
+
+bool IntersectMeshletSphere(const Math::BoundingSphere& localBounds, const Math::AffineTransform& nodeWorld,
+    const Math::AffineTransform& view, const Math::Frustum& viewFrustum, float* distance = nullptr);
 
 bool IntersectMeshSphere(const Math::BoundingSphere& localBounds, const Math::AffineTransform& nodeWorld,
     const Math::AffineTransform& view, const Math::Frustum& viewFrustum, float* distance = nullptr);

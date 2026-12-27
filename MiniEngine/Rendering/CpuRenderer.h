@@ -1,6 +1,6 @@
 #pragma once
 
-#include "RenderTypes.h"
+#include "MeshletPipeline.h"
 
 #include <string>
 #include <vector>
@@ -13,7 +13,8 @@ struct IndexedGeometryResources;
 class CpuRenderer
 {
 public:
-    bool Initialize(const RenderScene& data, const IndexedGeometryResources& indexed, std::wstring& error);
+    bool Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
+        const MeshletGeometryResources* meshlets, std::wstring& error);
     void Prepare(const Scene& scene, const RenderScene& data, const RenderView& view,
         const FrameOptions& options, const std::vector<uint32_t>& directOnly);
     void Draw(GraphicsContext& context, const Scene& scene, const RenderScene& data,
@@ -30,6 +31,7 @@ private:
         uint32_t opaqueWrite = kInvalidPipeline;
         uint32_t opaqueEqual = kInvalidPipeline;
         uint32_t transparent = kInvalidPipeline;
+        uint32_t transparentOrder = 0;
     };
 
     struct CpuDrawItem
@@ -38,7 +40,12 @@ private:
         float distance;
     };
 
+    void DrawMeshlets(GraphicsContext& context, const Scene& scene, const RenderScene& data,
+        const RenderView& view, RenderPass pass) const;
+
     const IndexedGeometryResources* m_Indexed = nullptr;
+    const MeshletGeometryResources* m_Meshlets = nullptr;
+    MeshletPipeline m_MeshletPipeline;
     std::vector<CpuItemPipelines> m_Pipelines;
     std::array<std::vector<CpuDrawItem>, size_t(RenderPass::Count)> m_Draws;
 };

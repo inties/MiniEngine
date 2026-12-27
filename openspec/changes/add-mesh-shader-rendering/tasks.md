@@ -15,11 +15,11 @@
 
 ## 3. Mesh Shader 直接绘制与切换
 
-- [ ] 3.1 在 `Core/CommandContext.*`、`PipelineState.*`、`CommandSignature.*` 补齐设计第 6 节的能力检查、List6 生命周期、DispatchMesh、管线流和命令签名。确认旧设备可跳过初始化，旧命令签名不变，新间接参数步长为 12 字节。
-- [ ] 3.2 在 `Rendering.vcxproj` 和对应工程筛选器单独注册 MS/CS 入口，按第 4、6 节实现字节解码、顶点变换和直接根绑定。编译全部使用中的深度、阴影、镂空和颜色变体，检查 DXIL 接口及调试层管线创建记录。
-- [ ] 3.3 在 `RenderTypes.h`、`SceneRenderer.*` 建立后端与提交独立选择、就绪状态和生效日志。验证 Indexed 仍为默认，设备能力不足和单编码资产能选对实际后端，两种提交可用性不互相污染。
-- [ ] 3.4 接入 `CpuRenderer` 的排序结果和 Meshlet Direct。按第 6 节处理相邻实例合并、二维分块与零项。核对直接 DispatchMesh 的单实例和多实例姿态、深度相等测试、第二套 UV、双面和阴影视口恢复。
-- [ ] 3.5 接入透明及含蒙皮模型的 Meshlet 直接提交。检查交叠透明、关节动画、不同姿态、空直接子集和关闭预绘制的画面。单独使用 Meshlet 缓存时所有模型阶段不得发出 Indexed 绘制。
+- [x] 3.1 在 `Core/CommandContext.*`、`PipelineState.*`、`CommandSignature.*` 补齐设计第 6 节的能力检查、List6 生命周期、DispatchMesh、管线流和命令签名。确认旧设备可跳过初始化，旧命令签名不变，新间接参数步长为 12 字节。
+- [x] 3.2 在 `Rendering.vcxproj` 和对应工程筛选器单独注册 MS/CS 入口，按第 4、6 节实现字节解码、顶点变换和直接根绑定。编译全部使用中的深度、阴影、镂空和颜色变体，检查 DXIL 接口及调试层管线创建记录。
+- [x] 3.3 在 `RenderTypes.h`、`SceneRenderer.*` 建立后端与提交独立选择、就绪状态和生效日志。验证 Indexed 仍为默认，设备能力不足和单编码资产能选对实际后端，两种提交可用性不互相污染。
+- [x] 3.4 接入 `CpuRenderer` 的排序结果和 Meshlet Direct。按第 6 节处理相邻实例合并、二维分块与零项。核对直接 DispatchMesh 的单实例和多实例姿态、深度相等测试、第二套 UV、双面和阴影视口恢复。
+- [x] 3.5 接入透明及含蒙皮模型的 Meshlet 直接提交。检查交叠透明、关节动画、不同姿态、空直接子集和关闭预绘制的画面。单独使用 Meshlet 缓存时所有模型阶段不得发出 Indexed 绘制。
 
 ## 4. Meshlet GPU Driven
 

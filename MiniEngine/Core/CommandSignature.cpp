@@ -36,6 +36,10 @@ void CommandSignature::Finalize( const RootSignature* RootSignature )
             case D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED:
                 ByteStride += sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
                 break;
+            case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH:
+                static_assert(sizeof(D3D12_DISPATCH_MESH_ARGUMENTS) == 12);
+                ByteStride += sizeof(D3D12_DISPATCH_MESH_ARGUMENTS);
+                break;
             case D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH:
                 ByteStride += sizeof(D3D12_DISPATCH_ARGUMENTS);
                 break;

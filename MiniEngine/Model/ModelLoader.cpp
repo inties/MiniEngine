@@ -269,7 +269,7 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
     {
         GeometryUpload upload;
         if ((indexed.data && !PrepareUpload(upload.indexed, *indexed.data, indexed.data->indexed)) ||
-            (meshlet.data && !PrepareUpload(upload.meshlet, *meshlet.data, meshlet.data->meshlets)))
+            (m_UploadMeshlets && meshlet.data && !PrepareUpload(upload.meshlet, *meshlet.data, meshlet.data->meshlets)))
             return fail(L"Could not create geometry upload for " + filePath);
         m_Pending.emplace(model.get(), std::move(upload));
     }
