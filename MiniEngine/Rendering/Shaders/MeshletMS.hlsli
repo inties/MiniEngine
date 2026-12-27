@@ -13,7 +13,7 @@ cbuffer DispatchConstants : register(b0, space3) { uint firstIndex; }
 StructuredBuffer<GpuObject> Objects : register(t0, space2);
 StructuredBuffer<GpuMaterial> Materials : register(t3, space2);
 StructuredBuffer<GroupInfo> GroupTable : register(t3, space3);
-StructuredBuffer<MeshletCandidate> VisibleMeshlets : register(t4, space3);
+StructuredBuffer<uint2> VisibleMeshlets : register(t4, space3);
 StructuredBuffer<uint> BinnedIndices : register(t5, space3);
 ByteAddressBuffer Models[] : register(t0, space4);
 #else
@@ -60,11 +60,12 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
     out vertices Vertex verticesOut[64], out indices uint3 trianglesOut[126])
 {
 #ifdef GPU_DRIVEN
-    MeshletCandidate pair = VisibleMeshlets[BinnedIndices[firstIndex + group.x]];
-    GpuObject obj = Objects[pair.instanceID];
+    // One group consumes a single {instanceID, meshletID} pair and therefore one model.
+    uint2 pair = VisibleMeshlets[BinnedIndices[firstIndex + group.x]];
+    GpuObject obj = Objects[pair.x];
     GpuMeshletGeometry g = GeometryTable[GroupTable[obj.groupID].geometryIndex];
-    ByteAddressBuffer data = Models[NonUniformResourceIndex(g.bufferIndex)];
-    uint meshlet = pair.meshletID;
+    ByteAddressBuffer data = Models[g.bufferIndex];
+    uint meshlet = pair.y;
     uint material = obj.materialIndex;
     uint transformID = obj.transformIndex;
 #ifdef ENABLE_ALPHATEST
@@ -79,6 +80,10 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
 #endif
     uint4 d = data.Load4(g.meshletOffset + 16 * meshlet);
     SetMeshOutputCounts(d.y, d.w);
+#ifdef GPU_DRIVEN
+    // At most 126 triangles per meshlet, with 64 lanes per group.
+    [unroll(2)]
+#endif
     for (uint t = lane; t < d.w; t += 64)
     {
         uint tri = data.Load(g.meshletTriangleOffset + 4 * (d.z + t));
