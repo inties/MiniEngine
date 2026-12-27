@@ -59,9 +59,9 @@ private:
 
         bool Initialize(const wchar_t* name, uint32_t inputCount, D3D12_SHADER_BYTECODE shader, bool models = false);
         void Bind(GraphicsContext& context, std::initializer_list<const GpuBuffer*> inputs,
-            GpuBuffer& data, GpuBuffer& counts, uint32_t firstModel = UINT32_MAX);
+            std::initializer_list<GpuBuffer*> outputs, uint32_t firstModel = UINT32_MAX);
     };
 
-    Kernel expand, buildCompute, cull, bin, buildMesh;
+    Kernel expand, buildCompute, cull, buildMesh;
     CommandSignature signature{1};
 };

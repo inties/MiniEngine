@@ -7,7 +7,6 @@
 #include "CompiledShaders/ExpandMeshletsCS.h"
 #include "CompiledShaders/BuildComputeArgsCS.h"
 #include "CompiledShaders/CullMeshletsCS.h"
-#include "CompiledShaders/BinMeshletsCS.h"
 #include "CompiledShaders/BuildMeshDispatchArgsCS.h"
 
 #include <algorithm>
@@ -23,13 +22,16 @@ namespace
 bool MeshletSubmission::Kernel::Initialize(const wchar_t* name, uint32_t inputCount,
     D3D12_SHADER_BYTECODE shader, bool models)
 {
-    const uint32_t table = inputCount + 3;
+    // The fused kernel also writes depth/shadow and opaque index/count pairs.
+    const uint32_t outputCount = models ? 6 : 2;
+    const uint32_t table = 1 + inputCount + outputCount;
+    ASSERT(table + uint32_t(models) <= 16);
     root.Reset(table + uint32_t(models));
     root[0].InitAsConstantBuffer(0);
     for (uint32_t i = 0; i < inputCount; ++i)
         root[i + 1].InitAsBufferSRV(i);
-    root[inputCount + 1].InitAsBufferUAV(0);
-    root[inputCount + 2].InitAsBufferUAV(1);
+    for (uint32_t i = 0; i < outputCount; ++i)
+        root[inputCount + 1 + i].InitAsBufferUAV(i);
     if (models)
         root[table].InitAsDescriptorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, UINT_MAX, D3D12_SHADER_VISIBILITY_ALL, 4);
     root.Finalize(name, D3D12_ROOT_SIGNATURE_FLAG_NONE, models ? 1u << table : 0);
@@ -40,20 +42,27 @@ bool MeshletSubmission::Kernel::Initialize(const wchar_t* name, uint32_t inputCo
 }
 
 void MeshletSubmission::Kernel::Bind(GraphicsContext& context, std::initializer_list<const GpuBuffer*> inputs,
-    GpuBuffer& data, GpuBuffer& counts, uint32_t firstModel)
+    std::initializer_list<GpuBuffer*> outputs, uint32_t firstModel)
 {
     auto& cs = context.GetComputeContext();
-    cs.TransitionResource(data, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    cs.TransitionResource(counts, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     cs.SetRootSignature(root);
     cs.SetPipelineState(pso);
     uint32_t slot = 1;
     for (auto input : inputs)
         cs.SetBufferSRV(slot++, *input);
-    cs.SetBufferUAV(slot++, data);
-    cs.SetBufferUAV(slot++, counts);
+    for (auto output : outputs)
+    {
+        cs.TransitionResource(*output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        cs.SetBufferUAV(slot++, *output);
+    }
     if (firstModel != UINT32_MAX)
     {
+        // Single-pass views never access u4/u5. Bind valid UAVs without touching the other view.
+        if (outputs.size() == 4)
+        {
+            cs.SetBufferUAV(slot++, *outputs.begin()[2]);
+            cs.SetBufferUAV(slot++, *outputs.begin()[3]);
+        }
         Renderer::BindSceneHeaps(context);
         cs.SetDescriptorTable(slot, Renderer::TextureHandle(firstModel));
     }
@@ -99,8 +108,7 @@ GpuInitResult MeshletSubmission::Initialize(std::vector<GroupInfo>& infos,
     if (!signature.GetSignature() ||
         !expand.Initialize(L"Expand Meshlets", 6, {g_pExpandMeshletsCS, sizeof(g_pExpandMeshletsCS)}) ||
         !buildCompute.Initialize(L"Build Compute Args", 1, {g_pBuildComputeArgsCS, sizeof(g_pBuildComputeArgsCS)}) ||
-        !cull.Initialize(L"Cull Meshlets", 6, {g_pCullMeshletsCS, sizeof(g_pCullMeshletsCS)}, true) ||
-        !bin.Initialize(L"Bin Meshlets", 5, {g_pBinMeshletsCS, sizeof(g_pBinMeshletsCS)}) ||
+        !cull.Initialize(L"Cull and Bin Meshlets", 8, {g_pCullMeshletsCS, sizeof(g_pCullMeshletsCS)}, true) ||
         !buildMesh.Initialize(L"Build Mesh Args", 2, {g_pBuildMeshDispatchArgsCS, sizeof(g_pBuildMeshDispatchArgsCS)}))
     {
         reason = L"Could not create Meshlet indirect command or compute pipelines.";
@@ -154,11 +162,11 @@ void MeshletSubmission::Prepare(GraphicsContext& context, GpuDrivenRenderer& gpu
     auto& cs = context.GetComputeContext();
     const uint32_t chunks = view.computeArgs.GetElementCount();
 
-    // All kernels write one data buffer and its counts. A chunk may append
-    // to the previous chunk's counters, even when the dispatch is indirect.
     enum class Dispatch { ExpandSlots, BuildArgs, Indirect };
-    const auto dispatch = [&](GpuBuffer& data, GpuBuffer& counts, uint32_t count, Dispatch type)
+    const auto dispatch = [&](Kernel& kernel, std::initializer_list<const GpuBuffer*> inputs,
+        std::initializer_list<GpuBuffer*> outputs, uint32_t count, Dispatch type)
     {
+        kernel.Bind(context, inputs, outputs, type == Dispatch::Indirect ? geometry.firstSRV : UINT32_MAX);
         const bool perSlot = type == Dispatch::ExpandSlots;
         constants.objectCount = count;
         const uint32_t limit = perSlot ? kGroups : kItems;
@@ -166,8 +174,8 @@ void MeshletSubmission::Prepare(GraphicsContext& context, GpuDrivenRenderer& gpu
         {
             if (base != 0)
             {
-                cs.InsertUAVBarrier(data);
-                cs.InsertUAVBarrier(counts);
+                for (auto output : outputs)
+                    cs.InsertUAVBarrier(*output);
             }
             constants.dispatchBase = base;
             cs.SetDynamicConstantBufferView(0, sizeof(constants), &constants);
@@ -184,54 +192,51 @@ void MeshletSubmission::Prepare(GraphicsContext& context, GpuDrivenRenderer& gpu
             }
         }
         const auto state = type == Dispatch::BuildArgs ? kIndirect : kRead;
-        cs.TransitionResource(data, state);
-        cs.TransitionResource(counts, state);
+        for (auto output : outputs)
+            cs.TransitionResource(*output, state);
     };
-    const auto computeArgs = [&](const GpuBuffer& count)
-    {
-        ScopedTimer timer(&count == &view.candidateCount ? L"Meshlet Cull Args" : L"Meshlet Bin Args", context);
-        buildCompute.Bind(context, {&count}, view.computeArgs, view.computeCounts);
-        dispatch(view.computeArgs, view.computeCounts, chunks, Dispatch::BuildArgs);
-    };
-
     {
         ScopedTimer timer(L"Expand Meshlets", context);
         cs.FillBuffer(view.candidateCount, 0, 0u, 4);
-        expand.Bind(context, {&gpu.m_ObjectsBuffer, &gpu.m_GroupsBuffer, &instances.visibleIDs,
-            &instances.instanceCounts, &groupTable, &geometry.table}, view.candidates, view.candidateCount);
-        dispatch(view.candidates, view.candidateCount, gpu.m_ObjectCount, Dispatch::ExpandSlots);
+        dispatch(expand, {&gpu.m_ObjectsBuffer, &gpu.m_GroupsBuffer, &instances.visibleIDs,
+            &instances.instanceCounts, &groupTable, &geometry.table}, {&view.candidates, &view.candidateCount},
+            gpu.m_ObjectCount, Dispatch::ExpandSlots);
     }
-    computeArgs(view.candidateCount);
     {
-        ScopedTimer timer(L"Cull Meshlets", context);
-        cs.FillBuffer(view.visibleCount, 0, 0u, 4);
-        cull.Bind(context, {&view.candidates, &view.candidateCount, &gpu.m_ObjectsBuffer, &groupTable,
-            &scene.transforms.buffer, &geometry.table}, view.visible, view.visibleCount, geometry.firstSRV);
-        dispatch(view.visible, view.visibleCount, view.candidates.GetElementCount(), Dispatch::Indirect);
+        ScopedTimer timer(L"Meshlet Cull Args", context);
+        dispatch(buildCompute, {&view.candidateCount}, {&view.computeArgs, &view.computeCounts},
+            chunks, Dispatch::BuildArgs);
     }
-    computeArgs(view.visibleCount);
-    for (uint32_t p = 0; p < kIndirectPasses.size(); ++p)
+
+    const bool shadow = viewID == GpuDrivenRenderer::kViewShadow;
+    const auto first = uint32_t(shadow ? RenderPass::Shadow : RenderPass::Depth);
+    const auto last = !shadow && needColor ? uint32_t(RenderPass::Opaque) : first;
+    {
+        ScopedTimer timer(L"Cull and Bin Meshlets", context);
+        cs.FillBuffer(view.visibleCount, 0, 0u, 4);
+        for (uint32_t p = first; p <= last; ++p)
+            cs.FillBuffer(passes[p].binCounts, 0, 0u, passes[p].binCounts.GetBufferSize());
+
+        constants.passIndex = last;
+        auto& depth = passes[first];
+        auto& color = passes[last];
+        const std::initializer_list<const GpuBuffer*> inputs = {&view.candidates, &view.candidateCount,
+            &gpu.m_ObjectsBuffer, &groupTable, &scene.transforms.buffer, &geometry.table, &depth.ranges, &color.ranges};
+        const auto count = view.candidates.GetElementCount();
+        if (first == last)
+            dispatch(cull, inputs, {&view.visible, &view.visibleCount, &depth.indices, &depth.binCounts},
+                count, Dispatch::Indirect);
+        else
+            dispatch(cull, inputs, {&view.visible, &view.visibleCount, &depth.indices, &depth.binCounts,
+                &color.indices, &color.binCounts}, count, Dispatch::Indirect);
+    }
+    for (uint32_t p = first; p <= last; ++p)
     {
         auto& pass = passes[p];
-        const auto id = kIndirectPasses[p];
-        if (pass.batches.empty() || GpuDrivenRenderer::GetViewForPass(id) != viewID ||
-            (!needColor && id == RenderPass::Opaque))
-            continue;
-        {
-            const wchar_t* names[] = {L"Bin Meshlets Depth", L"Bin Meshlets Opaque", L"Bin Meshlets Shadow"};
-            ScopedTimer timer(names[p], context);
-            cs.FillBuffer(pass.binCounts, 0, 0u, pass.binCounts.GetBufferSize());
-            constants.passIndex = p;
-            bin.Bind(context, {&view.visible, &view.visibleCount, &gpu.m_ObjectsBuffer, &groupTable, &pass.ranges},
-                pass.indices, pass.binCounts);
-            dispatch(pass.indices, pass.binCounts, view.visible.GetElementCount(), Dispatch::Indirect);
-        }
-        {
-            const wchar_t* names[] = {L"Build DispatchMesh Depth", L"Build DispatchMesh Opaque", L"Build DispatchMesh Shadow"};
-            ScopedTimer timer(names[p], context);
-            buildMesh.Bind(context, {&pass.binCounts, &pass.segmentTable}, pass.args, pass.commandCounts);
-            dispatch(pass.args, pass.commandCounts, uint32_t(pass.segments.size()), Dispatch::BuildArgs);
-        }
+        const wchar_t* names[] = {L"Build DispatchMesh Depth", L"Build DispatchMesh Opaque", L"Build DispatchMesh Shadow"};
+        ScopedTimer timer(names[p], context);
+        dispatch(buildMesh, {&pass.binCounts, &pass.segmentTable}, {&pass.args, &pass.commandCounts},
+            uint32_t(pass.segments.size()), Dispatch::BuildArgs);
     }
     cs.FlushResourceBarriers();
 }

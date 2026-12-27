@@ -138,9 +138,6 @@
     <FxCompile Include="Shaders\BuildComputeArgsCS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\BinMeshletsCS.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
     <FxCompile Include="Shaders\CullMeshletsCS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>

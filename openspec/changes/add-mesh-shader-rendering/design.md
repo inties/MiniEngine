@@ -160,23 +160,22 @@ SceneRenderer::Render → 解析组合 → UploadTransforms 一次 → 沿用点
 
 **容量。** 设第 g 组有 N[g] 个实例，每实例 M[g] 个 Meshlet。加载时用 64 位计算 `C = Σ N[g] × M[g]`。每视图最多 C 对候选和 C 对可见项，各 8 字节。每阶段每批容量为属于该批的组的上述乘积之和，按批次前缀和得到 `first`。每阶段分配最多 C 个 uint 可见索引和每批一个 uint 计数。每批按 65535 项切成固定段，段数为 `ceil(capacity/65535)`。无需对每种 PSO 分别分配 C，也无需分配每个 Meshlet 一条间接命令。创建前检查总字节、各数组乘积、32 位寻址和描述符。按实施时用户确认，保留现有 GpuBuffer 和 UploadBuffer 的创建失败行为，不新增底层分配失败回退。预检发现间接专属资源容量不足时丢弃该路径整个未完成的资源集合并回到同后端 CPU。零容量不建缓冲。
 
-**每视图执行顺序。** 全部在当前图形队列完成。每个新增 CS 的普通 SRV、UAV 按该行输入输出出现顺序分别从 t0、u0 连续编号，模型数组沿用 space4，常量 b0。展开和细剔除的 UAV 固定为 u0 数据、u1 计数，分批为 u0 索引、u1 计数，参数生成为 u0 参数、u1 命令计数。只读几何始终处于可读状态，阶段间先完成写入再读取。
+**每视图执行顺序。** 全部在当前图形队列完成。每个新增 CS 的普通 SRV、UAV 按该行输入输出出现顺序分别从 t0、u0 连续编号，模型数组沿用 space4，常量 b0。展开使用 u0 数据、u1 计数。细剔除同时分批，u0/u1 写可见对和计数，u2/u3 写深度或阴影索引和计数，u4/u5 写颜色索引和计数。参数生成为 u0 参数、u1 命令计数。只读几何始终处于可读状态，阶段间先完成写入再读取。
 
 | 顺序与入口 | 输入与执行 | 输出 |
 |---|---|---|
 | 1 `CullInstancesCS` | 保留 64 线程、Objects、Groups、Transforms、观察矩阵与六平面。每个网格实例经包围球测试。单实例组直接写计数，多实例组使用原 `WaveReserveOne` | `VisibleIDs[group.firstObject+rank] = objectID` 与 `InstanceCounts[groupID]` |
 | 2 `ExpandMeshletsCS` | Objects、Groups、VisibleIDs、InstanceCounts、GroupInfo、GeometryTable。按对象数组的每个**槽位**发一组 64 线程。用 `Objects[slot].groupID` 找组，若 `slot-firstObject >= InstanceCounts[g]` 全组退出。否则从 `VisibleIDs[slot]` 取真实 objectID | 线程 0 向 CandidateCount 原子预留 M[g] 项，经组共享和同步后各线程跨步写 `Candidates[base+m]={objectID,m}`。禁止用只预留一项的 Wave 函数分配可变长区间 |
 | 3 `BuildComputeArgsCS` | CandidateCount。分别按下述一维分块公式为细剔除准备计算调度参数 | 12 字节 `D3D12_DISPATCH_ARGUMENTS` 数组，供计算 ExecuteIndirect |
-| 4 `CullMeshletsCS` | Candidates、CandidateCount、Objects、GroupInfo、Transforms、GeometryTable、模型数组。每线程读一对，在正确模型内只读取第 4 节球，按该实例变换测试 | 通过项用 Wave 前缀与每 Wave 一次原子加紧凑写 `VisibleMeshlets[]` 和 `VisibleCount`。主视图执行一次，阴影视图独立执行 |
-| 5 `BuildComputeArgsCS` 与 `BinMeshletsCS` | 用 VisibleCount 生成计算参数。按有效阶段分别读 VisibleMeshlets、VisibleCount、Objects、GroupInfo、BinRanges。按 groupID 和阶段取 bin，跳过无效项 | `rank = WaveReserveOne(BinCounts,bin)` 后写 `BinnedIndices[first+rank]=visibleIndex`。只复制索引，深度和颜色可有不同 PSO 分组 |
-| 6 `BuildMeshDispatchArgsCS` | BinCounts、固定段表 `{bin,offsetInBin}`。每段一线程，`n = count > offset ? min(65535,count-offset) : 0` | 每段写 `Args = {n,1,1}` 及 `CommandCount = uint(n>0)`，包括清空上帧非空段 |
-| 7 `Draw` | CPU 按阶段切 PSO，按该批固定段设置 `b0 space3 = first + offsetInBin`。对段 s 调用 `ExecuteIndirect(signature, args, 12*s, 1, commandCounts, 4*s)`（按项目封装参数顺序） | 命令签名仅含 DISPATCH_MESH。MS 以 `BinnedIndices[段起点+GroupID.x]` 选可见对，按对象找变换、材质、所属 Geometry 和独立模型缓冲 |
+| 4 `CullMeshletsCS` | Candidates、CandidateCount、Objects、GroupInfo、Transforms、GeometryTable、深度或阴影 BinRanges、颜色 BinRanges、模型数组。每线程读一对，在正确模型内读取第 4 节球并按实例变换测试 | 通过项用 Wave 前缀与每 Wave 一次原子加紧凑写 `VisibleMeshlets[]` 和 `VisibleCount`。同一线程按组查各有效阶段的 bin，用 `WaveReserveOne` 分配位置，写 `BinnedIndices[first+rank]=visibleIndex`。跳过无效 bin |
+| 5 `BuildMeshDispatchArgsCS` | BinCounts、固定段表 `{bin,offsetInBin}`。每段一线程，`n = count > offset ? min(65535,count-offset) : 0` | 每段写 `Args = {n,1,1}` 及 `CommandCount = uint(n>0)`，包括清空上帧非空段 |
+| 6 `Draw` | CPU 按阶段切 PSO，按该批固定段设置 `b0 space3 = first + offsetInBin`。对段 s 调用 `ExecuteIndirect(signature, args, 12*s, 1, commandCounts, 4*s)`（按项目封装参数顺序） | 命令签名仅含 DISPATCH_MESH。MS 以 `BinnedIndices[段起点+GroupID.x]` 选可见对，按对象找变换、材质、所属 Geometry 和独立模型缓冲 |
 
-每视图先清 InstanceCounts、CandidateCount、VisibleCount，阶段先清 BinCounts。数据尾部无需清零。Indirect All 令第 1、4 步 forceAll，保留压紧、展开、分批和命令生成。开启 GPU Cull 后相同几何的不同实例可能只剩不同的局部子集，不能再按 `M×N` 的规则读取。例中可见对 `(7,0),(7,3),(12,3)` 对应同批三个组，既保留两次局部 3，又没有假定实例 12 可见局部 0。不同模型同 PSO 可以进入同一批。
+每视图先清 InstanceCounts、CandidateCount，细剔除前清 VisibleCount 和全部有效阶段的 BinCounts。passIndex 为本视图最后一个有效阶段（0 仅深度，1 深度和颜色，2 仅阴影）。单阶段时 t7、u4、u5 绑定同阶段的有效资源，着色器不访问这些槽位。融合内核使用 16 个根参数。数据尾部无需清零。Indirect All 令第 1、4 步 forceAll，保留压紧、展开、分批和命令生成。开启 GPU Cull 后相同几何的不同实例可能只剩不同的局部子集，不能再按 `M×N` 的规则读取。例中可见对 `(7,0),(7,3),(12,3)` 对应同批三个组，既保留两次局部 3，又没有假定实例 12 可见局部 0。不同模型同 PSO 可以进入同一批。
 
-**计算调度分块。** 直接发出的实例、展开、段表 CS 复用当前 dispatchBase 方式，按每批最多 65535 组拆分，展开的 base 以槽位计。对步骤 3 和 5，令 `L=65535×64`。按 C 预留 `ceil(C/L)` 份计算参数，每段 base 为 `s*L`，每段组数为 `count>base ? ceil(min(count-base,L)/64) : 0`，y=z=1。CPU 对静态段设置 base，使用已有计算间接签名。空段令该段命令计数为 0，非空为 1。有效线程用 `base + SV_DispatchThreadID.x` 并检查实际计数。所有计数和索引只限定在本帧、该视图与对应阶段。首版显式展开便于核验，暂不引入隐式工作队列。
+**计算调度分块。** 直接发出的实例、展开、段表 CS 复用当前 dispatchBase 方式，按每批最多 65535 组拆分，展开的 base 以槽位计。对步骤 3，令 `L=65535×64`。按 C 预留 `ceil(C/L)` 份计算参数，每段 base 为 `s*L`，每段组数为 `count>base ? ceil(min(count-base,L)/64) : 0`，y=z=1。CPU 对静态段设置 base，使用已有计算间接签名。空段令该段命令计数为 0，非空为 1。有效线程用 `base + SV_DispatchThreadID.x` 并检查实际计数。所有计数和索引只限定在本帧、该视图与对应阶段。首版显式展开便于核验，暂不引入隐式工作队列。
 
-**状态。** `FillBuffer` 后切 UAV。每个写入者结束后，后续 CS/MS 要读的缓冲从 UAV 转 NON_PIXEL_SHADER_RESOURCE，参数及命令计数转 INDIRECT_ARGUMENT。相同 UAV 在不同分块间继续读改写时插入 UAV barrier。重复利用计算参数前从 INDIRECT_ARGUMENT 转回 UAV；同一视图的参数可在前一消费者的所有分块记录完毕后复用。图形绘制前提交屏障并重新绑定场景堆，下一帧写入前恢复目标写状态。主视图可见对、主颜色索引与参数至少活至主颜色消费结束。常规帧禁止 CPU 读回计数。
+**状态。** `FillBuffer` 后切 UAV。每个写入者结束后，后续 CS/MS 要读的缓冲从 UAV 转 NON_PIXEL_SHADER_RESOURCE，参数及命令计数转 INDIRECT_ARGUMENT。相同 UAV 在不同分块间继续读改写时插入 UAV barrier。下一帧重复利用计算参数前从 INDIRECT_ARGUMENT 转回 UAV。图形绘制前提交屏障并重新绑定场景堆，下一帧写入前恢复目标写状态。主视图可见对、主颜色索引与参数至少活至主颜色消费结束。常规帧禁止 CPU 读回计数。
 
 **边界测试。** 观察空间单位平面为 `(n,d)`。球心按 `view × world` 变换，令 A 为局部到观察空间的线性变换，s 为 A 的最大列长。Meshlet 路径的实例测试和细剔除统一使用 `radius = r × max(s, length(transpose(A) × n))`，其中 r 为局部半径。正交缩放时与原尺度一致，剪切时由平面支撑半径补足低估。将该式放在 Meshlet 的 CS 变体和直接路径的球测试中，排序距离仍用原定义。只在 `dot(n,center)+d+radius < -epsilon` 时排除，相切和不确定项保留。两级、直接绘制及 CPU 核验统一 `epsilon = 1e-5 × max(1, abs(dot(n,center)), abs(d), radius)`。Indexed 保留现有公式及阈值，分别核验各自集合。法线锥和遮挡不参与测试。
 
@@ -188,7 +187,7 @@ SceneRenderer::Render → 解析组合 → UploadTransforms 一次 → 沿用点
 - 每视图分别报告候选和可见实例、实例通过后的候选 Meshlet 及三角形、细剔除后留下的 Meshlet 及三角形。用描述的 triangleCount 求和。另按阶段报非空批数、有效间接命令数、调度组数和三角形数，避免把深度和颜色相加当成一次可见性收益。
 - 以真实 Bistro 默认机位和大网格横穿视锥边缘的机位验收。至少一个机位满足 `细剔除后三角形 < 实例剔除后三角形`，且确认最终命令消费了减少后的集合。全量帧与 CPU 绘制、两种后端之间固定姿态与抖动，检查主深度、阴影深度和后处理前颜色。只接受可定位到浮点、量化或同深度边界的差异。缺面、错误 UV、漏灯、混合逆序和残帧均失败。
 - 仓库自带场景只有一个 Bistro Model，不能覆盖跨模型绑定和蒙皮。验证时在 `tmp/<任务>/` 引用真实独立模型、重复节点和真实蒙皮动画，补充多范围及透明重叠。使用实际引擎加载并核对命令。若资产或设备不可用，逐项标为未验证，禁止把回退帧算作 Meshlet 通过。
-- Profile 计时沿用现有标记，分开记录实例、展开、细剔除、分批、参数生成、深度、阴影、颜色及总帧。列出两套资产字节、各自常驻显存、共享显存与临时上限。相同条件下比较 Indexed GPU Cull 与 Meshlet GPU Cull，另用同后端全量帧和候选统计解释差异。按 [时钟规则](../../../memory/gpu-clock-comparison.md) 分开报告默认和同频结果。单次核验、分析器和无分析器采样分离。
+- Profile 计时沿用现有标记，分开记录实例、展开、细剔除与分批合计、参数生成、深度、阴影、颜色及总帧。列出两套资产字节、各自常驻显存、共享显存与临时上限。相同条件下比较 Indexed GPU Cull 与 Meshlet GPU Cull，另用同后端全量帧和候选统计解释差异。按 [时钟规则](../../../memory/gpu-clock-comparison.md) 分开报告默认和同频结果。单次核验、分析器和无分析器采样分离。
 
 ## Risks / Trade-offs
 

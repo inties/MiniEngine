@@ -114,9 +114,6 @@
     <FxCompile Include="Shaders\BuildComputeArgsCS.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
-    <FxCompile Include="Shaders\BinMeshletsCS.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
     <FxCompile Include="Shaders\CullMeshletsCS.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
