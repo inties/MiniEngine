@@ -24,6 +24,27 @@ Both benchmarks use **95 lights** at the default camera position, 1080p on an RT
 
 Nsight GPU Trace measures each stage and their per-frame sum. Full-frame times come from engine CSV logs without a profiler. All values are medians. [Full benchmark and other views](profile-result/2026-12-23-Clustered-Forward-Plus/README.md)
 
+## Mesh Shaders
+
+Switching from indexed drawing to mesh shaders cut GPU frame time by **4.2%** in [Bistro with 95 point lights](docs/images/bistro-95-lights.png). The two paths produced identical depth and shadow maps. Before post-processing, only 192 of 2,073,600 pixels differed in color.
+
+Both paths cull whole objects on the GPU. The mesh shader path also skips small groups of triangles (meshlets) outside the current view.
+
+| Bistro · Main view | Bistro · Shadow map |
+|:---:|:---:|
+| 3,003,198 → 2,649,399 triangles (**−11.8%**) | 1,853,150 → 1,128,487 triangles (**−39.1%**) |
+
+The comparison uses **Clustered Forward+** at the default camera position, 1080p on an RTX 2060 SUPER with fixed GPU and memory clocks.
+
+| GPU time per frame | Indexed drawing | Mesh shaders | Change |
+|---|---:|---:|---:|
+| Depth prepass | 0.628 ms | 0.461 ms | −26.5% |
+| Shadow map | 0.385 ms | 0.334 ms | −13.1% |
+| Main color | 1.462 ms | 1.521 ms | +4.0% |
+| **Full frame** | **4.385 ms** | **4.200 ms** | **−4.2%** |
+
+Stage times are medians from Nsight GPU Trace. Full-frame times are medians from engine CSV logs without a profiler. The CPU time difference was within measurement noise. [Full benchmark and other views](profile-result/2026-12-27-Bistro-Meshlet-AS/README.md)
+
 ## License
 
 [MIT](LICENSE)
