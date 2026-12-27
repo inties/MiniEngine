@@ -504,7 +504,9 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
             key.passPSO[p] = mesh ? mesh->pipeline.Resolve(pipeline, reason) : ResolvePSO(pipeline);
             if (key.passPSO[p] == kInvalidPipeline)
             {
-                reason = L"Could not create an indirect pipeline for render item " + std::to_wstring(itemIndex) + L".";
+                if (reason.empty())
+                    reason = L"Could not create an indirect pipeline.";
+                reason += L" Render item " + std::to_wstring(itemIndex) + L".";
                 return GpuInitResult::Error;
             }
         }
