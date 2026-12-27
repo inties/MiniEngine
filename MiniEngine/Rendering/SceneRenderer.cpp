@@ -312,7 +312,12 @@ void SceneRenderer::Render(const Scene& scene)
     }
     LogModeStateIfChanged(requestedGeometry, requestedMode, options, fallbackReason);
     const bool useGpuPath = options.mode != DrawingMode::CPU;
-    const bool verifyGpuFrame = std::exchange(s_VerifyGpuFrameRequested, false);
+    bool verifyGpuFrame = std::exchange(s_VerifyGpuFrameRequested, false);
+    if (verifyGpuFrame && useGpuPath && !backend.gpu.BeginVerification(options))
+    {
+        GpuDrivenFrameVerifier::LogCapacityFailure();
+        verifyGpuFrame = false;
+    }
 
     GraphicsContext& gfxContext = GraphicsContext::Begin(L"Scene Render");
     {
@@ -349,14 +354,14 @@ void SceneRenderer::Render(const Scene& scene)
         backend.cpu.Prepare(scene, m_Data, mainView, options, m_DirectOnly);
     }
     if (useGpuPath)
-        backend.gpu.Prepare(gfxContext, m_Data, mainView, options);
+        backend.gpu.Prepare(gfxContext, m_Data, mainView, options, verifyGpuFrame);
 
     auto draw = [&](const RenderView& view, RenderPass pass, const wchar_t* gpuTimer)
     {
         if (useGpuPath)
         {
             ScopedTimer _prof(gpuTimer, gfxContext);
-            backend.gpu.Draw(gfxContext, m_Data, view, pass);
+            backend.gpu.Draw(gfxContext, m_Data, view, pass, options.mode, verifyGpuFrame);
         }
         backend.cpu.Draw(gfxContext, scene, m_Data, view, pass);
     };
@@ -383,7 +388,7 @@ void SceneRenderer::Render(const Scene& scene)
                 backend.cpu.Prepare(scene, m_Data, shadowView, options, m_DirectOnly);
             }
             if (useGpuPath)
-                backend.gpu.Prepare(gfxContext, m_Data, shadowView, options);
+                backend.gpu.Prepare(gfxContext, m_Data, shadowView, options, verifyGpuFrame);
 
             D3D12_VIEWPORT viewport = {};
             D3D12_RECT scissor = {};
@@ -429,7 +434,7 @@ void SceneRenderer::Render(const Scene& scene)
     if (verifyGpuFrame && useGpuPath)
     {
         GpuDrivenFrameVerifier verifier;
-        verifier.RecordCopies(gfxContext, backend.gpu.GetDiagnosticResources(), options.needColor);
+        verifier.RecordCopies(gfxContext, backend.gpu.GetDiagnosticResources(), options.needColor, options.mode);
         const uint64_t fence = gfxContext.Finish();
         verifier.WaitAndVerify(fence, scene, m_Data, camera, m_SunShadowCamera, options.mode);
     }

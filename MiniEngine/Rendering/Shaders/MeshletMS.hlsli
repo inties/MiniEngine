@@ -20,9 +20,16 @@ struct Vertex
 [outputtopology("triangle")]
 [numthreads(64, 1, 1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
+#ifdef AMPLIFIED
+    in payload MeshletPayload inputPayload,
+#endif
     out vertices Vertex verticesOut[64], out indices uint3 trianglesOut[126])
 {
-    MeshletWork work = LoadWork(group);
+#ifdef AMPLIFIED
+    MeshletWork work = LoadWork(group, lane, inputPayload.pairs[group.x]);
+#else
+    MeshletWork work = LoadWork(group, lane);
+#endif
     uint4 d = LoadMeshlet(work);
     SetMeshOutputCounts(d.y, d.w);
     [unroll(2)]

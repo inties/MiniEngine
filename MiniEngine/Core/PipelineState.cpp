@@ -162,11 +162,11 @@ void GraphicsPSO::Finalize()
     }
 }
 
-HRESULT MeshPSO::FinalizeMesh(D3D12_SHADER_BYTECODE shader)
+HRESULT MeshPSO::FinalizeMesh(D3D12_SHADER_BYTECODE shader, D3D12_SHADER_BYTECODE amplification)
 {
     auto& d = m_PSODesc;
     d.pRootSignature = GetRootSignature().GetSignature();
-    const size_t key = Utility::HashState(&shader, 1, Utility::HashState(&d));
+    const size_t key = Utility::HashState(&amplification, 1, Utility::HashState(&shader, 1, Utility::HashState(&d)));
     static mutex cacheMutex;
     lock_guard<mutex> lock(cacheMutex);
     auto cached = s_MeshPSOHashMap.find(key);
@@ -179,6 +179,7 @@ HRESULT MeshPSO::FinalizeMesh(D3D12_SHADER_BYTECODE shader)
     struct MeshStream
     {
         CD3DX12_PIPELINE_STATE_STREAM_ROOT_SIGNATURE root;
+        CD3DX12_PIPELINE_STATE_STREAM_AS as;
         CD3DX12_PIPELINE_STATE_STREAM_MS ms;
         CD3DX12_PIPELINE_STATE_STREAM_PS ps;
         CD3DX12_PIPELINE_STATE_STREAM_PRIMITIVE_TOPOLOGY topology;
@@ -191,6 +192,7 @@ HRESULT MeshPSO::FinalizeMesh(D3D12_SHADER_BYTECODE shader)
         CD3DX12_PIPELINE_STATE_STREAM_SAMPLE_MASK mask;
     } stream;
     stream.root = d.pRootSignature;
+    stream.as = amplification;
     stream.ms = shader;
     stream.ps = d.PS;
     stream.topology = d.PrimitiveTopologyType;

@@ -102,7 +102,7 @@ class MeshPSO : public GraphicsPSO
 {
 public:
     MeshPSO(const wchar_t* name) : GraphicsPSO(name) {}
-    HRESULT FinalizeMesh(D3D12_SHADER_BYTECODE shader);
+    HRESULT FinalizeMesh(D3D12_SHADER_BYTECODE shader, D3D12_SHADER_BYTECODE amplification = {});
 };
 
 class ComputePSO : public PSO

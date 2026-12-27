@@ -157,11 +157,12 @@ public:
     static bool QuerySupport(std::wstring& reason);
     GpuInitResult Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
         const MeshletGeometryResources* meshlets, const std::vector<uint32_t>& candidates, std::wstring& reason);
-    void Prepare(GraphicsContext& context, const RenderScene& data, const RenderView& view, const FrameOptions& options);
-    void Draw(GraphicsContext& context, const RenderScene& data, const RenderView& view, RenderPass pass);
+    void Prepare(GraphicsContext& context, const RenderScene& data, const RenderView& view, const FrameOptions& options, bool verify);
+    void Draw(GraphicsContext& context, const RenderScene& data, const RenderView& view, RenderPass pass, DrawingMode mode, bool verify);
     void Shutdown();
     static void ShutdownDeviceResources();
 
+    bool BeginVerification(const FrameOptions& options);
     DiagnosticResources GetDiagnosticResources();
 
 private:
@@ -208,7 +209,7 @@ private:
     };
 
     void DispatchCull(GraphicsContext& gfxContext, View view, const Math::BaseCamera& camera,
-        const SceneTransforms& transforms, bool forceAll, CullConstants& constants);
+        const SceneTransforms& transforms, bool forceAll, CullConstants& constants, bool verify);
     void DispatchBuild(GraphicsContext& gfxContext, RenderPass pass, View view);
     void CreateGpuResources(
         const std::vector<GpuObject>& objects,

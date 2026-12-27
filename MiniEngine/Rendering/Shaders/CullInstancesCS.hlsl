@@ -11,6 +11,24 @@ RWByteAddressBuffer InstanceCounts          : register(u1);
 
 #ifdef MESHLET_CULL
 #include "MeshletFrustum.hlsli"
+#include "MeshletData.hlsli"
+#include "../MeshDispatchLayout.h"
+
+StructuredBuffer<GroupInfo> MeshGroups : register(t3);
+RWByteAddressBuffer DepthCommands : register(u2);
+RWByteAddressBuffer ColorCommands : register(u3);
+#ifdef VERIFY_MESHLETS
+RWByteAddressBuffer ObjectIDs : register(u4);
+#endif
+
+void UpdateCommand(RWByteAddressBuffer commands, uint first, uint segment, uint count, uint width)
+{
+    if (first == 0xffffffff)
+        return;
+    uint offset = (first + segment) * MESH_COMMAND_BYTES;
+    commands.InterlockedMax(offset + MESH_Y_OFFSET, count);
+}
+
 bool IntersectsViewFrustum(GpuObject obj)
 {
     return IntersectsMeshletSphere(obj.localSphere, Transforms[obj.transformIndex]);
@@ -55,6 +73,35 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     uint groupID = obj.groupID;
     InstanceGroup group = Groups[groupID];
 
+#ifdef MESHLET_CULL
+    if (!IntersectsViewFrustum(obj))
+        return;
+
+    uint rank = 0;
+    if (group.objectCount == 1)
+        InstanceCounts.Store(4 * groupID, 1);
+    else
+        rank = WaveReserveOne(InstanceCounts, groupID);
+    uint slot = group.firstObject + rank;
+    VisibleIDs.Store2(8 * slot, uint2(obj.transformIndex, obj.materialIndex));
+#ifdef VERIFY_MESHLETS
+    ObjectIDs.Store(4 * slot, objectID);
+#endif
+    GroupInfo info = MeshGroups[groupID];
+    if (!info.meshletCount)
+        return;
+    uint row = rank / info.instancesPerSegment;
+    uint count = rank % info.instancesPerSegment + 1;
+    uint columns = 1 + (info.meshletCount - 1) / MESH_SEGMENT_LIMIT;
+    for (uint col = 0; col < columns; ++col)
+    {
+        uint segment = row * columns + col;
+        uint width = min(MESH_SEGMENT_LIMIT, info.meshletCount - col * MESH_SEGMENT_LIMIT);
+        UpdateCommand(DepthCommands, passIndex == 2 ? info.shadowFirst : info.depthFirst, segment, count, width);
+        if (passIndex == 1)
+            UpdateCommand(ColorCommands, info.opaqueFirst, segment, count, width);
+    }
+#else
     bool keep = (forceAll != 0u) || IntersectsViewFrustum(obj);
     if (group.objectCount == 1u)
     {
@@ -69,4 +116,5 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
 
     uint rank = WaveReserveOne(InstanceCounts, groupID);
     VisibleIDs.Store(4u * (group.firstObject + rank), objectID);
+#endif
 }

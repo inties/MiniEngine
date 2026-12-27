@@ -1,0 +1,8 @@
+#pragma once
+
+#define MESH_COMMAND_BYTES 32
+#define MESH_VALID_OFFSET 16
+#define MESH_X_OFFSET 20
+#define MESH_Y_OFFSET 24
+#define MESH_SEGMENT_LIMIT 65535u
+#define MESH_AS_THREADS 32u

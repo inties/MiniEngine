@@ -5,10 +5,10 @@
 
 StructuredBuffer<GpuMeshletGeometry> GeometryTable : register(t0, space3);
 #ifdef GPU_DRIVEN
-cbuffer DispatchConstants : register(b0, space3) { uint firstIndex; }
-StructuredBuffer<GroupInfo> GroupTable : register(t3, space3);
-StructuredBuffer<uint2> VisibleMeshlets : register(t4, space3);
-StructuredBuffer<uint> BinnedIndices : register(t5, space3);
+cbuffer DispatchConstants : register(b0, space3)
+{
+    uint geometryIndex, visibleBase, firstMeshlet, meshletCount, validInstances;
+}
 ByteAddressBuffer Models[] : register(t0, space4);
 #else
 cbuffer DispatchConstants : register(b0, space3)
@@ -25,19 +25,46 @@ struct MeshletWork
     ObjectIndices obj;
 };
 
-MeshletWork LoadWork(uint3 group)
+#ifdef VERIFY_MESHLETS
+cbuffer VerifyConstants : register(b3, space3) { uint batchID, capacity; }
+RWByteAddressBuffer Records : register(u0, space3);
+
+void RecordWork(uint2 pair, bool candidate)
 {
+    uint index;
+    Records.InterlockedAdd(candidate ? 0 : 4, 1, index);
+    if (index >= capacity)
+    {
+        Records.Store(8, 1);
+        return;
+    }
+#ifdef AMPLIFIED
+    if (!candidate)
+        index += capacity;
+#endif
+    Records.Store4(16 + index * 16, uint4(batchID, geometryIndex, pair));
+}
+#endif
+
+MeshletWork LoadWork(uint3 group, uint lane
+#ifdef AMPLIFIED
+    , uint2 pair
+#endif
+)
+{
+#if !defined(AMPLIFIED) && defined(GPU_DRIVEN)
+    uint2 pair = uint2(visibleBase + group.y, firstMeshlet + group.x);
+#elif !defined(AMPLIFIED)
+    uint2 pair = uint2(transformIndex, firstMeshlet + group.x);
+#endif
+#ifdef VERIFY_MESHLETS
+    if (lane == 0)
+        RecordWork(pair, false);
+#endif
     MeshletWork work;
-#ifdef GPU_DRIVEN
-    uint2 pair = VisibleMeshlets[BinnedIndices[firstIndex + group.x]];
-    work.geometry = GeometryTable[GroupTable[Objects[pair.x].groupID].geometryIndex];
+    work.geometry = GeometryTable[geometryIndex];
     work.meshlet = pair.y;
     work.obj = LoadObject(pair.x);
-#else
-    work.geometry = GeometryTable[geometryIndex];
-    work.meshlet = firstMeshlet + group.x;
-    work.obj = LoadObject(transformIndex);
-#endif
     return work;
 }
 
@@ -48,6 +75,12 @@ ByteAddressBuffer LoadModel(GpuMeshletGeometry g)
 #else
     return ModelData;
 #endif
+}
+
+float4 LoadBounds(uint meshlet)
+{
+    GpuMeshletGeometry g = GeometryTable[geometryIndex];
+    return asfloat(LoadModel(g).Load4(g.meshletBoundsOffset + 16 * meshlet));
 }
 
 uint4 LoadMeshlet(MeshletWork work)

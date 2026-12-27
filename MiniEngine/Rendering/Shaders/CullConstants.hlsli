@@ -1,4 +1,8 @@
+#ifdef AMPLIFIED
+cbuffer CullConstants : register(b2, space3)
+#else
 cbuffer CullConstants : register(b0)
+#endif
 {
     uint objectCount;
     uint dispatchBase;

@@ -66,6 +66,7 @@
     <ClInclude Include="MeshletSubmission.h" />
     <ClInclude Include="MeshletPipeline.h" />
     <ClInclude Include="IndirectDrawLayout.h" />
+    <ClInclude Include="MeshDispatchLayout.h" />
     <ClInclude Include="MeshPipeline.h" />
     <ClInclude Include="CpuRenderer.h" />
     <ClInclude Include="GpuDrivenDiagnostics.h" />
@@ -109,18 +110,6 @@
     <None Include="Shaders\Lighting.hlsli" />
   </ItemGroup>
   <ItemGroup>
-    <FxCompile Include="Shaders\BuildMeshDispatchArgsCS.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Shaders\BuildComputeArgsCS.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Shaders\CullMeshletsCS.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
-    <FxCompile Include="Shaders\ExpandMeshletsCS.hlsl">
-      <ShaderType>Compute</ShaderType>
-    </FxCompile>
     <FxCompile Include="Shaders\CullMeshletInstancesCS.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
@@ -133,6 +122,90 @@
       <ShaderModel>6.5</ShaderModel>
     </FxCompile>
     <FxCompile Include="Shaders\GpuDefaultNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullMeshletInstancesCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\MeshletAS.hlsl">
+      <ShaderType>Amplification</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyMeshletAS.hlsl">
+      <ShaderType>Amplification</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullDepthOnlyMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullCutoutDepthMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullDefaultNoTangentNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullDefaultNoTangentMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullDefaultNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullDefaultMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyDepthOnlyMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCutoutDepthMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyDefaultNoTangentNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyDefaultNoTangentMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyDefaultNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyDefaultMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullDepthOnlyMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullCutoutDepthMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullDefaultNoTangentNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullDefaultNoTangentMS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullDefaultNoUV1MS.hlsl">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullDefaultMS.hlsl">
       <ShaderType>Mesh</ShaderType>
       <ShaderModel>6.5</ShaderModel>
     </FxCompile>

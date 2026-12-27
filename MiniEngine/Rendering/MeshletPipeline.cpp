@@ -25,9 +25,33 @@
 #include "CompiledShaders/GpuDefaultNoUV1PS.h"
 #include "CompiledShaders/GpuDefaultPS.h"
 
+#include "CompiledShaders/MeshletAS.h"
+#include "CompiledShaders/VerifyMeshletAS.h"
+#include "CompiledShaders/CullDepthOnlyMS.h"
+#include "CompiledShaders/CullCutoutDepthMS.h"
+#include "CompiledShaders/CullDefaultNoTangentNoUV1MS.h"
+#include "CompiledShaders/CullDefaultNoTangentMS.h"
+#include "CompiledShaders/CullDefaultNoUV1MS.h"
+#include "CompiledShaders/CullDefaultMS.h"
+#include "CompiledShaders/VerifyDepthOnlyMS.h"
+#include "CompiledShaders/VerifyCutoutDepthMS.h"
+#include "CompiledShaders/VerifyDefaultNoTangentNoUV1MS.h"
+#include "CompiledShaders/VerifyDefaultNoTangentMS.h"
+#include "CompiledShaders/VerifyDefaultNoUV1MS.h"
+#include "CompiledShaders/VerifyDefaultMS.h"
+#include "CompiledShaders/VerifyCullDepthOnlyMS.h"
+#include "CompiledShaders/VerifyCullCutoutDepthMS.h"
+#include "CompiledShaders/VerifyCullDefaultNoTangentNoUV1MS.h"
+#include "CompiledShaders/VerifyCullDefaultNoTangentMS.h"
+#include "CompiledShaders/VerifyCullDefaultNoUV1MS.h"
+#include "CompiledShaders/VerifyCullDefaultMS.h"
+
 namespace
 {
-    const D3D12_SHADER_BYTECODE MS[2][6] = {
+    const D3D12_SHADER_BYTECODE AS[4] = {
+        {}, {g_pMeshletAS, sizeof(g_pMeshletAS)}, {}, {g_pVerifyMeshletAS, sizeof(g_pVerifyMeshletAS)}
+    };
+    const D3D12_SHADER_BYTECODE MS[5][6] = {
         {
             {g_pDepthOnlyMS, sizeof(g_pDepthOnlyMS)},
             {g_pCutoutDepthMS, sizeof(g_pCutoutDepthMS)},
@@ -43,6 +67,30 @@ namespace
             {g_pGpuDefaultNoTangentMS, sizeof(g_pGpuDefaultNoTangentMS)},
             {g_pGpuDefaultNoUV1MS, sizeof(g_pGpuDefaultNoUV1MS)},
             {g_pGpuDefaultMS, sizeof(g_pGpuDefaultMS)}
+        },
+        {
+            {g_pCullDepthOnlyMS, sizeof(g_pCullDepthOnlyMS)},
+            {g_pCullCutoutDepthMS, sizeof(g_pCullCutoutDepthMS)},
+            {g_pCullDefaultNoTangentNoUV1MS, sizeof(g_pCullDefaultNoTangentNoUV1MS)},
+            {g_pCullDefaultNoTangentMS, sizeof(g_pCullDefaultNoTangentMS)},
+            {g_pCullDefaultNoUV1MS, sizeof(g_pCullDefaultNoUV1MS)},
+            {g_pCullDefaultMS, sizeof(g_pCullDefaultMS)}
+        },
+        {
+            {g_pVerifyDepthOnlyMS, sizeof(g_pVerifyDepthOnlyMS)},
+            {g_pVerifyCutoutDepthMS, sizeof(g_pVerifyCutoutDepthMS)},
+            {g_pVerifyDefaultNoTangentNoUV1MS, sizeof(g_pVerifyDefaultNoTangentNoUV1MS)},
+            {g_pVerifyDefaultNoTangentMS, sizeof(g_pVerifyDefaultNoTangentMS)},
+            {g_pVerifyDefaultNoUV1MS, sizeof(g_pVerifyDefaultNoUV1MS)},
+            {g_pVerifyDefaultMS, sizeof(g_pVerifyDefaultMS)}
+        },
+        {
+            {g_pVerifyCullDepthOnlyMS, sizeof(g_pVerifyCullDepthOnlyMS)},
+            {g_pVerifyCullCutoutDepthMS, sizeof(g_pVerifyCullCutoutDepthMS)},
+            {g_pVerifyCullDefaultNoTangentNoUV1MS, sizeof(g_pVerifyCullDefaultNoTangentNoUV1MS)},
+            {g_pVerifyCullDefaultNoTangentMS, sizeof(g_pVerifyCullDefaultNoTangentMS)},
+            {g_pVerifyCullDefaultNoUV1MS, sizeof(g_pVerifyCullDefaultNoUV1MS)},
+            {g_pVerifyCullDefaultMS, sizeof(g_pVerifyCullDefaultMS)}
         }
     };
     const D3D12_SHADER_BYTECODE PS[2][6] = {
@@ -72,9 +120,9 @@ void MeshletPipeline::Initialize(bool indirect)
     m_Root = std::make_unique<RootSignature>(count, 3);
     auto& root = *m_Root;
     Renderer::InitModelSamplers(root);
-    constexpr auto ms = D3D12_SHADER_VISIBILITY_MESH;
+    const auto ms = indirect ? D3D12_SHADER_VISIBILITY_ALL : D3D12_SHADER_VISIBILITY_MESH;
     constexpr auto ps = D3D12_SHADER_VISIBILITY_PIXEL;
-    root[Constants].InitAsConstants(0, indirect ? 1 : 4, ms, 3);
+    root[Constants].InitAsConstants(0, indirect ? 5 : 4, ms, 3);
     root[Globals].InitAsConstantBuffer(1);
     root[Transforms].InitAsBufferSRV(1, ms, 2);
     root[Materials].InitAsBufferSRV(3, indirect ? D3D12_SHADER_VISIBILITY_ALL : ps, 2);
@@ -86,10 +134,10 @@ void MeshletPipeline::Initialize(bool indirect)
     uint32_t mask = (1u << Textures) | (1u << Samplers) | (1u << Common);
     if (indirect)
     {
-        root[Objects].InitAsBufferSRV(0, ms, 2);
-        root[Groups].InitAsBufferSRV(3, ms, 3);
-        root[Visible].InitAsBufferSRV(4, ms, 3);
-        root[Indices].InitAsBufferSRV(5, ms, 3);
+        root[Instances].InitAsBufferSRV(2, ms, 2);
+        root[Frustum].InitAsConstantBuffer(2, D3D12_SHADER_VISIBILITY_AMPLIFICATION, 3);
+        root[VerifyConstants].InitAsConstants(3, 2, ms, 3);
+        root[Records].InitAsBufferUAV(0, ms, 3);
         root[Models].InitAsDescriptorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, UINT_MAX, ms, 4);
         mask |= 1u << Models;
     }
@@ -108,22 +156,23 @@ uint32_t MeshletPipeline::Resolve(const MeshPipelineKey& key, std::wstring& erro
         return found->second;
     const uint32_t variant = key.shader == ShaderFamily::DepthOnly ? 0 :
         key.shader == ShaderFamily::CutoutDepth ? 1 : 2 + ColorShaderIndex(key.vertexFlags);
-    MeshPSO pso(m_Indirect ? L"Meshlet indirect" : L"Meshlet direct");
-    pso.SetRootSignature(*m_Root);
-    ConfigureMeshState(pso, key);
-    pso.SetPixelShader(PS[m_Indirect][variant]);
-    const HRESULT hr = pso.FinalizeMesh(MS[m_Indirect][variant]);
-    if (FAILED(hr))
+    const uint32_t id = uint32_t(m_Pipelines[0].size());
+    const uint32_t count = m_Indirect ? 4 : 1;
+    for (uint32_t i = 0; i < count; ++i)
     {
-        error = L"ID3D12Device2::CreatePipelineState failed for Meshlet variant " + std::to_wstring(variant) +
-            L", HRESULT " + std::to_wstring(hr);
-        return kInvalidPipeline;
+        MeshPSO pso(m_Indirect ? L"Meshlet indirect" : L"Meshlet direct");
+        pso.SetRootSignature(*m_Root);
+        ConfigureMeshState(pso, key);
+        pso.SetPixelShader(PS[m_Indirect][variant]);
+        const HRESULT hr = pso.FinalizeMesh(MS[m_Indirect ? i + 1 : 0][variant], AS[i]);
+        if (FAILED(hr))
+        {
+            error = L"Could not create Meshlet pipeline " + std::to_wstring(i) +
+                L", variant " + std::to_wstring(variant) + L", HRESULT " + std::to_wstring(hr);
+            return kInvalidPipeline;
+        }
+        m_Pipelines[i].push_back(pso);
     }
-    uint32_t id = 0;
-    while (id < m_Pipelines.size() && m_Pipelines[id].GetPipelineStateObject() != pso.GetPipelineStateObject())
-        ++id;
-    if (id == m_Pipelines.size())
-        m_Pipelines.push_back(pso);
     m_Ids.emplace(key, id);
     return id;
 }
@@ -150,5 +199,6 @@ void MeshletPipeline::Shutdown()
 {
     m_Root.reset();
     m_Ids.clear();
-    m_Pipelines.clear();
+    for (auto& pipelines : m_Pipelines)
+        pipelines.clear();
 }

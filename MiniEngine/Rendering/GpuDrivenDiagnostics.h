@@ -27,12 +27,13 @@ public:
     GpuDrivenFrameVerifier(const GpuDrivenFrameVerifier&) = delete;
     GpuDrivenFrameVerifier& operator=(const GpuDrivenFrameVerifier&) = delete;
 
+    static void LogCapacityFailure();
     static void LogSkippedCpuMode(DrawingMode requestedMode, const std::wstring& fallbackReason);
 
     void RecordCopies(
         GraphicsContext& gfxContext,
         const GpuDrivenRenderer::DiagnosticResources& resources,
-        bool includeShadowAndColor);
+        bool includeShadowAndColor, DrawingMode mode);
 
     bool WaitAndVerify(
         uint64_t fenceValue,
@@ -47,7 +48,7 @@ private:
     {
         ReadbackBuffer visibleIDs;
         ReadbackBuffer instanceCounts;
-        ReadbackBuffer candidates, candidateCount, visible, visibleCount;
+        ReadbackBuffer instances;
         bool active = false;
     };
 
@@ -56,7 +57,7 @@ private:
         ReadbackBuffer drawItems;
         ReadbackBuffer binRanges;
         ReadbackBuffer templates;
-        ReadbackBuffer indices, binCounts, segments;
+        ReadbackBuffer records;
         ReadbackBuffer args;
         ReadbackBuffer commandCounts;
         uint32_t templateCount = 0;
@@ -64,10 +65,9 @@ private:
         bool active = false;
     };
 
-    void RecordMeshlets(GraphicsContext& context);
+    void RecordMeshlets(GraphicsContext& context, bool all);
     std::wstring VerifyMeshlets(const Scene& scene, const RenderScene& data, const GpuObject* objects,
-        const std::vector<Math::AffineTransform>& worlds, const Math::BaseCamera& camera, uint32_t view,
-        DrawingMode mode);
+        const std::vector<Math::AffineTransform>& worlds, const Math::BaseCamera& camera, uint32_t view, DrawingMode mode, const InstanceGroup* ranges, const uint32_t* ids, const uint32_t* counts);
 
     MeshletSubmission* m_Mesh = nullptr;
     ReadbackBuffer m_GroupInfo, m_Descriptors, m_Bounds;

@@ -10,12 +10,13 @@ struct GpuMeshletGeometry
 
 struct GroupInfo
 {
-    uint geometryIndex, depthBin, opaqueBin, shadowBin;
+    uint geometryIndex, meshletCount, instancesPerSegment;
+    uint depthFirst, opaqueFirst, shadowFirst;
 };
 
-struct MeshletCandidate
+struct MeshletPayload
 {
-    uint instanceID, meshletID;
+    uint2 pairs[32];
 };
 
 #endif
