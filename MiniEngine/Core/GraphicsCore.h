@@ -43,6 +43,7 @@ namespace Graphics
     extern D3D_FEATURE_LEVEL g_D3DFeatureLevel;
     extern bool g_bTypedUAVLoadSupport_R11G11B10_FLOAT;
     extern bool g_bTypedUAVLoadSupport_R16G16B16A16_FLOAT;
+    extern const wchar_t* g_MeshShaderUnavailableReason;
 
     extern DescriptorAllocator g_DescriptorAllocator[];
     inline D3D12_CPU_DESCRIPTOR_HANDLE AllocateDescriptor( D3D12_DESCRIPTOR_HEAP_TYPE Type, UINT Count = 1 )

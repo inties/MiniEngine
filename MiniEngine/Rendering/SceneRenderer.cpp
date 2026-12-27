@@ -9,6 +9,7 @@
 #include "../Core/Display.h"
 #include "../Core/EngineTuning.h"
 #include "../Core/FXAA.h"
+#include "../Core/GraphicsCore.h"
 #include "../Core/Math/Common.h"
 #include "../Core/MotionBlur.h"
 #include "../Core/ParticleEffectManager.h"
@@ -149,11 +150,12 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
         if (it == uploads.end() || !it->second.meshlet)
             meshlet.directReason = L"Scene lacks complete Meshlet geometry.";
     }
-    indexed.directReady = indexed.directReason.empty();
-    meshlet.directReady = !m_Data.items.empty() && GraphicsContext::SupportsMeshShaders(meshlet.directReason) &&
-        meshlet.directReason.empty();
     if (m_Data.items.empty())
         meshlet.directReason = L"Empty scene.";
+    else if (g_MeshShaderUnavailableReason)
+        meshlet.directReason = g_MeshShaderUnavailableReason;
+    indexed.directReady = indexed.directReason.empty();
+    meshlet.directReady = meshlet.directReason.empty();
     if (!indexed.directReady && !meshlet.directReady)
     {
         errorOut = indexed.directReason + L" " + meshlet.directReason;

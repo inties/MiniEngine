@@ -67,8 +67,7 @@ static_assert(sizeof(MeshletDesc) == 16 && sizeof(MeshletBounds) == 16);
 struct MeshletUpload
 {
     std::vector<MeshletDescriptor> descriptors;
-    uint32_t bytes = 0;
-    std::unique_ptr<UploadBuffer> buffer;
+    std::vector<byte> bytes;
 };
 
 namespace ModelConversion
@@ -146,8 +145,7 @@ using GeometryUploads = std::unordered_map<const Model*, GeometryUpload>;
 class ModelLoader
 {
 public:
-    explicit ModelLoader(bool forceRebuild = false, bool uploadMeshlets = true)
-        : m_ForceRebuild(forceRebuild), m_UploadMeshlets(uploadMeshlets) {}
+    explicit ModelLoader(bool forceRebuild = false) : m_ForceRebuild(forceRebuild) {}
 
     std::shared_ptr<const Model> Load(const std::wstring& filePath, std::wstring* errorOut = nullptr);
 
@@ -160,6 +158,5 @@ private:
 
     GeometryUploads m_Pending;
     bool m_ForceRebuild = false;
-    bool m_UploadMeshlets;
     std::unordered_map<std::wstring, std::shared_ptr<const Model>> m_Cache;
 };

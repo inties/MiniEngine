@@ -149,11 +149,10 @@ namespace
         }
     };
 
-    template<class Upload, class Descriptor>
-    bool PrepareUpload(std::unique_ptr<Upload>& output, Cache& cache, std::vector<Descriptor>& descriptors)
+    bool PrepareIndexedUpload(std::unique_ptr<IndexedUpload>& output, Cache& cache)
     {
-        output = std::make_unique<Upload>();
-        output->descriptors = std::move(descriptors);
+        output = std::make_unique<IndexedUpload>();
+        output->descriptors = std::move(cache.indexed);
         output->bytes = uint32_t(cache.bytes.size());
         output->buffer = std::make_unique<UploadBuffer>();
         output->buffer->Create(L"Model Data Upload", output->bytes);
@@ -268,9 +267,14 @@ std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std
     if (!model->geometries.empty())
     {
         GeometryUpload upload;
-        if ((indexed.data && !PrepareUpload(upload.indexed, *indexed.data, indexed.data->indexed)) ||
-            (m_UploadMeshlets && meshlet.data && !PrepareUpload(upload.meshlet, *meshlet.data, meshlet.data->meshlets)))
+        if (indexed.data && !PrepareIndexedUpload(upload.indexed, *indexed.data))
             return fail(L"Could not create geometry upload for " + filePath);
+        if (meshlet.data)
+        {
+            upload.meshlet = std::make_unique<MeshletUpload>();
+            upload.meshlet->descriptors = std::move(meshlet.data->meshlets);
+            upload.meshlet->bytes = std::move(meshlet.data->bytes);
+        }
         m_Pending.emplace(model.get(), std::move(upload));
     }
     m_Cache.emplace(cacheKey, model);

@@ -259,7 +259,6 @@ public:
     void DrawIndexed(UINT IndexCount, UINT StartIndexLocation = 0, INT BaseVertexLocation = 0);
     void DrawInstanced(UINT VertexCountPerInstance, UINT InstanceCount,
         UINT StartVertexLocation = 0, UINT StartInstanceLocation = 0);
-    static bool SupportsMeshShaders(std::wstring& reason);
     void DispatchMesh(UINT x, UINT y, UINT z);
 
     void DrawIndexedInstanced(UINT IndexCountPerInstance, UINT InstanceCount, UINT StartIndexLocation,

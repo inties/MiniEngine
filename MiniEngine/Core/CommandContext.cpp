@@ -202,31 +202,6 @@ void CommandContext::Initialize(void)
         m_CommandList->QueryInterface(IID_PPV_ARGS(&m_MeshList));
 }
 
-bool GraphicsContext::SupportsMeshShaders(std::wstring& reason)
-{
-    D3D12_FEATURE_DATA_D3D12_OPTIONS7 options = {};
-    D3D12_FEATURE_DATA_SHADER_MODEL shader = {D3D_SHADER_MODEL_6_5};
-    Microsoft::WRL::ComPtr<ID3D12Device2> device;
-    if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options, sizeof(options))) ||
-        options.MeshShaderTier < D3D12_MESH_SHADER_TIER_1)
-        reason = L"Mesh Shader Tier 1 is required.";
-    else if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader, sizeof(shader))) ||
-        shader.HighestShaderModel < D3D_SHADER_MODEL_6_5)
-        reason = L"Mesh Shader requires Shader Model 6.5.";
-    else if (FAILED(g_Device->QueryInterface(IID_PPV_ARGS(&device))))
-        reason = L"ID3D12Device2 is unavailable.";
-    else
-    {
-        auto& context = Begin();
-        const bool ready = context.m_MeshList != nullptr;
-        context.Finish();
-        if (ready)
-            return true;
-        reason = L"ID3D12GraphicsCommandList6 is unavailable.";
-    }
-    return false;
-}
-
 void CommandContext::Reset( void )
 {
     // We only call Reset() on previously freed contexts.  The command list persists, but we must

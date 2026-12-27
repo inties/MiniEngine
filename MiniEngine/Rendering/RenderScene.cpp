@@ -4,6 +4,7 @@
 #include "../Core/CommandContext.h"
 #include "../Core/GraphicsCore.h"
 #include "../Core/Math/Frustum.h"
+#include "../Core/UploadBuffer.h"
 #include "../Scene/Scene.h"
 
 #include <cstring>
@@ -64,7 +65,7 @@ bool MeshletGeometryResources::Initialize(const std::vector<const Model*>& model
         }
         const auto& upload = *it->second.meshlet;
         total += model->geometries.size();
-        if (!upload.buffer || !upload.buffer->GetResource() || upload.buffer->GetBufferSize() != upload.bytes ||
+        if (upload.bytes.empty() || upload.bytes.size() > UINT32_MAX ||
             upload.descriptors.size() != model->geometries.size() || total > UINT32_MAX / sizeof(GpuMeshletGeometry))
         {
             error = L"Mismatched or oversized Meshlet geometry upload.";
@@ -82,8 +83,19 @@ bool MeshletGeometryResources::Initialize(const std::vector<const Model*>& model
         if (model->geometries.empty())
             continue;
         auto upload = std::move(uploads.at(model).meshlet);
+        const uint32_t size = uint32_t(upload->bytes.size());
+        UploadBuffer staging;
+        staging.Create(L"Meshlet geometry upload", size);
+        void* dest = staging.GetResource() ? staging.Map() : nullptr;
+        if (!dest)
+        {
+            error = L"Could not create Meshlet geometry upload.";
+            return false;
+        }
+        std::memcpy(dest, upload->bytes.data(), size);
+        staging.Unmap();
         auto buffer = std::make_unique<ByteAddressBuffer>();
-        buffer->Create(L"Meshlet geometry", upload->bytes, 1, *upload->buffer);
+        buffer->Create(L"Meshlet geometry", size, 1, staging);
         const auto index = uint32_t(buffers.size());
         if (firstSRV != UINT32_MAX)
             Graphics::g_Device->CopyDescriptorsSimple(1, Renderer::TextureHandle(firstSRV + index),

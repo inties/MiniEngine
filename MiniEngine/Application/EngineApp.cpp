@@ -1,6 +1,5 @@
 #include "EngineApp.h"
 
-#include "CommandContext.h"
 #include "GameInput.h"
 #include "ModelLoader.h"
 #include "Renderer.h"
@@ -127,8 +126,7 @@ void EngineApp::Startup()
 
     Renderer::Initialize();
 
-    std::wstring meshShaderReason;
-    ModelLoader modelLoader(forceRebuild, GraphicsContext::SupportsMeshShaders(meshShaderReason));
+    ModelLoader modelLoader(forceRebuild);
     std::wstring loadError;
     if (!SceneLoader::Load(scenePath, modelLoader, m_Scene, loadError))
     {
