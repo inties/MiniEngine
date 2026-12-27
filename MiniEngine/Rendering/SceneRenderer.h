@@ -39,6 +39,7 @@ private:
     ShadowCamera m_SunShadowCamera;
     RenderScene m_Data;
     IndexedGeometryResources m_Indexed;
+    MeshletGeometryResources m_Meshlets;
     CpuRenderer m_CpuRenderer;
     std::vector<uint32_t> m_DirectOnly;
     bool m_GpuReady = false;

@@ -34,6 +34,7 @@ namespace Renderer
 
     bool PreflightMaterialTables(const std::vector<const Model*>& models, std::wstring& error);
     MaterialTables AllocateMaterialTables(const MaterialTextureData& material, const std::vector<TextureRef>& textures);
+    bool AllocateGeometryTable(uint32_t count, uint32_t& first);
     void ReleaseMaterialTables();
     void InitModelSamplers(RootSignature& root);
     void BindSceneHeaps(GraphicsContext& context);

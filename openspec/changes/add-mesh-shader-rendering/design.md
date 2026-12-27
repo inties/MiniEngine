@@ -158,7 +158,7 @@ SceneRenderer::Render → 解析组合 → UploadTransforms 一次 → 沿用点
 
 **共享边界。** 两个后端复用 `GroupKey = (geometryIndex, passPSO[Depth,Opaque,Shadow])` 的分组算法，各自用本后端 PSO 建表。每个后端均有独立的组、对象和视图输出。`GpuObject` 保持 32 字节，`InstanceGroup` 保持 8 字节，不修改 Indexed 的 reserved 字段。只有 Meshlet 增加 `GroupInfo { uint geometryIndex, depthBin, opaqueBin, shadowBin }`，无效阶段填 UINT32_MAX。每阶段对实际 PSO 去重得到该阶段的 bin，即共享一套管线状态的一批工作。通过 `Objects[candidate.instanceID].groupID` 查 GroupInfo。此映射替代在每个候选中重复存储几何和材质编号。两种间接路径都检查现有绑定 Tier 2、WaveOps 和各自最低着色器版本，不能把 Indexed 的初始化结果当作 Meshlet 的能力标志。
 
-**容量。** 设第 g 组有 N[g] 个实例，每实例 M[g] 个 Meshlet。加载时用 64 位计算 `C = Σ N[g] × M[g]`。每视图最多 C 对候选和 C 对可见项，各 8 字节。每阶段每批容量为属于该批的组的上述乘积之和，按批次前缀和得到 `first`。每阶段分配最多 C 个 uint 可见索引和每批一个 uint 计数。每批按 65535 项切成固定段，段数为 `ceil(capacity/65535)`。无需对每种 PSO 分别分配 C，也无需分配每个 Meshlet 一条间接命令。创建前检查总字节、各数组乘积、32 位寻址、描述符及实际分配返回。间接专属资源不足时丢弃该路径整个未完成的资源集合并回到同后端 CPU。零容量不建缓冲。
+**容量。** 设第 g 组有 N[g] 个实例，每实例 M[g] 个 Meshlet。加载时用 64 位计算 `C = Σ N[g] × M[g]`。每视图最多 C 对候选和 C 对可见项，各 8 字节。每阶段每批容量为属于该批的组的上述乘积之和，按批次前缀和得到 `first`。每阶段分配最多 C 个 uint 可见索引和每批一个 uint 计数。每批按 65535 项切成固定段，段数为 `ceil(capacity/65535)`。无需对每种 PSO 分别分配 C，也无需分配每个 Meshlet 一条间接命令。创建前检查总字节、各数组乘积、32 位寻址和描述符。按实施时用户确认，保留现有 GpuBuffer 和 UploadBuffer 的创建失败行为，不新增底层分配失败回退。预检发现间接专属资源容量不足时丢弃该路径整个未完成的资源集合并回到同后端 CPU。零容量不建缓冲。
 
 **每视图执行顺序。** 全部在当前图形队列完成。每个新增 CS 的普通 SRV、UAV 按该行输入输出出现顺序分别从 t0、u0 连续编号，模型数组沿用 space4，常量 b0。展开和细剔除的 UAV 固定为 u0 数据、u1 计数，分批为 u0 索引、u1 计数，参数生成为 u0 参数、u1 命令计数。只读几何始终处于可读状态，阶段间先完成写入再读取。
 

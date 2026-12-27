@@ -27,7 +27,9 @@
 
 namespace glTF { class Asset; struct Mesh; }
 
-constexpr uint32_t kMiniFileVersion = 14;
+constexpr uint32_t kMiniFileVersion = 15;
+
+enum class GeometryKind : uint32_t { Indexed = 1, Meshlet = 2 };
 
 struct IndexedDraw
 {
@@ -48,31 +50,25 @@ struct IndexedUpload
     std::unique_ptr<UploadBuffer> buffer;
 };
 
-// v14 variable-length disk record.
-struct Mesh
+struct MeshletDescriptor
 {
-    float bounds[4];
-    uint32_t vbOffset, vbSize;
-    uint32_t vbDepthOffset, vbDepthSize;
-    uint32_t ibOffset, ibSize;
-    uint8_t vbStride, ibFormat, depthStride, vertexFlags;
-    uint16_t transformIndex, materialIndex;
-    uint16_t numJoints, startJoint;
-    uint16_t numDraws;
-
-    using Draw = IndexedDraw;
-    Draw draw[1];
-
-    static constexpr size_t RecordSize(uint16_t drawCount);
+    uint32_t vertexOffset, vertexCount, vertexStride;
+    uint32_t meshletOffset, meshletCount, meshletVertexOffset, vertexIndexCount;
+    uint32_t meshletTriangleOffset, triangleCount, meshletBoundsOffset, attributeFlags;
 };
 
-constexpr size_t Mesh::RecordSize(uint16_t drawCount)
-{
-    return offsetof(Mesh, draw) + drawCount * sizeof(Draw);
-}
+struct MeshletDesc { uint32_t vertexFirst, vertexCount, triangleFirst, triangleCount; };
+struct MeshletBounds { Math::XMFLOAT3 center; float radius; };
 
-static_assert(offsetof(Mesh, draw) == 56);
-static_assert(sizeof(Mesh::Draw) == 12);
+static_assert(sizeof(IndexedDraw) == 12 && sizeof(MeshletDescriptor) == 44);
+static_assert(sizeof(MeshletDesc) == 16 && sizeof(MeshletBounds) == 16);
+
+struct MeshletUpload
+{
+    std::vector<MeshletDescriptor> descriptors;
+    uint32_t bytes = 0;
+    std::unique_ptr<UploadBuffer> buffer;
+};
 
 namespace ModelConversion
 {
@@ -83,7 +79,14 @@ namespace ModelConversion
     {
         BoundingSphere m_BoundingSphere;
         AxisAlignedBox m_BoundingBox;
-        std::vector<byte> m_GeometryData;
+        bool buildIndexed = true, buildMeshlets = true;
+        std::vector<GeometryMetadata> geometries;
+        std::vector<MeshInstance> meshes;
+        std::vector<IndexedDescriptor> indexed;
+        std::vector<MeshletDescriptor> meshlets;
+        std::vector<byte> indexedBytes, meshletBytes;
+        std::vector<byte> sourceRanges;
+        uint8_t sourceKey[32] = {};
         std::vector<byte> m_AnimationKeyFrameData;
         std::vector<AnimationCurve> m_AnimationCurves;
         std::vector<AnimationSet> m_Animations;
@@ -91,7 +94,6 @@ namespace ModelConversion
         std::vector<Matrix4> m_JointIBMs;
         std::vector<MaterialTextureData> m_MaterialTextures;
         std::vector<MaterialConstantData> m_MaterialConstants;
-        std::vector<Mesh*> m_Meshes;
         std::vector<GraphNode> m_SceneGraph;
         std::vector<std::string> m_TextureNames;
         std::vector<uint8_t> m_TextureOptions;
@@ -118,8 +120,7 @@ namespace ModelConversion
     };
 
     bool CompileMesh(
-        std::vector<Mesh*>& meshList,
-        std::vector<byte>& bufferMemory,
+        ModelData& model,
         glTF::Mesh& srcMesh,
         uint32_t matrixIdx,
         int32_t skinIndex,
@@ -129,12 +130,15 @@ namespace ModelConversion
     );
 
     bool BuildModel( ModelData& model, const glTF::Asset& asset, int sceneIdx = -1 );
-    bool SaveModel( const std::wstring& filePath, const ModelData& model );
+    bool ConvertModel(const std::wstring& filePath, ModelData& model, std::wstring& error);
+    bool SaveModel(const std::wstring& filePath, const ModelData& model, GeometryKind kind);
+    bool FinalizeSourceKey(ModelData& model);
 }
 
 struct GeometryUpload
 {
     std::unique_ptr<IndexedUpload> indexed;
+    std::unique_ptr<MeshletUpload> meshlet;
 };
 using GeometryUploads = std::unordered_map<const Model*, GeometryUpload>;
 

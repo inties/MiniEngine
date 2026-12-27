@@ -26,6 +26,26 @@ struct IndexedGeometryResources
     bool Initialize(const std::vector<const Model*>& models, GeometryUploads& uploads, std::wstring& error);
 };
 
+struct GpuMeshletGeometry
+{
+    uint32_t bufferIndex;
+    MeshletDescriptor data;
+};
+
+static_assert(sizeof(GpuMeshletGeometry) == 48 && offsetof(GpuMeshletGeometry, data) == 4);
+static_assert(offsetof(MeshletDescriptor, meshletOffset) == 12 && offsetof(MeshletDescriptor, meshletBoundsOffset) == 36);
+
+struct MeshletGeometryResources
+{
+    std::vector<std::unique_ptr<ByteAddressBuffer>> buffers;
+    std::vector<GpuMeshletGeometry> geometries;
+    ByteAddressBuffer table;
+    uint32_t firstSRV = UINT32_MAX;
+
+    bool Initialize(const std::vector<const Model*>& models, GeometryUploads& uploads, std::wstring& error);
+    void Shutdown();
+};
+
 struct RenderMaterial
 {
     AlphaMode alpha;

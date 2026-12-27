@@ -2,6 +2,7 @@
 
 #include "Renderer.h"
 #include "../Core/CommandContext.h"
+#include "../Core/GraphicsCore.h"
 #include "../Core/Math/Frustum.h"
 #include "../Scene/Scene.h"
 
@@ -44,6 +45,63 @@ bool IndexedGeometryResources::Initialize(const std::vector<const Model*>& model
         buffers.push_back(std::move(buffer));
     }
     return true;
+}
+
+bool MeshletGeometryResources::Initialize(const std::vector<const Model*>& models, GeometryUploads& uploads,
+    std::wstring& error)
+{
+    uint32_t count = 0;
+    uint64_t total = 0;
+    for (const Model* model : models)
+    {
+        if (model->geometries.empty())
+            continue;
+        const auto it = uploads.find(model);
+        if (it == uploads.end() || !it->second.meshlet)
+        {
+            error = L"Missing Meshlet geometry upload.";
+            return false;
+        }
+        const auto& upload = *it->second.meshlet;
+        total += model->geometries.size();
+        if (!upload.buffer || !upload.buffer->GetResource() || upload.buffer->GetBufferSize() != upload.bytes ||
+            upload.descriptors.size() != model->geometries.size() || total > UINT32_MAX / sizeof(GpuMeshletGeometry))
+        {
+            error = L"Mismatched or oversized Meshlet geometry upload.";
+            return false;
+        }
+        ++count;
+    }
+    if (!count)
+        return true;
+
+    Renderer::AllocateGeometryTable(count, firstSRV);
+    geometries.reserve(total);
+    for (const Model* model : models)
+    {
+        if (model->geometries.empty())
+            continue;
+        auto upload = std::move(uploads.at(model).meshlet);
+        auto buffer = std::make_unique<ByteAddressBuffer>();
+        buffer->Create(L"Meshlet geometry", upload->bytes, 1, *upload->buffer);
+        const auto index = uint32_t(buffers.size());
+        if (firstSRV != UINT32_MAX)
+            Graphics::g_Device->CopyDescriptorsSimple(1, Renderer::TextureHandle(firstSRV + index),
+                buffer->GetSRV(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        for (const auto& d : upload->descriptors)
+            geometries.push_back({index, d});
+        buffers.push_back(std::move(buffer));
+    }
+    table.Create(L"Meshlet geometry table", uint32_t(geometries.size()), sizeof(GpuMeshletGeometry), geometries.data());
+    return true;
+}
+
+void MeshletGeometryResources::Shutdown()
+{
+    table.Destroy();
+    geometries.clear();
+    buffers.clear();
+    firstSRV = UINT32_MAX;
 }
 
 bool RenderScene::Initialize(const Scene& scene, std::wstring& error)
@@ -156,7 +214,7 @@ void RenderScene::Shutdown()
 {
     items.clear();
     geometries.clear();
-    if (!materials.empty())
+    if (!models.empty())
         Renderer::ReleaseMaterialTables();
     materials.clear();
     models.clear();

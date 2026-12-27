@@ -21,6 +21,7 @@
 #include "IndexOptimizePostTransform.h"
 #include "../Core/VectorMath.h"
 #include "DirectXMesh.h"
+#include <numeric>
 
 using namespace DirectX;
 using namespace glTF;
@@ -155,98 +156,34 @@ void ModelConversion::ComputeMeshObjectBounds(
     boundingBox = bboxOS;
 }
 
-void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& inPrim,
+bool ModelConversion::ExtractPrimitive(Primitive& outPrim, const glTF::Primitive& inPrim,
     const Math::Matrix4& localToObject, bool skinned)
 {
-    ASSERT(inPrim.attributes[0] != nullptr, "Must have POSITION");
-    uint32_t vertexCount = inPrim.attributes[0]->count;
+    const uint32_t vertexCount = inPrim.attributes[0]->count;
+    const uint32_t indexCount = inPrim.indices ? inPrim.indices->count : vertexCount;
+    if (inPrim.mode != 4 || !vertexCount || !indexCount || indexCount % 3 != 0)
+        return false;
 
-    void* indices = nullptr;
-    uint32_t indexCount;
-    bool b32BitIndices;
-    uint32_t maxIndex = inPrim.maxIndex;
-
-    if (inPrim.indices == nullptr)
+    outPrim.vertexCount = vertexCount;
+    outPrim.indices.resize(indexCount);
+    uint32_t* indices = outPrim.indices.data();
+    if (!inPrim.indices)
+        std::iota(indices, indices + indexCount, 0u);
+    else if (inPrim.indices->componentType == Accessor::kUnsignedInt)
+        OptimizeFaces(reinterpret_cast<const uint32_t*>(inPrim.indices->dataPtr), indexCount, indices, 64);
+    else if (inPrim.indices->componentType == Accessor::kUnsignedShort)
     {
-        ASSERT(inPrim.mode == 4, "Impossible primitive topology when lacking indices");
-
-        indexCount = vertexCount;
-        maxIndex = indexCount - 1;
-        if (indexCount > 0xFFFF)
-        {
-            b32BitIndices = true;
-            outPrim.IB = std::make_shared<std::vector<byte>>(4 * indexCount);
-            indices = outPrim.IB->data();
-            uint32_t* tmp = (uint32_t*)indices;
-            for (uint32_t i = 0; i < indexCount; ++i)
-                tmp[i] = i;
-        }
-        else
-        {
-            b32BitIndices = false;
-            outPrim.IB = std::make_shared<std::vector<byte>>(2 * indexCount);
-            indices = outPrim.IB->data();
-            uint16_t* tmp = (uint16_t*)indices;
-            for (uint16_t i = 0; i < indexCount; ++i)
-                tmp[i] = i;
-        }
+        std::vector<uint16_t> optimized(indexCount);
+        OptimizeFaces(reinterpret_cast<const uint16_t*>(inPrim.indices->dataPtr), indexCount, optimized.data(), 64);
+        std::copy(optimized.begin(), optimized.end(), indices);
     }
     else
-    {
-        switch (inPrim.mode)
-        {
-        default:
-        case 0: // POINT LIST
-        case 1: // LINE LIST
-        case 2: // LINE LOOP
-        case 3: // LINE STRIP
-            Utility::Printf("Found unsupported primitive topology\n");
-            return;
-        case 4: // TRIANGLE LIST
-            break;
-        case 5: // TODO: Convert TRIANGLE STRIP
-        case 6: // TODO: Convert TRIANGLE FAN
-            Utility::Printf("Found an index buffer that needs to be converted to a triangle list\n");
-            return;
-        }
+        return false;
 
-        indices = inPrim.indices->dataPtr;
-        indexCount = inPrim.indices->count;
-        if (maxIndex == 0)
-        {
-            if (inPrim.indices->componentType == Accessor::kUnsignedInt)
-            {
-                uint32_t* ib = (uint32_t*)inPrim.indices->dataPtr;
-                for (uint32_t k = 0; k < indexCount; ++k)
-                    maxIndex = std::max(ib[k], maxIndex);
-            }
-            else
-            {
-                uint16_t* ib = (uint16_t*)inPrim.indices->dataPtr;
-                for (uint32_t k = 0; k < indexCount; ++k)
-                    maxIndex = std::max<uint32_t>(ib[k], maxIndex);
-            }
-        }
-        b32BitIndices = maxIndex > 0xFFFF;
-        uint32_t indexSize = b32BitIndices ? 4 : 2;
-        outPrim.IB = std::make_shared<std::vector<byte>>(indexSize * indexCount);
-        if (b32BitIndices)
-        {
-            ASSERT(inPrim.indices->componentType == Accessor::kUnsignedInt);
-            OptimizeFaces((uint32_t*)inPrim.indices->dataPtr, inPrim.indices->count, (uint32_t*)outPrim.IB->data(), 64);
-        }
-        else if (inPrim.indices->componentType == Accessor::kUnsignedShort)
-        {
-            OptimizeFaces((uint16_t*)inPrim.indices->dataPtr, inPrim.indices->count, (uint16_t*)outPrim.IB->data(), 64);
-        }
-        else
-        {
-            OptimizeFaces((uint32_t*)inPrim.indices->dataPtr, inPrim.indices->count, (uint16_t*)outPrim.IB->data(), 64);
-        }
-        indices = outPrim.IB->data();
-    }
-
-    ASSERT(maxIndex > 0);
+    const uint32_t maxIndex = *std::max_element(indices, indices + indexCount);
+    if (maxIndex >= vertexCount)
+        return false;
+    outPrim.index32 = maxIndex > UINT16_MAX;
 
     const bool HasNormals = inPrim.attributes[glTF::Primitive::kNormal] != nullptr;
     const bool HasTangents = inPrim.attributes[glTF::Primitive::kTangent] != nullptr;
@@ -300,17 +237,17 @@ void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& in
 
     const glTF::Material& material = *inPrim.material;
 
-    std::unique_ptr<XMFLOAT3[]> position;
-    std::unique_ptr<XMFLOAT3[]> normal;
-    std::unique_ptr<XMFLOAT4[]> tangent;
-    std::unique_ptr<XMFLOAT2[]> texcoord0;
-    std::unique_ptr<XMFLOAT2[]> texcoord1;
-    std::unique_ptr<XMFLOAT4[]> joints;
-    std::unique_ptr<XMFLOAT4[]> weights;
+    auto& position = outPrim.position;
+    auto& normal = outPrim.normal;
+    auto& tangent = outPrim.tangent;
+    auto& texcoord0 = outPrim.texcoord0;
+    auto& texcoord1 = outPrim.texcoord1;
+    auto& joints = outPrim.joints;
+    auto& weights = outPrim.weights;
     position.reset(new XMFLOAT3[vertexCount]);
     normal.reset(new XMFLOAT3[vertexCount]);
 
-    ASSERT_SUCCEEDED(vbr.Read(position.get(), "POSITION", 0, vertexCount));
+    if (FAILED(vbr.Read(position.get(), "POSITION", 0, vertexCount))) return false;
     ComputePrimitiveBoundsFromPositions(
         position.get(), vertexCount, inPrim.minPos, inPrim.maxPos,
         localToObject, &outPrim.m_BoundsLS, &outPrim.m_BBoxLS,
@@ -318,179 +255,149 @@ void ModelConversion::OptimizeMesh(Primitive& outPrim, const glTF::Primitive& in
 
     if (HasNormals)
     {
-        ASSERT_SUCCEEDED(vbr.Read(normal.get(), "NORMAL", 0, vertexCount));
+        if (FAILED(vbr.Read(normal.get(), "NORMAL", 0, vertexCount))) return false;
     }
     else
     {
         const size_t faceCount = indexCount / 3;
 
-        if (b32BitIndices)
-            ComputeNormals((const uint32_t*)indices, faceCount, position.get(), vertexCount, CNORM_DEFAULT, normal.get());
-        else
-            ComputeNormals((const uint16_t*)indices, faceCount, position.get(), vertexCount, CNORM_DEFAULT, normal.get());
+        if (FAILED(ComputeNormals(indices, faceCount, position.get(), vertexCount, CNORM_DEFAULT, normal.get())))
+            return false;
     }
 
     if (HasUV0)
     {
         texcoord0.reset(new XMFLOAT2[vertexCount]);
-        ASSERT_SUCCEEDED(vbr.Read(texcoord0.get(), "TEXCOORD", 0, vertexCount));
+        if (FAILED(vbr.Read(texcoord0.get(), "TEXCOORD", 0, vertexCount))) return false;
     }
 
     if (HasUV1)
     {
         texcoord1.reset(new XMFLOAT2[vertexCount]);
-        ASSERT_SUCCEEDED(vbr.Read(texcoord1.get(), "TEXCOORD", 1, vertexCount));
+        if (FAILED(vbr.Read(texcoord1.get(), "TEXCOORD", 1, vertexCount))) return false;
     }
 
     if (HasTangents)
     {
         tangent.reset(new XMFLOAT4[vertexCount]);
-        ASSERT_SUCCEEDED(vbr.Read(tangent.get(), "TANGENT", 0, vertexCount));
+        if (FAILED(vbr.Read(tangent.get(), "TANGENT", 0, vertexCount))) return false;
     }
     else
     {
-        ASSERT(maxIndex < vertexCount);
-        ASSERT(indexCount % 3 == 0);
-
-        HRESULT hr = S_OK;
-
-        if (HasUV0 && material.normalUV == 0)
+        const auto& uv = material.normalUV ? texcoord1 : texcoord0;
+        if (uv)
         {
             tangent.reset(new XMFLOAT4[vertexCount]);
-            if (b32BitIndices)
-            {
-                hr = ComputeTangentFrame((uint32_t*)indices, indexCount / 3, position.get(), normal.get(), texcoord0.get(),
-                    vertexCount, tangent.get());
-            }
-            else
-            {
-                hr = ComputeTangentFrame((uint16_t*)indices, indexCount / 3, position.get(), normal.get(), texcoord0.get(),
-                    vertexCount, tangent.get());
-            }
+            if (FAILED(ComputeTangentFrame(indices, indexCount / 3, position.get(), normal.get(), uv.get(),
+                vertexCount, tangent.get())))
+                return false;
         }
-        else if (HasUV1 && material.normalUV == 1)
-        {
-            tangent.reset(new XMFLOAT4[vertexCount]);
-            if (b32BitIndices)
-            {
-                hr = ComputeTangentFrame((uint32_t*)indices, indexCount / 3, position.get(), normal.get(), texcoord1.get(),
-                    vertexCount, tangent.get());
-            }
-            else
-            {
-                hr = ComputeTangentFrame((uint16_t*)indices, indexCount / 3, position.get(), normal.get(), texcoord1.get(),
-                    vertexCount, tangent.get());
-            }
-        }
-
-        ASSERT_SUCCEEDED(hr, "Error generating a tangent frame");
     }
 
     if (HasSkin)
     {
         joints.reset(new XMFLOAT4[vertexCount]);
         weights.reset(new XMFLOAT4[vertexCount]);
-        ASSERT_SUCCEEDED(vbr.Read(joints.get(), "BLENDINDICES", 0, vertexCount));
-        ASSERT_SUCCEEDED(vbr.Read(weights.get(), "BLENDWEIGHT", 0, vertexCount));
+        if (FAILED(vbr.Read(joints.get(), "BLENDINDICES", 0, vertexCount))) return false;
+        if (FAILED(vbr.Read(weights.get(), "BLENDWEIGHT", 0, vertexCount))) return false;
     }
 
-    // Use VBWriter to generate a new, interleaved and compressed vertex buffer
+    outPrim.vertexFlags = kHasPosition | kHasNormal | (tangent ? kHasTangent : 0) |
+        (HasUV0 ? kHasUV0 : 0) | (HasUV1 ? kHasUV1 : 0) | (HasSkin ? kHasSkin : 0);
+    outPrim.vertexStride = 16 + (tangent ? 4 : 0) + (HasUV0 ? 4 : 0) + (HasUV1 ? 4 : 0) + (HasSkin ? 16 : 0);
+    outPrim.depthStride = 12 + (material.alphaTest ? 4 : 0) + (HasSkin ? 16 : 0);
+    outPrim.baseColorUV = material.baseColorUV;
+    outPrim.cutout = material.alphaTest;
+    outPrim.materialIdx = material.index;
+    return true;
+}
+
+bool ModelConversion::WriteVertices(const Primitive& prim, uint8_t* vertices)
+{
+    const uint32_t vertexCount = prim.vertexCount;
+    const bool HasSkin = (prim.vertexFlags & kHasSkin) != 0;
     std::vector<D3D12_INPUT_ELEMENT_DESC> OutputElements;
 
-    outPrim.vertexFlags = kHasPosition | kHasNormal;
     OutputElements.push_back({"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
     OutputElements.push_back({"NORMAL", 0, DXGI_FORMAT_R10G10B10A2_UNORM, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-    if (tangent.get())
+    if (prim.tangent.get())
     {
         OutputElements.push_back({"TANGENT", 0, DXGI_FORMAT_R10G10B10A2_UNORM, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-        outPrim.vertexFlags |= kHasTangent;
     }
-    if (texcoord0.get())
+    if (prim.texcoord0.get())
     {
         OutputElements.push_back({"TEXCOORD", 0, DXGI_FORMAT_R16G16_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-        outPrim.vertexFlags |= kHasUV0;
     }
-    if (texcoord1.get())
+    if (prim.texcoord1.get())
     {
         OutputElements.push_back({"TEXCOORD", 1, DXGI_FORMAT_R16G16_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-        outPrim.vertexFlags |= kHasUV1;
     }
     if (HasSkin)
     {
         OutputElements.push_back({ "BLENDINDICES", 0, DXGI_FORMAT_R16G16B16A16_UINT, 0, D3D12_APPEND_ALIGNED_ELEMENT });
         OutputElements.push_back({ "BLENDWEIGHT", 0, DXGI_FORMAT_R16G16B16A16_UNORM, 0, D3D12_APPEND_ALIGNED_ELEMENT });
-        outPrim.vertexFlags |= kHasSkin;
     }
 
     D3D12_INPUT_LAYOUT_DESC layout = {OutputElements.data(), (uint32_t)OutputElements.size()};
 
     VBWriter vbw;
-    vbw.Initialize(layout);
+    if (FAILED(vbw.Initialize(layout))) return false;
 
-    uint32_t offsets[10];
-    uint32_t strides[D3D12_IA_VERTEX_INPUT_RESOURCE_SLOT_COUNT];
-    ComputeInputLayout(layout, offsets, strides);
-    uint32_t stride = strides[0];
+    if (FAILED(vbw.AddStream(vertices, vertexCount, 0, prim.vertexStride)))
+        return false;
 
-    outPrim.VB = std::make_shared<std::vector<byte>>(stride * vertexCount);
-    ASSERT_SUCCEEDED(vbw.AddStream(outPrim.VB->data(), vertexCount, 0, stride));
-
-    vbw.Write( position.get(), "POSITION", 0, vertexCount );
-    vbw.Write( normal.get(), "NORMAL", 0, vertexCount, true );
-    if (tangent.get())
-        vbw.Write( tangent.get(), "TANGENT", 0, vertexCount, true );
-    if (texcoord0.get())
-        vbw.Write( texcoord0.get(), "TEXCOORD", 0, vertexCount );
-    if (texcoord1.get())
-        vbw.Write( texcoord1.get(), "TEXCOORD", 1, vertexCount );
+    if (FAILED(vbw.Write( prim.position.get(), "POSITION", 0, vertexCount ))) return false;
+    if (FAILED(vbw.Write( prim.normal.get(), "NORMAL", 0, vertexCount, true ))) return false;
+    if (prim.tangent && FAILED(vbw.Write( prim.tangent.get(), "TANGENT", 0, vertexCount, true )))
+        return false;
+    if (prim.texcoord0 && FAILED(vbw.Write( prim.texcoord0.get(), "TEXCOORD", 0, vertexCount )))
+        return false;
+    if (prim.texcoord1 && FAILED(vbw.Write( prim.texcoord1.get(), "TEXCOORD", 1, vertexCount )))
+        return false;
     if (HasSkin)
     {
-        vbw.Write(joints.get(), "BLENDINDICES", 0, vertexCount);
-        vbw.Write(weights.get(), "BLENDWEIGHT", 0, vertexCount);
+        if (FAILED(vbw.Write(prim.joints.get(), "BLENDINDICES", 0, vertexCount))) return false;
+        if (FAILED(vbw.Write(prim.weights.get(), "BLENDWEIGHT", 0, vertexCount))) return false;
     }
 
-    // Now write a VB for positions only (or positions and UV when alpha testing)
-    uint32_t depthStride = 12;
+    return true;
+}
+
+bool ModelConversion::WriteDepthVertices(const Primitive& prim, uint8_t* vertices)
+{
+    const uint32_t vertexCount = prim.vertexCount;
+    const bool HasSkin = (prim.vertexFlags & kHasSkin) != 0;
+    const bool cutout = prim.cutout;
     std::vector<D3D12_INPUT_ELEMENT_DESC> DepthElements;
     DepthElements.push_back({"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
-    if (material.alphaTest)
+    if (cutout)
     {
-        depthStride += 4;
         DepthElements.push_back({"TEXCOORD", 0, DXGI_FORMAT_R16G16_FLOAT, 0, D3D12_APPEND_ALIGNED_ELEMENT});
     }
     if (HasSkin)
     {
-        depthStride += 16;
         DepthElements.push_back({ "BLENDINDICES", 0, DXGI_FORMAT_R16G16B16A16_UINT, 0, D3D12_APPEND_ALIGNED_ELEMENT });
         DepthElements.push_back({ "BLENDWEIGHT", 0, DXGI_FORMAT_R16G16B16A16_UNORM, 0, D3D12_APPEND_ALIGNED_ELEMENT });
     }
 
     VBWriter dvbw;
-    dvbw.Initialize({DepthElements.data(), (uint32_t)DepthElements.size()});
+    if (FAILED(dvbw.Initialize({DepthElements.data(), (uint32_t)DepthElements.size()}))) return false;
 
-    outPrim.DepthVB = std::make_shared<std::vector<byte>>(depthStride * vertexCount);
-    ASSERT_SUCCEEDED(dvbw.AddStream(outPrim.DepthVB->data(), vertexCount, 0, depthStride));
+    if (FAILED(dvbw.AddStream(vertices, vertexCount, 0, prim.depthStride)))
+        return false;
 
-    dvbw.Write( position.get(), "POSITION", 0, vertexCount );
-    if (material.alphaTest)
+    if (FAILED(dvbw.Write( prim.position.get(), "POSITION", 0, vertexCount ))) return false;
+    if (cutout)
     {
-        const XMFLOAT2* cutoutUV = material.baseColorUV ? texcoord1.get() : texcoord0.get();
-        if (cutoutUV != nullptr)
-            dvbw.Write(cutoutUV, "TEXCOORD", 0, vertexCount);
+        const XMFLOAT2* cutoutUV = prim.baseColorUV ? prim.texcoord1.get() : prim.texcoord0.get();
+        if (cutoutUV && FAILED(dvbw.Write(cutoutUV, "TEXCOORD", 0, vertexCount)))
+            return false;
     }
     if (HasSkin)
     {
-        dvbw.Write(joints.get(), "BLENDINDICES", 0, vertexCount);
-        dvbw.Write(weights.get(), "BLENDWEIGHT", 0, vertexCount);
+        if (FAILED(dvbw.Write(prim.joints.get(), "BLENDINDICES", 0, vertexCount))) return false;
+        if (FAILED(dvbw.Write(prim.weights.get(), "BLENDWEIGHT", 0, vertexCount))) return false;
     }
 
-    outPrim.vertexStride = static_cast<uint8_t>(stride);
-    outPrim.depthStride = static_cast<uint8_t>(depthStride);
-    outPrim.index32 = b32BitIndices;
-    outPrim.materialIdx = material.index;
-
-    outPrim.primCount = indexCount;
-
-    // TODO:  Generate optimized depth-only streams
+    return true;
 }
-

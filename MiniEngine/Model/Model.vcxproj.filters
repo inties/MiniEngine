@@ -10,6 +10,12 @@
     <ClCompile Include="MeshConvert.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="ModelCache.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
+    <ClCompile Include="MeshletConvert.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="ModelConvert.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -63,6 +69,9 @@
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="ModelLoader.h">
+      <Filter>Source Files</Filter>
+    </ClInclude>
+    <ClInclude Include="ModelCache.h">
       <Filter>Source Files</Filter>
     </ClInclude>
     <ClInclude Include="Animation.h">

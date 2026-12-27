@@ -12,6 +12,8 @@
 //
 
 #include "ModelAssimp.h"
+#include "../Model/ModelLoader.h"
+#include "../Core/Utility.h"
 
 #include <stdio.h>
 #include <iostream>
@@ -109,6 +111,23 @@ int main(int argc, char **argv)
 
     printf("input file %s\n", input_file);
     printf("output file %s\n", output_file);
+
+    const auto input = Utility::UTF8ToWideString(input_file);
+    const auto output = Utility::UTF8ToWideString(output_file);
+    const auto ext = Utility::ToLower(Utility::GetFileExtension(input));
+    if ((ext == L"gltf" || ext == L"glb" || ext == L"h3d") &&
+        AssimpModel::FormatFromFilename(output_file) == AssimpModel::format_mini)
+    {
+        ModelConversion::ModelData data;
+        data.buildMeshlets = Utility::ToLower(Utility::GetFileExtension(Utility::RemoveExtension(output))) == L"meshlet";
+        data.buildIndexed = !data.buildMeshlets;
+        const auto kind = data.buildMeshlets ? GeometryKind::Meshlet : GeometryKind::Indexed;
+        std::wstring error;
+        if (ModelConversion::ConvertModel(input, data, error) && ModelConversion::SaveModel(output, data, kind))
+            return 0;
+        fwprintf(stderr, L"Failed to convert %ls to %ls. %ls\n", input.c_str(), output.c_str(), error.c_str());
+        return -1;
+    }
 
 	AssimpModel model;
 

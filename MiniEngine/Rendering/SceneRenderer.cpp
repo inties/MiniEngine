@@ -154,6 +154,7 @@ void SceneRenderer::Shutdown()
     m_GpuDrivenRenderer.Shutdown();
     m_CpuRenderer.Shutdown();
     m_DirectOnly.clear();
+    m_Meshlets.Shutdown();
     m_Indexed = {};
     m_Data.Shutdown();
     m_GpuReady = false;

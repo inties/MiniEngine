@@ -310,6 +310,15 @@ Renderer::MaterialTables Renderer::AllocateMaterialTables(const MaterialTextureD
     return {textureIndex, sampler->second};
 }
 
+bool Renderer::AllocateGeometryTable(uint32_t count, uint32_t& first)
+{
+    if (count > kTextureHeapCapacity - s_NextTexture)
+        return false;
+    first = s_NextTexture;
+    s_NextTexture += count;
+    return true;
+}
+
 void Renderer::ReleaseMaterialTables()
 {
     s_NextTexture = kCommonTextureCount;
