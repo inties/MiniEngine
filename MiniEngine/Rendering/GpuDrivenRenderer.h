@@ -4,6 +4,7 @@
 #include "RenderTypes.h"
 #include "../Core/GpuBuffer.h"
 
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -11,6 +12,18 @@ class GraphicsContext;
 struct RenderScene;
 struct IndexedGeometryResources;
 struct SceneTransforms;
+struct MeshletGeometryResources;
+struct MeshletSubmission;
+
+struct alignas(16) CullConstants
+{
+    uint32_t objectCount;
+    uint32_t dispatchBase;
+    uint32_t forceAll;
+    uint32_t passIndex;
+    float viewCols[4][4];
+    float frustumPlanes[6][4];
+};
 
 constexpr std::array<RenderPass, 3> kIndirectPasses = {
     RenderPass::Depth, RenderPass::Opaque, RenderPass::Shadow,
@@ -134,14 +147,15 @@ public:
         } passes[kIndirectPasses.size()] = {};
     };
 
-    GpuDrivenRenderer() = default;
-    ~GpuDrivenRenderer() { Shutdown(); }
+    GpuDrivenRenderer();
+    ~GpuDrivenRenderer();
 
     GpuDrivenRenderer(const GpuDrivenRenderer&) = delete;
     GpuDrivenRenderer& operator=(const GpuDrivenRenderer&) = delete;
 
     static bool QuerySupport(std::wstring& reason);
-    GpuInitResult Initialize(const RenderScene& data, const IndexedGeometryResources& indexed, const std::vector<uint32_t>& candidates, std::wstring& reason);
+    GpuInitResult Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
+        const MeshletGeometryResources* meshlets, const std::vector<uint32_t>& candidates, std::wstring& reason);
     void Prepare(GraphicsContext& context, const RenderScene& data, const RenderView& view, const FrameOptions& options);
     void Draw(GraphicsContext& context, const RenderScene& data, const RenderView& view, RenderPass pass);
     void Shutdown();
@@ -193,13 +207,17 @@ private:
     };
 
     void DispatchCull(GraphicsContext& gfxContext, View view, const Math::BaseCamera& camera,
-        const SceneTransforms& transforms, bool forceAll);
+        const SceneTransforms& transforms, bool forceAll, CullConstants& constants);
     void DispatchBuild(GraphicsContext& gfxContext, RenderPass pass, View view);
     void CreateGpuResources(
         const std::vector<GpuObject>& objects,
         const std::vector<InstanceGroup>& groups,
         PassBuildData passData[kIndirectPasses.size()]);
 
+    friend struct MeshletSubmission;
+    static void CreateStaticBuffer(ByteAddressBuffer& dest, const std::wstring& name,
+        uint32_t elementCount, uint32_t elementSize, const void* initialData);
+    std::unique_ptr<MeshletSubmission> m_Mesh;
     bool m_Available = false;
 
     ByteAddressBuffer m_ObjectsBuffer;

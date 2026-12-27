@@ -9,6 +9,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="MeshletSubmission.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="MeshletPipeline.h">
       <Filter>Rendering</Filter>
     </ClInclude>
@@ -47,6 +50,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="MeshletSubmission.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="MeshletPipeline.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>
@@ -79,6 +85,12 @@
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\CullConstants.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
+    <None Include="Shaders\MeshletFrustum.hlsli">
+      <Filter>Shaders</Filter>
+    </None>
     <None Include="Shaders\MeshletMS.hlsli">
       <Filter>Shaders</Filter>
     </None>
@@ -120,6 +132,24 @@
     </None>
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\BuildMeshDispatchArgsCS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\BuildComputeArgsCS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\BinMeshletsCS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullMeshletsCS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\ExpandMeshletsCS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullMeshletInstancesCS.hlsl">
+      <Filter>Shaders</Filter>
+    </FxCompile>
     <FxCompile Include="Shaders\GpuDefaultNoTangentNoUV1MS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>

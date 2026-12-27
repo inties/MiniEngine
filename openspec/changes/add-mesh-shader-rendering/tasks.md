@@ -23,11 +23,11 @@
 
 ## 4. Meshlet GPU Driven
 
-- [ ] 4.1 复用 `GpuDrivenRenderer` 的实例分组、压紧与视图调度。依设计第 7 节建立本后端独立组表、诊断映射、批次容量和固定段。核对同模型重复实例与不同模型局部 ID 重号，确认 Indexed 旧模板不读取新表。
-- [ ] 4.2 实现 `ExpandMeshletsCS` 和分块 `BuildComputeArgsCS`。检查组内压紧后 slot 与 objectID 不同的实例，确认每组展开数量等于可见数乘 Meshlet 数，无重叠、空段或过期读取。
-- [ ] 4.3 实现 `CullMeshletsCS`、`BinMeshletsCS`、`BuildMeshDispatchArgsCS`、波内压紧、屏障与状态转换。核对全量与剔除两档的计数、视图独立性、相切与缩放边界，验证全空后恢复。
-- [ ] 4.4 完成 Meshlet 间接 MS 的资源查表、按 PSO 跨模型批次和 ExecuteIndirect。用真实实例重复布置使一批越过 65535 组，核对段起点、空段命令计数、末段余数、材质和三角形覆盖，调试层无资源状态错误。
-- [ ] 4.5 按第 5 节接入全部六种组合。逐帧切换并开关深度预绘制，确认 GPU 候选与直接子集互斥完整，主颜色不读阴影视图结果，间接容量或能力不足时切回同后端 CPU。
+- [x] 4.1 复用 `GpuDrivenRenderer` 的实例分组、压紧与视图调度。依设计第 7 节建立本后端独立组表、诊断映射、批次容量和固定段。核对同模型重复实例与不同模型局部 ID 重号，确认 Indexed 旧模板不读取新表。
+- [x] 4.2 实现 `ExpandMeshletsCS` 和分块 `BuildComputeArgsCS`。检查组内压紧后 slot 与 objectID 不同的实例，确认每组展开数量等于可见数乘 Meshlet 数，无重叠、空段或过期读取。
+- [x] 4.3 实现 `CullMeshletsCS`、`BinMeshletsCS`、`BuildMeshDispatchArgsCS`、波内压紧、屏障与状态转换。核对全量与剔除两档的计数、视图独立性、相切与缩放边界，验证全空后恢复。
+- [x] 4.4 完成 Meshlet 间接 MS 的资源查表、按 PSO 跨模型批次和 ExecuteIndirect。用真实实例重复布置使一批越过 65535 组，核对段起点、空段命令计数、末段余数、材质和三角形覆盖，调试层无资源状态错误。
+- [x] 4.5 按第 5 节接入全部六种组合。逐帧切换并开关深度预绘制，确认 GPU 候选与直接子集互斥完整，主颜色不读阴影视图结果，间接容量或能力不足时切回同后端 CPU。
 
 ## 5. 端到端验收与架构交付
 

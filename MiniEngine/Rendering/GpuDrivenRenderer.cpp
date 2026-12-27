@@ -1,6 +1,7 @@
 #include "GpuDrivenRenderer.h"
 
 #include "MeshPipeline.h"
+#include "MeshletSubmission.h"
 #include "Renderer.h"
 #include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
@@ -27,6 +28,7 @@
 #include "CompiledShaders/GpuDefaultNoTangentPS.h"
 #include "CompiledShaders/GpuDefaultNoTangentNoUV1PS.h"
 #include "CompiledShaders/CullInstancesCS.h"
+#include "CompiledShaders/CullMeshletInstancesCS.h"
 #include "CompiledShaders/BuildDrawCommandsCS.h"
 
 using namespace Math;
@@ -38,16 +40,6 @@ namespace
     constexpr uint32_t kMaxGroupsPerDispatch = 65535u;
     constexpr uint32_t kMaxItemsPerDispatch = kMaxGroupsPerDispatch * kThreadsPerGroup;
     constexpr uint32_t kPassCount = static_cast<uint32_t>(kIndirectPasses.size());
-
-    struct alignas(16) CullConstants
-    {
-        uint32_t objectCount;
-        uint32_t dispatchBase;
-        uint32_t forceAll;
-        uint32_t reserved;
-        float viewCols[4][4];
-        float frustumPlanes[6][4];
-    };
 
     struct alignas(16) BuildConstants
     {
@@ -105,7 +97,7 @@ namespace
     std::unique_ptr<RootSignature> s_GpuGraphicsRootSig;
     std::unique_ptr<RootSignature> s_CullRootSig;
     std::unique_ptr<RootSignature> s_BuildRootSig;
-    std::unique_ptr<ComputePSO> s_CullPSO;
+    std::unique_ptr<ComputePSO> s_CullPSO, s_MeshletCullPSO;
     std::unique_ptr<ComputePSO> s_BuildPSO;
     std::unique_ptr<CommandSignature> s_CommandSignature;
     std::map<MeshPipelineKey, uint32_t> s_PipelineIds;
@@ -124,6 +116,33 @@ namespace
         INDIRECT_DRAW_INSTANCE_COUNT_WORD * 4u, "Invalid indirect count layout");
     static_assert(INDIRECT_DRAW_ARGUMENTS_WORD * 4u + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) ==
         INDIRECT_DRAW_BYTE_STRIDE, "Invalid indirect draw layout");
+
+    bool InitializeCull(bool meshlet)
+    {
+        if (!s_CullRootSig)
+        {
+            s_CullRootSig = std::make_unique<RootSignature>(kNumGpuCullRootBindings, 0);
+            (*s_CullRootSig)[kCullConstantsCBV].InitAsConstantBuffer(0);
+            (*s_CullRootSig)[kCullObjectsSRV].InitAsBufferSRV(0);
+            (*s_CullRootSig)[kCullGroupsSRV].InitAsBufferSRV(1);
+            (*s_CullRootSig)[kCullTransformsSRV].InitAsBufferSRV(2);
+            (*s_CullRootSig)[kCullVisibleIDsUAV].InitAsBufferUAV(0);
+            (*s_CullRootSig)[kCullInstanceCountsUAV].InitAsBufferUAV(1);
+            s_CullRootSig->Finalize(L"GpuCullRootSig");
+        }
+        auto& pso = meshlet ? s_MeshletCullPSO : s_CullPSO;
+        if (!pso)
+        {
+            pso = std::make_unique<ComputePSO>(L"Renderer: Cull Instances CS");
+            pso->SetRootSignature(*s_CullRootSig);
+            if (meshlet)
+                pso->SetComputeShader(g_pCullMeshletInstancesCS, sizeof(g_pCullMeshletInstancesCS));
+            else
+                pso->SetComputeShader(g_pCullInstancesCS, sizeof(g_pCullInstancesCS));
+            pso->Finalize();
+        }
+        return pso->GetPipelineStateObject() != nullptr;
+    }
 
     void InitializeDeviceResources()
     {
@@ -151,20 +170,6 @@ namespace
             L"GpuDrivenGraphicsRootSig",
             D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
             kDirectTableMask);
-
-        s_CullRootSig = std::make_unique<RootSignature>(kNumGpuCullRootBindings, 0);
-        (*s_CullRootSig)[kCullConstantsCBV].InitAsConstantBuffer(0);
-        (*s_CullRootSig)[kCullObjectsSRV].InitAsBufferSRV(0);
-        (*s_CullRootSig)[kCullGroupsSRV].InitAsBufferSRV(1);
-        (*s_CullRootSig)[kCullTransformsSRV].InitAsBufferSRV(2);
-        (*s_CullRootSig)[kCullVisibleIDsUAV].InitAsBufferUAV(0);
-        (*s_CullRootSig)[kCullInstanceCountsUAV].InitAsBufferUAV(1);
-        s_CullRootSig->Finalize(L"GpuCullRootSig");
-
-        s_CullPSO = std::make_unique<ComputePSO>(L"Renderer: Cull Instances CS");
-        s_CullPSO->SetRootSignature(*s_CullRootSig);
-        s_CullPSO->SetComputeShader(g_pCullInstancesCS, sizeof(g_pCullInstancesCS));
-        s_CullPSO->Finalize();
 
         s_BuildRootSig = std::make_unique<RootSignature>(kNumGpuBuildRootBindings, 0);
         (*s_BuildRootSig)[kBuildConstantsCBV].InitAsConstantBuffer(0);
@@ -272,6 +277,7 @@ namespace
     {
         GroupKey key;
         std::vector<GpuObject> members;
+        std::vector<uint32_t> itemIndices;
     };
 
     struct TemplateRow
@@ -300,22 +306,6 @@ namespace
         std::memcpy(&cmd.words[INDIRECT_DRAW_INDEX_VIEW_WORD], &geometry.ib, sizeof(geometry.ib));
         std::memcpy(&cmd.words[INDIRECT_DRAW_ARGUMENTS_WORD], &args, sizeof(args));
         return cmd;
-    }
-
-    void CreateStaticBuffer(
-        ByteAddressBuffer& dest,
-        const std::wstring& name,
-        uint32_t elementCount,
-        uint32_t elementSize,
-        const void* initialData)
-    {
-        ASSERT(elementCount > 0 && initialData != nullptr);
-        const size_t totalBytes = static_cast<size_t>(elementCount) * elementSize;
-        UploadBuffer upload;
-        upload.Create(name + L" Upload", totalBytes);
-        std::memcpy(upload.Map(), initialData, totalBytes);
-        upload.Unmap();
-        dest.Create(name, elementCount, elementSize, upload);
     }
 
     void StoreVector4(float dst[4], Vector4 v)
@@ -398,6 +388,25 @@ namespace
     }
 }
 
+void GpuDrivenRenderer::CreateStaticBuffer(
+    ByteAddressBuffer& dest,
+    const std::wstring& name,
+    uint32_t elementCount,
+    uint32_t elementSize,
+    const void* initialData)
+{
+    ASSERT(elementCount > 0 && initialData != nullptr);
+    const size_t totalBytes = static_cast<size_t>(elementCount) * elementSize;
+    UploadBuffer upload;
+    upload.Create(name + L" Upload", totalBytes);
+    std::memcpy(upload.Map(), initialData, totalBytes);
+    upload.Unmap();
+    dest.Create(name, elementCount, elementSize, upload);
+}
+
+GpuDrivenRenderer::GpuDrivenRenderer() = default;
+GpuDrivenRenderer::~GpuDrivenRenderer() { Shutdown(); }
+
 bool GpuDrivenRenderer::QuerySupport(std::wstring& reasonOut)
 {
     reasonOut.clear();
@@ -436,7 +445,8 @@ bool GpuDrivenRenderer::QuerySupport(std::wstring& reasonOut)
     return true;
 }
 
-GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources& indexed,
+GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
+    const IndexedGeometryResources* indexed, const MeshletGeometryResources* meshlets,
     const std::vector<uint32_t>& candidates, std::wstring& reason)
 {
     Shutdown();
@@ -451,12 +461,30 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data, const Index
         return GpuInitResult::Unavailable;
     }
 
-    InitializeDeviceResources();
-    if (s_CommandSignature->GetSignature() == nullptr ||
-        s_CullPSO->GetPipelineStateObject() == nullptr || s_BuildPSO->GetPipelineStateObject() == nullptr)
+    if (!InitializeCull(meshlets != nullptr))
     {
-        reason = L"Could not create GPU indirect command or compute pipelines.";
+        reason = L"Could not create the instance culling pipeline.";
         return GpuInitResult::Error;
+    }
+
+    std::unique_ptr<MeshletSubmission> mesh;
+    if (meshlets)
+    {
+        if (meshlets->firstSRV == UINT32_MAX)
+        {
+            reason = L"Insufficient descriptors for the Meshlet model table.";
+            return GpuInitResult::Unavailable;
+        }
+        mesh = std::make_unique<MeshletSubmission>(*meshlets);
+    }
+    else
+    {
+        InitializeDeviceResources();
+        if (!s_CommandSignature->GetSignature() || !s_BuildPSO->GetPipelineStateObject())
+        {
+            reason = L"Could not create GPU indirect command or compute pipelines.";
+            return GpuInitResult::Error;
+        }
     }
 
     std::unordered_map<GroupKey, uint32_t, GroupKeyHash> groupTable;
@@ -473,7 +501,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data, const Index
             MeshPipelineKey pipeline;
             if (!SelectPipeline(kIndirectPasses[p], true, geometry.attributeFlags, material, pipeline))
                 continue;
-            key.passPSO[p] = ResolvePSO(pipeline);
+            key.passPSO[p] = mesh ? mesh->pipeline.Resolve(pipeline, reason) : ResolvePSO(pipeline);
             if (key.passPSO[p] == kInvalidPipeline)
             {
                 reason = L"Could not create an indirect pipeline for render item " + std::to_wstring(itemIndex) + L".";
@@ -482,7 +510,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data, const Index
         }
         const auto result = groupTable.emplace(key, static_cast<uint32_t>(builders.size()));
         if (result.second)
-            builders.push_back({key, {}});
+            builders.push_back({key, {}, {}});
         const uint32_t groupID = result.first->second;
         GpuObject object = {};
         std::memcpy(object.localSphere, &geometry.localSphere, sizeof(object.localSphere));
@@ -490,25 +518,43 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data, const Index
         object.materialIndex = item.materialIndex;
         object.groupID = groupID;
         builders[groupID].members.push_back(object);
+        if (mesh)
+            builders[groupID].itemIndices.push_back(itemIndex);
     }
 
     std::vector<GpuObject> objects;
     std::vector<InstanceGroup> groups;
+    std::vector<MeshletSubmission::GroupInfo> infos;
     objects.reserve(candidates.size());
     groups.reserve(builders.size());
     for (const GroupBuilder& builder : builders)
     {
         groups.push_back({static_cast<uint32_t>(objects.size()), static_cast<uint32_t>(builder.members.size())});
         objects.insert(objects.end(), builder.members.begin(), builder.members.end());
+        if (mesh)
+        {
+            infos.push_back({builder.key.geometryIndex, builder.key.passPSO});
+            mesh->itemIndices.insert(mesh->itemIndices.end(), builder.itemIndices.begin(), builder.itemIndices.end());
+        }
     }
 
     PassBuildData passData[kPassCount];
-    for (uint32_t p = 0; p < kPassCount; ++p)
+    if (mesh)
     {
-        auto& pass = passData[p];
-        if (!BuildPassTemplatesAndBatches(indexed, builders, groups, pass.drawItems, pass.binRanges,
-            pass.templates, pass.batches, kIndirectPasses[p], reason))
-            return GpuInitResult::Unavailable;
+        const auto result = mesh->Initialize(infos, groups, reason);
+        if (result != GpuInitResult::Ready)
+            return result;
+        m_Mesh = std::move(mesh);
+    }
+    else
+    {
+        for (uint32_t p = 0; p < kPassCount; ++p)
+        {
+            auto& pass = passData[p];
+            if (!BuildPassTemplatesAndBatches(*indexed, builders, groups, pass.drawItems, pass.binRanges,
+                pass.templates, pass.batches, kIndirectPasses[p], reason))
+                return GpuInitResult::Unavailable;
+        }
     }
 
     CreateGpuResources(objects, groups, passData);
@@ -533,6 +579,9 @@ void GpuDrivenRenderer::CreateGpuResources(
         m_Views[v].visibleIDs.Create(std::wstring(L"GPU VisibleIDs ") + viewNames[v], m_ObjectCount, sizeof(uint32_t));
         m_Views[v].instanceCounts.Create(std::wstring(L"GPU InstanceCounts ") + viewNames[v], m_GroupCount, sizeof(uint32_t));
     }
+
+    if (m_Mesh)
+        return;
 
     const wchar_t* passNames[kPassCount] = { L"Depth", L"Opaque", L"Shadow" };
     for (uint32_t p = 0; p < kPassCount; ++p)
@@ -560,6 +609,7 @@ void GpuDrivenRenderer::CreateGpuResources(
 
 void GpuDrivenRenderer::Shutdown()
 {
+    m_Mesh.reset();
     for (uint32_t p = 0; p < kPassCount; ++p)
         m_Passes[p].Destroy();
 
@@ -581,6 +631,7 @@ void GpuDrivenRenderer::ShutdownDeviceResources()
     s_CommandSignature.reset();
     s_BuildPSO.reset();
     s_CullPSO.reset();
+    s_MeshletCullPSO.reset();
     s_BuildRootSig.reset();
     s_CullRootSig.reset();
     s_GpuGraphicsRootSig.reset();
@@ -591,7 +642,7 @@ void GpuDrivenRenderer::DispatchCull(
     View viewIndex,
     const BaseCamera& camera,
     const SceneTransforms& transforms,
-    bool forceAll)
+    bool forceAll, CullConstants& constants)
 {
     if (!m_Available || m_ObjectCount == 0 || m_GroupCount == 0)
         return;
@@ -604,7 +655,7 @@ void GpuDrivenRenderer::DispatchCull(
     gfxContext.FlushResourceBarriers();
 
     ComputeContext& compute = gfxContext.GetComputeContext();
-    const ComputePSO& cullPSO = *s_CullPSO;
+    const ComputePSO& cullPSO = m_Mesh ? *s_MeshletCullPSO : *s_CullPSO;
     compute.SetRootSignature(cullPSO.GetRootSignature());
     compute.SetPipelineState(cullPSO);
     compute.SetBufferSRV(kCullObjectsSRV, m_ObjectsBuffer);
@@ -613,7 +664,6 @@ void GpuDrivenRenderer::DispatchCull(
     compute.SetBufferUAV(kCullVisibleIDsUAV, view.visibleIDs);
     compute.SetBufferUAV(kCullInstanceCountsUAV, view.instanceCounts);
 
-    CullConstants constants = {};
     constants.objectCount = m_ObjectCount;
     constants.forceAll = forceAll ? 1u : 0u;
 
@@ -708,9 +758,16 @@ void GpuDrivenRenderer::Prepare(GraphicsContext& context, const RenderScene& dat
 {
     const bool shadow = view.id == ViewId::Shadow;
     const View viewIndex = shadow ? kViewShadow : kViewMain;
+    CullConstants constants = {};
     {
         ScopedTimer _prof(shadow ? L"GPU Cull Shadow" : L"GPU Cull Main", context);
-        DispatchCull(context, viewIndex, view.camera, data.transforms, options.mode == DrawingMode::IndirectAll);
+        DispatchCull(context, viewIndex, view.camera, data.transforms, options.mode == DrawingMode::IndirectAll, constants);
+    }
+
+    if (m_Mesh)
+    {
+        m_Mesh->Prepare(context, *this, data, viewIndex, options.needColor, constants);
+        return;
     }
 
     for (uint32_t p = 0; p < kPassCount; ++p)
@@ -728,6 +785,12 @@ void GpuDrivenRenderer::Prepare(GraphicsContext& context, const RenderScene& dat
 void GpuDrivenRenderer::Draw(GraphicsContext& context, const RenderScene& data,
     const RenderView& view, RenderPass passId)
 {
+    if (m_Mesh)
+    {
+        m_Mesh->Draw(context, m_ObjectsBuffer, data, view, passId);
+        return;
+    }
+
     PassBuffers& pass = m_Passes[PassIndex(passId)];
     if (pass.batches.empty())
         return;
@@ -759,7 +822,7 @@ void GpuDrivenRenderer::Draw(GraphicsContext& context, const RenderScene& data,
 GpuDrivenRenderer::DiagnosticResources GpuDrivenRenderer::GetDiagnosticResources()
 {
     DiagnosticResources res = {};
-    if (!m_Available)
+    if (!m_Available || m_Mesh)
         return res;
 
     res.objects = { &m_ObjectsBuffer, D3D12_RESOURCE_STATE_GENERIC_READ, false };

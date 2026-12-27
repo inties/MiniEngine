@@ -63,6 +63,7 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="MeshletSubmission.h" />
     <ClInclude Include="MeshletPipeline.h" />
     <ClInclude Include="IndirectDrawLayout.h" />
     <ClInclude Include="MeshPipeline.h" />
@@ -77,6 +78,7 @@
     <ClInclude Include="SceneRenderer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="MeshletSubmission.cpp" />
     <ClCompile Include="MeshletPipeline.cpp" />
     <ClCompile Include="MeshPipeline.cpp" />
     <ClCompile Include="CpuRenderer.cpp" />
@@ -89,6 +91,8 @@
     <ClCompile Include="SceneRenderer.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\CullConstants.hlsli" />
+    <None Include="Shaders\MeshletFrustum.hlsli" />
     <None Include="Shaders\MeshletMS.hlsli" />
     <None Include="Shaders\MeshletData.hlsli" />
     <None Include="Shaders\VertexTransform.hlsli" />
@@ -104,6 +108,24 @@
     <None Include="Shaders\Lighting.hlsli" />
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\BuildMeshDispatchArgsCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\BuildComputeArgsCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\BinMeshletsCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullMeshletsCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\ExpandMeshletsCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\CullMeshletInstancesCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
     <FxCompile Include="Shaders\GpuDefaultNoTangentNoUV1MS.hlsl">
       <ShaderType>Mesh</ShaderType>
       <ShaderModel>6.5</ShaderModel>

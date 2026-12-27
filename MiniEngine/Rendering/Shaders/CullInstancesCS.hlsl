@@ -1,18 +1,7 @@
 #include "SceneData.hlsli"
 #include "GpuScene.hlsli"
 
-cbuffer CullConstants : register(b0)
-{
-    uint objectCount;
-    uint dispatchBase;
-    uint forceAll;
-    uint _pad0;
-    float4 viewCol0;
-    float4 viewCol1;
-    float4 viewCol2;
-    float4 viewCol3;
-    float4 frustumPlanes[6];
-};
+#include "CullConstants.hlsli"
 
 StructuredBuffer<GpuObject> Objects         : register(t0);
 StructuredBuffer<InstanceGroup> Groups      : register(t1);
@@ -20,6 +9,13 @@ StructuredBuffer<TransformData> Transforms                : register(t2);
 RWByteAddressBuffer VisibleIDs              : register(u0);
 RWByteAddressBuffer InstanceCounts          : register(u1);
 
+#ifdef MESHLET_CULL
+#include "MeshletFrustum.hlsli"
+bool IntersectsViewFrustum(GpuObject obj)
+{
+    return IntersectsMeshletSphere(obj.localSphere, Transforms[obj.transformIndex]);
+}
+#else
 float3 TransformAffinePoint(float4 c0, float4 c1, float4 c2, float4 c3, float3 p)
 {
     return c0.xyz * p.x + c1.xyz * p.y + c2.xyz * p.z + c3.xyz;
@@ -46,6 +42,7 @@ bool IntersectsViewFrustum(GpuObject obj)
     }
     return true;
 }
+#endif
 
 [numthreads(64, 1, 1)]
 void main(uint3 dispatchThreadID : SV_DispatchThreadID)

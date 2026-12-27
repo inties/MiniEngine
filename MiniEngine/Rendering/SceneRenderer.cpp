@@ -169,18 +169,20 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
         return false;
     }
 
-    if (indexed.directReady && GpuDrivenRenderer::QuerySupport(indexed.indirectReason))
+    for (auto& backend : m_Backends)
     {
-        const auto result = indexed.gpu.Initialize(m_Data, m_Indexed, candidates, indexed.indirectReason);
+        if (!backend.directReady || !GpuDrivenRenderer::QuerySupport(backend.indirectReason))
+            continue;
+        const auto result = backend.gpu.Initialize(m_Data, &backend == &indexed ? &m_Indexed : nullptr,
+            &backend == &meshlet ? &m_Meshlets : nullptr, candidates, backend.indirectReason);
         if (result == GpuInitResult::Error)
         {
-            errorOut = indexed.indirectReason;
+            errorOut = backend.indirectReason;
             Shutdown();
             return false;
         }
-        indexed.indirectReady = result == GpuInitResult::Ready;
+        backend.indirectReady = result == GpuInitResult::Ready;
     }
-    meshlet.indirectReason = L"Meshlet indirect submission is unavailable.";
     return true;
 }
 
