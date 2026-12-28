@@ -125,7 +125,7 @@ uint32_t MeshletPipeline::Resolve(MeshPipelineKey key, uint32_t attributes, std:
     const uint32_t count = m_Indirect ? 4 : 1;
     for (uint32_t i = 0; i < count; ++i)
     {
-        MeshPSO pso(m_Indirect ? L"Meshlet indirect" : L"Meshlet direct");
+        GraphicsPSO pso(m_Indirect ? L"Meshlet indirect" : L"Meshlet direct");
         pso.SetRootSignature(*m_Root);
         ConfigureMeshState(pso, key);
         pso.SetPixelShader(PS[m_Indirect][variant]);

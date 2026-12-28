@@ -17,7 +17,7 @@ public:
     void Bind(GraphicsContext& context, const RenderScene& scene, const MeshletGeometryResources& resources,
         const RenderView& view) const;
     uint32_t Find(MeshPipelineKey key, uint32_t attributes) const;
-    const MeshPSO& Get(uint32_t id, bool cull = false, bool verify = false) const
+    const GraphicsPSO& Get(uint32_t id, bool cull = false, bool verify = false) const
     {
         return m_Pipelines[2 * verify + cull][id];
     }
@@ -28,5 +28,5 @@ private:
     bool m_Indirect = false;
     std::unique_ptr<RootSignature> m_Root;
     std::map<MeshPipelineKey, uint32_t> m_Ids;
-    std::vector<MeshPSO> m_Pipelines[4];
+    std::vector<GraphicsPSO> m_Pipelines[4];
 };

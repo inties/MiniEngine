@@ -162,7 +162,7 @@ void GraphicsPSO::Finalize()
     }
 }
 
-HRESULT MeshPSO::FinalizeMesh(D3D12_SHADER_BYTECODE shader, D3D12_SHADER_BYTECODE amplification)
+HRESULT GraphicsPSO::FinalizeMesh(D3D12_SHADER_BYTECODE shader, D3D12_SHADER_BYTECODE amplification)
 {
     auto& d = m_PSODesc;
     d.pRootSignature = GetRootSignature().GetSignature();
