@@ -117,10 +117,6 @@
       <ShaderType>Compute</ShaderType>
       <ShaderModel>6.5</ShaderModel>
     </FxCompile>
-    <FxCompile Include="Shaders\DirectMeshletAS.hlsl">
-      <ShaderType>Amplification</ShaderType>
-      <ShaderModel>6.5</ShaderModel>
-    </FxCompile>
     <FxCompile Include="Shaders\MeshletAS.hlsl">
       <ShaderType>Amplification</ShaderType>
       <ShaderModel>6.5</ShaderModel>
@@ -255,9 +251,6 @@
     <MeshletEntry Include="@(DirectDepth->'DirectDepth%(Identity)')" Defines="#define DEPTH_PASS%0A" />
     <MeshletEntry Include="@(Layouts->'DirectCutout%(Identity)')" Defines="#define CUTOUT%0A" />
     <MeshletEntry Include="@(Layouts->'DirectColor%(Identity)')" Defines="" />
-    <MeshletEntry Include="@(PositionOnly->'DirectCullDepth%(Identity)')" Defines="#define AMPLIFIED%0A#define DEPTH_PASS%0A" />
-    <MeshletEntry Include="@(Rigid->'DirectCullCutout%(Identity)')" Defines="#define AMPLIFIED%0A#define CUTOUT%0A" />
-    <MeshletEntry Include="@(Rigid->'DirectCullColor%(Identity)')" Defines="#define AMPLIFIED%0A" />
     <MeshletEntry Include="@(PositionOnly->'AllDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define DEPTH_PASS%0A" />
     <MeshletEntry Include="@(Rigid->'AllCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define CUTOUT%0A" />
     <MeshletEntry Include="@(Rigid->'AllColor%(Identity)')" Defines="#define GPU_DRIVEN%0A" />

@@ -48,11 +48,11 @@
 改后 GPU Cull    实例剔除并更新固定命令 → 按 PSO 提交 → AS 细剔除 → MS
 ```
 
-每个 MS 线程组绘制一个 Meshlet。CPU 和 GPU Cull 对相同的候选使用 AS 做局部剔除，全量间接绘制跳过 AS。三档运行方式沿用[原有菜单及回退](specs/geometry-pipelines/spec.md)。
+每个 MS 线程组绘制一个 Meshlet。CPU 知道要画哪个对象，全量间接绘制也已知所有实例，所以这两种方式不需要 AS。三档运行方式沿用[原有菜单及回退](specs/geometry-pipelines/spec.md)。
 
 | Meshlet 提交方式 | 准备 | 图形命令与着色器 |
 |---|---|---|
-| CPU | 逐视图剔除实例并按现有距离规则排序 | 逐项 `DispatchMesh → AS → MS`，透明物体和含蒙皮的整个模型直接启动 MS |
+| CPU | 逐视图剔除实例并按现有距离规则排序 | 每个绘制项直接 `DispatchMesh → MS` |
 | Indirect All | 读取初始化时生成的全量实例记录和固定命令 | 每阶段按 PSO 执行 `ExecuteIndirect → MS`，跳过实例剔除和 AS |
 | GPU Cull | 每视图恢复零工作量命令，实例剔除同时写可见实例和调度量 | 每阶段按 PSO 执行 `ExecuteIndirect → AS → MS`，两者之间只传组内数据 |
 
@@ -60,7 +60,7 @@
 
 间接档只处理不含蒙皮的模型中的不透明和镂空项。透明和包含蒙皮的整份模型始终走所选后端的 CPU 直绘。CPU 档收集全部适用项。几何后端必须覆盖全场景。缺失时选另一完整后端，均不完整时报告失败。关闭独立深度预绘制、无间接候选或间接能力和容量不足时，同一后端回退 CPU 并报告原因。切换不重载模型、不重新上传几何、不靠读回同步。
 
-**CPU 直绘。** `CpuRenderer::DrawMeshlets` 遍历已排序项，以 `{geometryIndex, firstMeshlet, transformIndex, baseColorUV}` 为根常量，绑定当前模型、材质及可选关节。单对象按局部序号递增分段，每段包含 K 个 Meshlet，`1 ≤ K ≤ 65535`。复用场景初始化时的间接候选分类。候选项每段派发 `ceil(K / 32)` 个 AS 组，AS 从几何表剩余块数和分段上限取较小值作为有效长度，向 MS 传递 `(transformIndex, meshletID)`。其余项每段直接派发 K 个 MS 组。删除相邻合并、`TransformIDs` 数组及动态上传。透明物体从远到近绘制，同距时沿用原有管线顺序和绘制项编号，物体内部保持图元顺序。
+**CPU 直绘。** `CpuRenderer::DrawMeshlets` 遍历已排序项，以 `{geometryIndex, firstMeshlet, transformIndex, baseColorUV}` 为根常量，绑定当前模型、材质及可选关节。单对象按局部序号递增分段，每段 `DispatchMesh(K,1,1)`，`1 ≤ K ≤ 65535`。删除相邻合并、`TransformIDs` 数组及动态上传。透明从远到近，同距时沿用原有管线顺序和绘制项编号。保持物体内部图元顺序。
 
 **全量间接。** 场景拓扑固定，变换和材质编号稳定。初始化时按实例组原始顺序生成一份每项 8 字节的只读实例表和各阶段的全量命令，矩阵仍来自每帧更新的变换缓冲。全量档直接绑定这些资源，避免每帧执行全部通过的剔除或空转 AS。它用于观察全量 MS 成本，和 GPU Cull 的时间差包含处理量及准备流程差异，不能直接解释为 AS 耗时。
 
@@ -120,7 +120,7 @@ V = min(H, max(0, 可见实例总数 − a × H))   核验公式，计算前先�
 
 一把椅子如果只有 3 个 Meshlet，给它单独分配 32 个线程就会有 29 个线程闲置。让同组的多把椅子共用线程组能减少空闲，但要额外计算实例编号，还可能读取多份变换。因此先实现 A，再用同一份几何和相机对照 B。
 
-**调度量与寻址。** 下表描述间接调度，V 是本命令覆盖的可见实例数，K 是每个实例在本段的 Meshlet 数。`x,y` 为外层调度的线程组编号，`lane` 是 AS 组内 0 至 31 的线程编号。`i,j` 分别表示命令内的实例和 Meshlet 序号。有效项读取 `visibleBase + i` 和 `firstMeshlet + j`。
+**调度量与寻址。** 下表中 V 是本命令覆盖的可见实例数，K 是每个实例在本段的 Meshlet 数。`x,y` 为外层调度的线程组编号，`lane` 是 AS 组内 0 至 31 的线程编号。`i,j` 分别表示命令内的实例和 Meshlet 序号。有效项读取 `visibleBase + i` 和 `firstMeshlet + j`。
 
 | 路径 | 外层 `DispatchMesh(X,Y,Z)` | 编号与边界 |
 |---|---|---|
@@ -132,9 +132,9 @@ A 的模板将 Y 置零，剔除线程对 Y 写入 `max(Y,n)`。B 的模板将 X
 
 例如有 3 个可见实例，每实例 5 个 Meshlet。A 启动 3 个 AS 组，B 只启动 1 个。B 的第 7 号线程访问第 1 号实例的第 2 号 Meshlet，编号从 0 开始。第 15 号及之后的线程不能读取实例表。两种方式都应测试 15 个包围球。
 
-**组内传递。** AS 仅加载需要的实例变换、局部球及剔除平面，沿用 [`MeshletFrustum.hlsli`](../../../MiniEngine/Rendering/Shaders/MeshletFrustum.hlsli) 的变换、平面投影半径和容差。相切、非均匀缩放及剪切的判定与实例剔除和 CPU 参考一致。主深度和主颜色使用相同的主相机参数，阴影使用光源视图。首版不增加“实例完全位于视锥内”的快捷分支，只有测量确认重复测试是主要成本后再评估。
+**组内传递。** AS 仅加载需要的实例变换、局部球及剔除平面，沿用 [`MeshletFrustum.hlsli`](../../../MiniEngine/Rendering/Shaders/MeshletFrustum.hlsli) 的变换、平面投影半径和容差。相切、非均匀缩放及剪切的判定与实例剔除和 CPU 参考一致。两次主视图测试使用同一份常量。首版不增加“实例完全位于视锥内”的快捷分支，只有测量确认重复测试是主要成本后再评估。
 
-每个 AS 组用一块临时数据（payload）保存最多 32 对编号。第一项在 CPU 直绘时是根常量中的变换编号 `transformIndex`，在间接绘制时是可见实例槽号 `visibleBase + i`。第二项均为 `firstMeshlet + j`。组内线程 0 将共享计数清零，全组同步。通过测试的线程对共享计数原子加一，用返回的旧值写入对应位置。全组再次同步后读取最终计数。这样无需假设一个线程组恰好是一个 Wave。越界线程不取数，也不提前退出同步。全组在一致的控制流中只调用一次 `DispatchMesh(通过数,1,1,payload)`，零通过也走同一调用。子 MS 的 `SV_GroupID.x` 从零重新编号，只索引本组载荷。几何编号沿用该命令的根常量。详见 [AS 调度和组编号规则](https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html#dispatchmesh-intrinsic)。
+每个 AS 组用一块临时数据（payload）保存最多 32 个 `uint2(visibleSlot, meshletID)`，两项均已加上本段起点。组内线程 0 将共享计数清零，全组同步。通过测试的线程对共享计数原子加一，用返回的旧值写入对应位置。全组再次同步后读取最终计数。这样无需假设一个线程组恰好是一个 Wave。越界线程不取数，也不提前退出同步。全组在一致的控制流中只调用一次 `DispatchMesh(通过数,1,1,payload)`，零通过也走同一调用。子 MS 的 `SV_GroupID.x` 从零重新编号，只索引本组载荷。几何编号沿用该命令的根常量。详见 [AS 调度和组编号规则](https://microsoft.github.io/DirectX-Specs/d3d/MeshShader.html#dispatchmesh-intrinsic)。
 
 **选型依据。** 按现有 Bistro 缓存全量间接候选估算，2,567 个实例中有 1,740 个不足 8 个 Meshlet。假设全部进入 AS，按组累加 `V×ceil(K/32)` 和 `ceil(V×K/32)`，分别得到 4,169 和 2,488 组，70,201 个候选对应的有效线程比例为 52.6% 和 88.2%。这是分配估算，全量档实际不会执行 AS。两版用同一编译选择同时切换实例剔除写法和 AS 读法，不增加用户菜单。在正确性一致的前提下，只有 B 的整帧 GPU 收益超过测量波动且 CPU 无可重复回退时才保留 B，否则保留 A。最终方案仍须单独通过第 8 节。
 
@@ -152,7 +152,7 @@ A 的模板将 Y 置零，剔除线程对 Y 写入 `max(Y,n)`。B 的模板将 X
 
 **管线与绑定。** `Core/PipelineState.*` 的 `MeshPSO::FinalizeMesh` 增加可选 AS 字节码，将其纳入管线状态流和缓存键。`MeshletPipeline` 为直接 MS、全量间接 MS、AS + MS 分开选择着色器。两种间接档共享根签名和按语义管线排列的槽位，每个批次保存匹配的全量与剔除 PSO，不能因某一档恰好共用 PSO 就合并另一档不兼容的命令。场景初始化预建，绘制时显式传入生效模式。保留 Tier 1、SM 6.5、Device2、List6 及间接绑定 Tier 2 和 WaveOps 检查。
 
-- `b0 space3` 为路径对应的根常量，`b1` 为原全局常量。两条 AS 路径均使用 `b2 space3`。直绘从当前视图填充 `CullConstants`，间接绘制复用实例剔除的观察矩阵和六个平面。`CullConstants.hlsli` 让计算入口沿用 `b0`，AS 入口使用 `b2 space3`，两者共享字段定义。主视图数据保留到主颜色结束。
+- `b0 space3` 为路径对应的根常量，`b1` 为原全局常量。间接增加 `b2 space3`，从该次实例剔除的 `CullConstants` 绑定同一视图的观察矩阵和六个平面。`CullConstants.hlsli` 让计算入口沿用 `b0`，AS 入口使用 `b2 space3`，两者共享字段定义。主视图数据保留到主颜色结束。
 - 保留 `t0 space3` 几何表、`t1 space2` 变换、`t3 space2` 材质。直接档保留 `t1 space3` 单模型和 `t20` 关节。间接档用 `t2 space2` 绑定 8 字节实例表，`t0 space4` 起绑定模型数组。AS 和 MS 共读的项对两阶段可见。移除旧绘制侧对象、组、可见对、分批索引及直接变换编号表。像素阶段的公共纹理、材质纹理及采样器按现有空间绑定。
 - `Rendering.vcxproj` 及筛选器登记 `as_6_5`、对应 `ms_6_5` 入口和包含文件。移除 `ExpandMeshletsCS`、`BuildComputeArgsCS`、`CullMeshletsCS`、`BuildMeshDispatchArgsCS` 文件及引用。保留 Indexed 使用的 `BuildDrawCommandsCS`。
 

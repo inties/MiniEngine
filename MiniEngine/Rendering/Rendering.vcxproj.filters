@@ -144,9 +144,6 @@
     <FxCompile Include="Shaders\VerifyCullMeshletInstancesCS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>
-    <FxCompile Include="Shaders\DirectMeshletAS.hlsl">
-      <Filter>Shaders</Filter>
-    </FxCompile>
     <FxCompile Include="Shaders\MeshletAS.hlsl">
       <Filter>Shaders</Filter>
     </FxCompile>

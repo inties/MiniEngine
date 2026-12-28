@@ -57,11 +57,11 @@
 
 先保留现有的 Meshlet 缓存编码 1，便于单独衡量提交方式的影响。以下渲染文件位于 `MiniEngine/Rendering/`，着色器在其 `Shaders/` 目录下。
 
-CPU 按排好的顺序逐个绘制对象。CPU 和 GPU Cull 在实例剔除后对相同的候选使用放大着色器（AS）筛选实例内部的小块（Meshlet），仅为保留的块启动网格着色器（MS）。Indirect All 直接启动 MS 绘制所有符合间接绘制条件的实例。
+CPU 按排好的顺序逐个绘制对象。Indirect All 直接绘制所有符合间接绘制条件的实例。这两条路径都直接启动网格着色器（MS）。GPU Cull 先排除完全在视野外的实例，再由放大着色器（AS）筛选实例内部的小块（Meshlet），仅为保留的块启动 MS。
 
 - [x] 7.1 先把数据读取从 `MeshletMS.hlsli` 的几何处理代码中移出。参照 `DefaultVS.hlsl`，由 `ObjectAccess.hlsli` 读取变换和材质编号，`MeshletData.hlsli` 定义字段，新增的 `MeshletAccess.hlsli` 选择模型缓冲并解码几何。按设计第 5 节检查直接、间接和镂空变体。MS 主体应能共用 `VertexTransform.hlsli` 和 `MaterialAccess.hlsli`，无需按提交方式分支、查剔除表或计算字节地址。Indexed 的资源绑定保持不变。
 
-- [x] 7.2 在 `CpuRenderer.cpp` 和 `MeshletPipeline.*` 中按排好的绘制项逐个传入变换编号，删除相邻实例合并和 `TransformIDs` 上传。按设计第 1 节检查每条直接命令。每次调度只覆盖一个对象的 K 个连续 Meshlet，超过 65,535 个时才分段。相邻对象各用自己的变换，候选项派发 `ceil(K / 32)` 个 AS 组，透明物体和含蒙皮模型仍直接启动 MS。
+- [x] 7.2 在 `CpuRenderer.cpp` 和 `MeshletPipeline.*` 中按排好的绘制项逐个传入变换编号，删除相邻实例合并和 `TransformIDs` 上传。按设计第 1 节检查每条直接命令。每次 `DispatchMesh(K,1,1)` 只画一个对象的 K 个连续 Meshlet，超过 65,535 个时才分段。相邻对象各用自己的变换，不运行 AS，透明排序和蒙皮姿态沿用原逻辑。
 
 - [x] 7.3 按设计第 5 节让 `MiniEngine/Core/PipelineState.*` 支持可选的 AS 字节码，并把它计入管线缓存键。`MeshletPipeline.*` 为两种间接方式共用一份根签名，约定相同的资源绑定位置。检查缓存能区分 Indirect All 的 MS 管线和 GPU Cull 的 AS + MS 管线。
 
@@ -109,7 +109,7 @@ CPU 按排好的顺序逐个绘制对象。CPU 和 GPU Cull 在实例剔除后�
   | `Geometry Pipeline` 选择的几何 | CPU Culling，`Drawing Mode` 选 `CPU` | GPU Driven Culling，`Drawing Mode` 选 `GPU Cull` |
   |---|---|---|
   | Indexed（传统索引绘制） | CPU 剔除后直接绘制索引 | GPU 剔除后间接绘制索引 |
-  | Meshlet（网格着色器绘制） | CPU 剔除实例后由 AS 筛选候选，透明物体和含蒙皮的整个模型直接启动 MS | GPU 剔除实例后由 AS 筛选，MS 绘制 |
+  | Meshlet（网格着色器绘制） | CPU 剔除后直接启动 MS | GPU 剔除实例后由 AS 筛选，MS 绘制 |
 
   - **实际模式**　调试日志中的 `effective` 应与所选几何和提交方式一致。发生回退时，该组合尚未验证。
   - **画面**　按表格同一列比较 Indexed 和 Meshlet 的主深度、阴影深度及后处理前颜色。漏画、重复绘制或无法解释的差异均不通过。

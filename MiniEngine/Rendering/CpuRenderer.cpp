@@ -1,6 +1,5 @@
 #include "CpuRenderer.h"
 
-#include "MeshDispatchLayout.h"
 #include "MeshPipeline.h"
 #include "Renderer.h"
 #include "../Core/CommandContext.h"
@@ -126,7 +125,7 @@ namespace
 }
 
 bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
-    const MeshletGeometryResources* meshlets, const std::vector<uint32_t>& meshletCullItems, std::wstring& error)
+    const MeshletGeometryResources* meshlets, std::wstring& error)
 {
     m_Indexed = indexed;
     m_Meshlets = meshlets;
@@ -137,8 +136,6 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
     // Keep the first-seen Indexed variant order for equal-distance blending.
     std::map<MeshPipelineKey, uint32_t> transparentOrder;
     m_Pipelines.resize(data.items.size());
-    for (uint32_t i : meshletCullItems)
-        m_Pipelines[i].cullMeshlets = true;
     for (size_t i = 0; i < data.items.size(); ++i)
     {
         const RenderItem& item = data.items[i];
@@ -150,8 +147,7 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
             MeshPipelineKey key;
             if (!SelectPipeline(pass, separateZ, geometry.attributeFlags, material, key))
                 return true;
-            id = m_Meshlets ? m_MeshletPipeline.Resolve(key, geometry.attributeFlags, error, pipelines.cullMeshlets) :
-                ResolvePSO(key);
+            id = m_Meshlets ? m_MeshletPipeline.Resolve(key, geometry.attributeFlags, error) : ResolvePSO(key);
             if (pass == RenderPass::Transparent)
                 pipelines.transparentOrder = m_Meshlets ?
                     transparentOrder.emplace(key, uint32_t(transparentOrder.size())).first->second : id;
@@ -296,8 +292,7 @@ void CpuRenderer::DrawMeshlets(GraphicsContext& context, const Scene& scene, con
         const auto& item = data.items[draw.itemIndex];
         const auto& mat = data.materials[item.materialIndex];
         const auto& geometry = m_Meshlets->geometries[item.geometryIndex];
-        const bool cull = m_Pipelines[draw.itemIndex].cullMeshlets;
-        context.SetPipelineState(m_MeshletPipeline.Get(draw.psoIndex, cull));
+        context.SetPipelineState(m_MeshletPipeline.Get(draw.psoIndex));
         context.SetBufferSRV(Slot::ModelData, *m_Meshlets->buffers[geometry.bufferIndex]);
         context.SetBufferSRV(Slot::Materials, data.materialBuffer, uint64_t(item.materialIndex) * sizeof(GpuMaterial));
         context.SetDescriptorTable(Slot::Textures, Renderer::TextureHandle(mat.textureTable));
@@ -310,10 +305,9 @@ void CpuRenderer::DrawMeshlets(GraphicsContext& context, const Scene& scene, con
 
         for (uint32_t x = 0; x < geometry.data.meshletCount; )
         {
-            const uint32_t width = std::min(MESH_SEGMENT_LIMIT, geometry.data.meshletCount - x);
+            const uint32_t width = std::min(65535u, geometry.data.meshletCount - x);
             context.SetConstants(Slot::Constants, item.geometryIndex, x, item.transformIndex, mat.baseColorUV);
-            const uint32_t groups = cull ? (width + MESH_AS_THREADS - 1) / MESH_AS_THREADS : width;
-            context.DispatchMesh(groups, 1, 1);
+            context.DispatchMesh(width, 1, 1);
             x += width;
         }
     }

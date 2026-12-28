@@ -3,9 +3,11 @@
 #include "MeshPipeline.h"
 #include "MeshletSubmission.h"
 #include "Renderer.h"
+#include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
 #include "../Core/CommandSignature.h"
 #include "../Core/EngineProfiling.h"
+#include "../Core/Math/Frustum.h"
 #include "../Core/PipelineState.h"
 #include "../Core/RootSignature.h"
 
@@ -321,6 +323,11 @@ namespace
         std::memcpy(&cmd.words[INDIRECT_DRAW_INDEX_VIEW_WORD], &geometry.ib, sizeof(geometry.ib));
         std::memcpy(&cmd.words[INDIRECT_DRAW_ARGUMENTS_WORD], &args, sizeof(args));
         return cmd;
+    }
+
+    void StoreVector4(float dst[4], Vector4 v)
+    {
+        DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(dst), v);
     }
 
     bool BuildPassTemplatesAndBatches(
@@ -708,7 +715,24 @@ void GpuDrivenRenderer::DispatchCull(
     constants.objectCount = m_ObjectCount;
     constants.forceAll = forceAll ? 1u : 0u;
 
-    constants.SetView(camera);
+    const Matrix4& viewMatrix = camera.GetViewMatrix();
+    StoreVector4(constants.viewCols[0], viewMatrix.GetX());
+    StoreVector4(constants.viewCols[1], viewMatrix.GetY());
+    StoreVector4(constants.viewCols[2], viewMatrix.GetZ());
+    StoreVector4(constants.viewCols[3], viewMatrix.GetW());
+
+    const Frustum& frustum = camera.GetViewSpaceFrustum();
+    constexpr Frustum::PlaneID kPlaneOrder[6] =
+    {
+        Frustum::kNearPlane,
+        Frustum::kFarPlane,
+        Frustum::kLeftPlane,
+        Frustum::kRightPlane,
+        Frustum::kTopPlane,
+        Frustum::kBottomPlane
+    };
+    for (uint32_t p = 0; p < 6u; ++p)
+        StoreVector4(constants.frustumPlanes[p], Vector4(frustum.GetFrustumPlane(kPlaneOrder[p])));
 
     for (uint32_t base = 0; base < m_ObjectCount; base += kMaxItemsPerDispatch)
     {
