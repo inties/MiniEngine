@@ -163,9 +163,9 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
         return false;
     }
     if ((indexed.directReady && (!m_Indexed.Initialize(m_Data.models, uploads, errorOut) ||
-            !indexed.cpu.Initialize(m_Data, &m_Indexed, nullptr, errorOut))) ||
+            !indexed.cpu.Initialize(m_Data, &m_Indexed, nullptr, {}, errorOut))) ||
         (meshlet.directReady && (!m_Meshlets.Initialize(m_Data.models, uploads, errorOut) ||
-            !meshlet.cpu.Initialize(m_Data, nullptr, &m_Meshlets, errorOut))))
+            !meshlet.cpu.Initialize(m_Data, nullptr, &m_Meshlets, candidates, errorOut))))
     {
         Shutdown();
         return false;

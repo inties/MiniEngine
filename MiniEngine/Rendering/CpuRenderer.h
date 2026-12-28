@@ -14,7 +14,7 @@ class CpuRenderer
 {
 public:
     bool Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
-        const MeshletGeometryResources* meshlets, std::wstring& error);
+        const MeshletGeometryResources* meshlets, const std::vector<uint32_t>& meshletCullItems, std::wstring& error);
     void Prepare(const Scene& scene, const RenderScene& data, const RenderView& view,
         const FrameOptions& options, const std::vector<uint32_t>& directOnly);
     void Draw(GraphicsContext& context, const Scene& scene, const RenderScene& data,
@@ -32,6 +32,7 @@ private:
         uint32_t opaqueEqual = kInvalidPipeline;
         uint32_t transparent = kInvalidPipeline;
         uint32_t transparentOrder = 0;
+        bool cullMeshlets = false;
     };
 
     struct CpuDrawItem

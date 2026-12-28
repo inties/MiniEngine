@@ -9,11 +9,11 @@ class MeshletPipeline
 {
 public:
     enum Slot { Constants, Globals, Transforms, Materials, Common, Textures, Samplers, GeometryTable,
-        ModelData, Joints, DirectCount };
-    enum IndirectSlot { Instances = ModelData, Models, Frustum, VerifyConstants, Records, IndirectCount };
+        ModelData, Joints, Frustum, DirectCount };
+    enum IndirectSlot { Instances = ModelData, Models, VerifyConstants = Frustum + 1, Records, IndirectCount };
 
     void Initialize(bool indirect);
-    uint32_t Resolve(MeshPipelineKey key, uint32_t attributes, std::wstring& error);
+    uint32_t Resolve(MeshPipelineKey key, uint32_t attributes, std::wstring& error, bool directCull = false);
     void Bind(GraphicsContext& context, const RenderScene& scene, const MeshletGeometryResources& resources,
         const RenderView& view) const;
     uint32_t Find(MeshPipelineKey key, uint32_t attributes) const;

@@ -1,6 +1,7 @@
 #include "RenderScene.h"
 
 #include "Renderer.h"
+#include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
 #include "../Core/GraphicsCore.h"
 #include "../Core/Math/Frustum.h"
@@ -234,6 +235,33 @@ void RenderScene::Shutdown()
     transforms.buffer.Destroy();
     transforms.base.clear();
     transforms.nodeCount = 0;
+}
+
+void CullConstants::SetView(const BaseCamera& camera)
+{
+    const auto store = [](float dst[4], Vector4 v)
+    {
+        DirectX::XMStoreFloat4(reinterpret_cast<DirectX::XMFLOAT4*>(dst), v);
+    };
+
+    const Matrix4& viewMatrix = camera.GetViewMatrix();
+    store(viewCols[0], viewMatrix.GetX());
+    store(viewCols[1], viewMatrix.GetY());
+    store(viewCols[2], viewMatrix.GetZ());
+    store(viewCols[3], viewMatrix.GetW());
+
+    const Frustum& frustum = camera.GetViewSpaceFrustum();
+    constexpr Frustum::PlaneID kPlaneOrder[6] =
+    {
+        Frustum::kNearPlane,
+        Frustum::kFarPlane,
+        Frustum::kLeftPlane,
+        Frustum::kRightPlane,
+        Frustum::kTopPlane,
+        Frustum::kBottomPlane
+    };
+    for (uint32_t p = 0; p < 6u; ++p)
+        store(frustumPlanes[p], Vector4(frustum.GetFrustumPlane(kPlaneOrder[p])));
 }
 
 bool IntersectMeshletSphere(const BoundingSphere& localBounds, const AffineTransform& nodeWorld,

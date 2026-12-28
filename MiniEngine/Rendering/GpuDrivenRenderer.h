@@ -15,16 +15,6 @@ struct SceneTransforms;
 struct MeshletGeometryResources;
 struct MeshletSubmission;
 
-struct alignas(16) CullConstants
-{
-    uint32_t objectCount;
-    uint32_t dispatchBase;
-    uint32_t forceAll;
-    uint32_t passIndex;
-    float viewCols[4][4];
-    float frustumPlanes[6][4];
-};
-
 constexpr std::array<RenderPass, 3> kIndirectPasses = {
     RenderPass::Depth, RenderPass::Opaque, RenderPass::Shadow,
 };

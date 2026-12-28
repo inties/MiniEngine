@@ -58,6 +58,18 @@ static_assert(offsetof(GlobalConstants, SliceCount) == 204);
 static_assert(offsetof(GlobalConstants, NearZ) == 208);
 static_assert(offsetof(GlobalConstants, InvLogStep) == 212);
 
+struct alignas(16) CullConstants
+{
+    uint32_t objectCount;
+    uint32_t dispatchBase;
+    uint32_t forceAll;
+    uint32_t passIndex;
+    float viewCols[4][4];
+    float frustumPlanes[6][4];
+
+    void SetView(const Math::BaseCamera& camera);
+};
+
 struct RenderView
 {
     ViewId id;

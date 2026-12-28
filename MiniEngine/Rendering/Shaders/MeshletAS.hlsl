@@ -1,6 +1,8 @@
 #define MESHLET_AS
 #define AMPLIFIED
+#ifndef DIRECT_MESHLET_AS
 #define GPU_DRIVEN
+#endif
 #include "../MeshDispatchLayout.h"
 #include "MeshletAccess.hlsli"
 #include "CullConstants.hlsli"
@@ -17,9 +19,15 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
     GroupMemoryBarrierWithGroupSync();
 
     uint j = group.x * MESH_AS_THREADS + lane;
+#ifdef GPU_DRIVEN
+    uint instance = visibleBase + group.y;
+#else
+    uint instance = transformIndex;
+    uint meshletCount = min(MESH_SEGMENT_LIMIT, GeometryTable[geometryIndex].meshletCount - firstMeshlet);
+#endif
     if (j < meshletCount)
     {
-        uint2 pair = uint2(visibleBase + group.y, firstMeshlet + j);
+        uint2 pair = uint2(instance, firstMeshlet + j);
 #ifdef VERIFY_MESHLETS
         RecordWork(pair, true);
 #endif
