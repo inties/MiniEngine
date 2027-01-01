@@ -1,6 +1,7 @@
 #pragma once
 
 #define MESH_COMMAND_BYTES 32
+#define MESH_TASK_BYTES 16
 #define MESH_VALID_OFFSET 16
 #define MESH_X_OFFSET 20
 #define MESH_Y_OFFSET 24

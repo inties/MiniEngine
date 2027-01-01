@@ -37,9 +37,13 @@ GpuInitResult MeshletSubmission::Initialize(std::vector<GroupInfo>& infos, const
         }
 
         std::vector<Command> commands;
+        std::vector<Dispatch> dispatches;
+        uint64_t tasks = 0;
         for (const auto& batch : byPipeline)
         {
             const uint32_t first = uint32_t(commands.size());
+            const uint32_t start = uint32_t(dispatches.size());
+            const uint64_t taskBase = tasks;
             for (uint32_t i : batch.second)
             {
                 auto& info = infos[i];
@@ -54,6 +58,13 @@ GpuInitResult MeshletSubmission::Initialize(std::vector<GroupInfo>& infos, const
                 }
                 pass.capacity += uint64_t(group.objectCount) * info.meshletCount;
                 info.first[p] = uint32_t(commands.size());
+                info.dispatch[p] = start;
+                tasks += uint64_t(group.objectCount) * ((info.meshletCount - 1) / MESH_AS_THREADS + 1);
+                if (tasks > UINT32_MAX / MESH_TASK_BYTES)
+                {
+                    reason = L"Meshlet task list exceeds 32-bit byte addressing.";
+                    return GpuInitResult::Unavailable;
+                }
                 for (uint32_t a = 0; a < group.objectCount; a += info.instancesPerSegment)
                 {
                     const uint32_t count = std::min(info.instancesPerSegment, group.objectCount - a);
@@ -66,18 +77,27 @@ GpuInitResult MeshletSubmission::Initialize(std::vector<GroupInfo>& infos, const
                 }
             }
             pass.batches.push_back({batch.first, first, uint32_t(commands.size()) - first});
+            // GPU Cull merges all geometry for this PSO. Indirect All keeps the original 2D commands.
+            const uint32_t taskCount = uint32_t(tasks - taskBase);
+            for (uint32_t j = 0; j < taskCount; j += limit)
+                dispatches.push_back({uint32_t(taskBase) + j, taskCount, {}, 0, 0, 1, 1});
+            pass.dispatches.push_back({batch.first, start, uint32_t(dispatches.size()) - start});
         }
         if (commands.empty())
             continue;
         const uint32_t count = uint32_t(commands.size());
         GpuDrivenRenderer::CreateStaticBuffer(pass.all, L"Meshlet all", count, sizeof(Command), commands.data());
-        for (auto& cmd : commands)
+        const uint32_t heads = uint32_t(dispatches.size());
+        if (tasks * MESH_TASK_BYTES + uint64_t(heads) * sizeof(Dispatch) > UINT32_MAX)
         {
-            cmd.x = (cmd.width + MESH_AS_THREADS - 1) / MESH_AS_THREADS;
-            cmd.y = 0;
+            reason = L"Meshlet dispatch buffer exceeds 32-bit byte addressing.";
+            return GpuInitResult::Unavailable;
         }
-        GpuDrivenRenderer::CreateStaticBuffer(pass.zero, L"Meshlet templates", count, sizeof(Command), commands.data());
-        pass.args.Create(L"Meshlet commands", count, sizeof(Command));
+        // Dispatch headers and their compact AS task lists share one UAV.
+        for (auto& cmd : dispatches)
+            cmd.taskOffset = heads * MESH_COMMAND_BYTES + MESH_TASK_BYTES * cmd.taskOffset;
+        GpuDrivenRenderer::CreateStaticBuffer(pass.zero, L"Meshlet dispatch headers", heads, sizeof(Dispatch), dispatches.data());
+        pass.args.Create(L"Meshlet dispatches and tasks", heads * (MESH_COMMAND_BYTES / MESH_TASK_BYTES) + uint32_t(tasks), MESH_TASK_BYTES);
     }
 
     std::vector<Instance> instances;
@@ -147,9 +167,12 @@ void MeshletSubmission::Draw(GraphicsContext& context, const GpuBuffer& visible,
         context.SetBufferUAV(MeshletPipeline::Records, pass.records);
     }
     auto& args = cull ? static_cast<ByteAddressBuffer&>(pass.args) : pass.all;
-    for (uint32_t i = 0; i < pass.batches.size(); ++i)
+    if (cull)
+        context.SetBufferSRV(MeshletPipeline::Tasks, args);
+    const auto& batches = cull ? pass.dispatches : pass.batches;
+    for (uint32_t i = 0; i < batches.size(); ++i)
     {
-        const auto& batch = pass.batches[i];
+        const auto& batch = batches[i];
         context.SetPipelineState(pipeline.Get(batch.psoID, cull, verify));
         if (verify)
             context.SetConstants(MeshletPipeline::VerifyConstants, i, uint32_t(pass.capacity));

@@ -10,7 +10,7 @@ class MeshletPipeline
 public:
     enum Slot { Constants, Globals, Transforms, Materials, Common, Textures, Samplers, GeometryTable,
         ModelData, Joints, DirectCount };
-    enum IndirectSlot { Instances = ModelData, Models, Frustum, VerifyConstants, Records, IndirectCount };
+    enum IndirectSlot { Instances = ModelData, Models, Frustum, VerifyConstants, Records, Tasks, IndirectCount };
 
     void Initialize(bool indirect);
     uint32_t Resolve(MeshPipelineKey key, uint32_t attributes, std::wstring& error);

@@ -850,7 +850,7 @@ void GpuDrivenFrameVerifier::RecordMeshlets(GraphicsContext& context, bool all)
         CopyDiagnosticBuffer(m_Recorded, context, dst, L"Diag Meshlet RB",
             {&src, state, state != D3D12_RESOURCE_STATE_GENERIC_READ}, src.GetElementCount(), src.GetElementSize());
     };
-    constexpr auto indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT;
+    const auto indirect = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     constexpr auto fixed = D3D12_RESOURCE_STATE_GENERIC_READ;
     copy(m_GroupInfo, m_Mesh->groupTable, fixed);
 
@@ -895,7 +895,8 @@ void GpuDrivenFrameVerifier::RecordMeshlets(GraphicsContext& context, bool all)
         if (all)
             copy(dst.args, src.all, fixed);
         else
-            copy(dst.args, src.args, indirect);
+            CopyDiagnosticBuffer(m_Recorded, context, dst.args, L"Diag Meshlet dispatch headers",
+                {&src.args, indirect, true}, src.zero.GetElementCount(), sizeof(MeshletSubmission::Dispatch));
         copy(dst.records, src.records, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
 }
@@ -1005,7 +1006,26 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
         ScopedReadbackMap args(buffers.args), records(buffers.records);
         if (!args.data || !records.data)
             return label + L"cannot map Meshlet command or work readback";
-        const uint32_t slots = buffers.args.GetElementCount();
+        const auto checkCommand = [&](uint32_t slot, const auto& ref) -> std::wstring
+        {
+            uint32_t words[8];
+            std::memcpy(words, &ref, sizeof(ref));
+            for (uint32_t w = 0; w < 8; ++w)
+            {
+                const auto actual = args.As<uint32_t>()[size_t(slot) * 8 + w];
+                if (words[w] != actual)
+                    return label + L"slot=" + to_wstring(slot) + L" word=" + to_wstring(w) +
+                        L" expected=" + to_wstring(words[w]) + L" actual=" + to_wstring(actual);
+            }
+            return {};
+        };
+        if (all && buffers.args.GetElementCount() != pass.all.GetElementCount())
+            return label + L"slots expected=" + to_wstring(pass.all.GetElementCount()) +
+                L" actual=" + to_wstring(buffers.args.GetElementCount());
+        if (!all && pass.dispatches.size() != pass.batches.size())
+            return label + L"invalid dispatch batch count";
+        const uint32_t slots = pass.all.GetElementCount();
+        std::vector<uint32_t> tasks(pass.batches.size()), capacity(pass.batches.size());
         std::vector<uint32_t> batches(slots, UINT32_MAX);
         uint32_t end = 0;
         for (uint32_t b = 0; b < pass.batches.size(); ++b)
@@ -1036,6 +1056,14 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
             if (slot >= slots || info.meshletCount != m || info.instancesPerSegment != h)
                 return label + L"group=" + to_wstring(g) + L" invalid segment start=" + to_wstring(slot);
             const uint32_t batch = batches[slot];
+            if (!all)
+            {
+                if (batch >= pass.dispatches.size() || info.dispatch[p] != pass.dispatches[batch].firstCommand)
+                    return label + L"invalid task range for group=" + to_wstring(g);
+                const uint32_t n = (m - 1) / MESH_AS_THREADS + 1;
+                tasks[batch] += counts[g] * n;
+                capacity[batch] += range.objectCount * n;
+            }
             for (uint32_t j = 0; j < range.objectCount; ++j)
             {
                 const auto i = m_Mesh->itemIndices[range.firstObject + j];
@@ -1050,6 +1078,8 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
                         L" actual batch=" + to_wstring(batch);
                 itemBatch[i] = batch;
             }
+            if (!all)
+                continue;
             for (uint32_t a = 0; a < range.objectCount; a += h)
             {
                 const uint32_t v = counts[g] > a ? std::min(h, counts[g] - a) : 0;
@@ -1057,29 +1087,49 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
                 {
                     const uint32_t k = std::min(65535u, m - b);
                     const Command ref{info.geometryIndex, range.firstObject + a, b, k, 0,
-                        all ? k : (k + 31) / 32, v, 1};
+                        k, v, 1};
                     if (slot >= slots || batches[slot] != batch)
                         return label + L"missing or duplicate slot=" + to_wstring(slot) + L" group=" + to_wstring(g);
                     batches[slot] = UINT32_MAX;
-                    uint32_t words[8];
-                    std::memcpy(words, &ref, sizeof(ref));
-                    for (uint32_t w = 0; w < 8; ++w)
-                    {
-                        const auto actual = args.As<uint32_t>()[8 * slot + w];
-                        if (words[w] != actual)
-                            return label + L"slot=" + to_wstring(slot) + L" word=" + to_wstring(w) +
-                                L" expected=" + to_wstring(words[w]) + L" actual=" + to_wstring(actual);
-                    }
+                    const auto error = checkCommand(slot, ref);
+                    if (!error.empty())
+                        return error;
                     nonEmpty += v != 0;
-                    if (!all)
-                        asGroups += uint64_t(ref.x) * ref.y;
                     ++slot;
                     b += k;
                 }
             }
         }
-        if (std::find_if(batches.begin(), batches.end(), [](uint32_t b) { return b != UINT32_MAX; }) != batches.end())
+        if (all && std::find_if(batches.begin(), batches.end(), [](uint32_t b) { return b != UINT32_MAX; }) != batches.end())
             return label + L"unclaimed command";
+        if (!all)
+        {
+            using Dispatch = MeshletSubmission::Dispatch;
+            uint32_t offset = uint32_t(buffers.args.GetBufferSize());
+            for (uint32_t b = 0; b < pass.dispatches.size(); ++b)
+            {
+                const auto& batch = pass.dispatches[b];
+                if (batch.psoID != pass.batches[b].psoID || !capacity[b] ||
+                    batch.capacity != (capacity[b] - 1) / MESH_SEGMENT_LIMIT + 1 ||
+                    uint64_t(batch.firstCommand) + batch.capacity > buffers.args.GetElementCount())
+                    return label + L"invalid dispatch range for batch=" + to_wstring(b);
+                for (uint32_t j = 0; j < batch.capacity; ++j)
+                {
+                    const uint32_t x = std::min(tasks[b], MESH_SEGMENT_LIMIT);
+                    const uint32_t reserved = j == 0 && batch.capacity > 1 ? tasks[b] : 0;
+                    const Dispatch ref{offset, capacity[b], {}, reserved, x, 1, 1};
+                    const auto error = checkCommand(batch.firstCommand + j, ref);
+                    if (!error.empty())
+                        return error;
+                    nonEmpty += x != 0;
+                    asGroups += x;
+                    tasks[b] -= x;
+                    offset += std::min(capacity[b] - j * MESH_SEGMENT_LIMIT, MESH_SEGMENT_LIMIT) * MESH_TASK_BYTES;
+                }
+            }
+            if (offset != pass.args.GetBufferSize())
+                return label + L"invalid task list size";
+        }
 
         const auto* header = records.As<uint32_t>();
         if (!header)
@@ -1120,7 +1170,7 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
 
         std::wostringstream line;
         line << L"  Pass " << PassName(id) << L": indirectCalls=" << pass.batches.size()
-             << L", slots=" << slots << L", nonEmpty=" << nonEmpty << L", asGroups=" << asGroups
+             << L", slots=" << buffers.args.GetElementCount() << L", nonEmpty=" << nonEmpty << L", asGroups=" << asGroups
              << L", candidates=" << header[0] << L", msGroups=" << header[1] << L", triangles=" << triangles;
         EmitDiagnosticLine(line.str());
     }

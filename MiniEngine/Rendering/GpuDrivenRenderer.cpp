@@ -754,7 +754,8 @@ void GpuDrivenRenderer::DispatchCull(
 
     forMeshOutputs([&](MeshletSubmission::Pass& pass)
     {
-        gfxContext.TransitionResource(pass.args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        gfxContext.TransitionResource(pass.args, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT |
+            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     });
     gfxContext.TransitionResource(view.visibleIDs, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     gfxContext.TransitionResource(view.instanceCounts, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);

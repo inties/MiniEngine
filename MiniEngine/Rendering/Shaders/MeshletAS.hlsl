@@ -1,36 +1,57 @@
 #define MESHLET_AS
 #define AMPLIFIED
 #define GPU_DRIVEN
-#include "../MeshDispatchLayout.h"
 #include "MeshletAccess.hlsli"
 #include "CullConstants.hlsli"
 #include "MeshletFrustum.hlsli"
 
-groupshared MeshletPayload outputPairs;
+ByteAddressBuffer Tasks : register(t1, space3);
+groupshared MeshletPayload outputWork;
 groupshared uint visibleCount;
 
 [numthreads(MESH_AS_THREADS, 1, 1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex)
 {
-    if (lane == 0)
-        visibleCount = 0;
-    GroupMemoryBarrierWithGroupSync();
-
-    uint j = group.x * MESH_AS_THREADS + lane;
-    if (j < meshletCount)
+    uint4 task = Tasks.Load4(taskOffset + MESH_TASK_BYTES * group.x);
+    uint slot = task.y;
+    uint meshlet = task.z + lane;
+    bool visible = false;
+    if (meshlet < task.w)
     {
-        uint2 pair = uint2(visibleBase + group.y, firstMeshlet + j);
 #ifdef VERIFY_MESHLETS
-        RecordWork(pair, true);
+        RecordWork(task.x, uint2(slot, meshlet), true);
 #endif
-        TransformData transform = LoadTransform(LoadObject(pair.x).transformIndex);
-        if (IntersectsMeshletSphere(LoadBounds(pair.y), transform))
+        TransformData transform = LoadTransform(LoadObject(slot).transformIndex);
+        visible = IntersectsMeshletSphere(LoadBounds(task.x, meshlet), transform);
+    }
+
+    if (lane == 0)
+    {
+        outputWork.visibleSlot = slot;
+        outputWork.geometry = task.x;
+    }
+
+    uint count;
+    if (WaveGetLaneCount() >= MESH_AS_THREADS)
+    {
+        uint index = WavePrefixCountBits(visible);
+        count = WaveActiveCountBits(visible);
+        if (visible)
+            outputWork.meshlets[index] = meshlet;
+    }
+    else
+    {
+        if (lane == 0)
+            visibleCount = 0;
+        GroupMemoryBarrierWithGroupSync();
+        if (visible)
         {
             uint index;
             InterlockedAdd(visibleCount, 1, index);
-            outputPairs.pairs[index] = pair;
+            outputWork.meshlets[index] = meshlet;
         }
+        GroupMemoryBarrierWithGroupSync();
+        count = visibleCount;
     }
-    GroupMemoryBarrierWithGroupSync();
-    DispatchMesh(visibleCount, 1, 1, outputPairs);
+    DispatchMesh(count, 1, 1, outputWork);
 }

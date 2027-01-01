@@ -2,6 +2,9 @@
 #if !(MESH_LAYOUT & 1)
 #define NO_TANGENT_FRAME
 #endif
+#if !(MESH_LAYOUT & 4)
+#define NO_SECOND_UV
+#endif
 #if MESH_LAYOUT & 8
 #define ENABLE_SKINNING
 #endif
@@ -34,7 +37,7 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
     out vertices Vertex verticesOut[64], out indices uint3 trianglesOut[126])
 {
 #ifdef AMPLIFIED
-    MeshletWork work = LoadWork(group, lane, inputPayload.pairs[group.x]);
+    MeshletWork work = LoadWork(group, lane, inputPayload.geometry, uint2(inputPayload.visibleSlot, inputPayload.meshlets[group.x]));
 #else
     MeshletWork work = LoadWork(group, lane);
 #endif
@@ -72,7 +75,9 @@ void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
 #ifndef NO_TANGENT_FRAME
     result.tangent = float4(mul(NormalMatrix(transform), v.tangent.xyz), v.tangent.w);
 #endif
-    result.uv1 = v.uv1; // Missing UV1 stays zero, as in the cutout depth pass.
+#ifndef NO_SECOND_UV
+    result.uv1 = v.uv1;
+#endif
 #endif
 #if defined(ENABLE_ALPHATEST) || !defined(DEPTH_PASS)
     result.uv0 = v.uv0;

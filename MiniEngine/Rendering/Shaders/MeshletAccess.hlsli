@@ -7,7 +7,11 @@ StructuredBuffer<GpuMeshletGeometry> GeometryTable : register(t0, space3);
 #ifdef GPU_DRIVEN
 cbuffer DispatchConstants : register(b0, space3)
 {
+#ifdef AMPLIFIED
+    uint taskOffset;
+#else
     uint geometryIndex, visibleBase, firstMeshlet, meshletCount, validInstances;
+#endif
 }
 ByteAddressBuffer Models[] : register(t0, space4);
 #else
@@ -29,7 +33,7 @@ struct MeshletWork
 cbuffer VerifyConstants : register(b3, space3) { uint batchID, capacity; }
 RWByteAddressBuffer Records : register(u0, space3);
 
-void RecordWork(uint2 pair, bool candidate)
+void RecordWork(uint geometry, uint2 pair, bool candidate)
 {
     uint index;
     Records.InterlockedAdd(candidate ? 0 : 4, 1, index);
@@ -42,27 +46,29 @@ void RecordWork(uint2 pair, bool candidate)
     if (!candidate)
         index += capacity;
 #endif
-    Records.Store4(16 + index * 16, uint4(batchID, geometryIndex, pair));
+    Records.Store4(16 + index * 16, uint4(batchID, geometry, pair));
 }
 #endif
 
 MeshletWork LoadWork(uint3 group, uint lane
 #ifdef AMPLIFIED
-    , uint2 pair
+    , uint geometry, uint2 pair
 #endif
 )
 {
 #if !defined(AMPLIFIED) && defined(GPU_DRIVEN)
+    uint geometry = geometryIndex;
     uint2 pair = uint2(visibleBase + group.y, firstMeshlet + group.x);
 #elif !defined(AMPLIFIED)
+    uint geometry = geometryIndex;
     uint2 pair = uint2(transformIndex, firstMeshlet + group.x);
 #endif
 #ifdef VERIFY_MESHLETS
     if (lane == 0)
-        RecordWork(pair, false);
+        RecordWork(geometry, pair, false);
 #endif
     MeshletWork work;
-    work.geometry = GeometryTable[geometryIndex];
+    work.geometry = GeometryTable[geometry];
     work.meshlet = pair.y;
     work.obj = LoadObject(pair.x);
     return work;
@@ -77,9 +83,9 @@ ByteAddressBuffer LoadModel(GpuMeshletGeometry g)
 #endif
 }
 
-float4 LoadBounds(uint meshlet)
+float4 LoadBounds(uint geometry, uint meshlet)
 {
-    GpuMeshletGeometry g = GeometryTable[geometryIndex];
+    GpuMeshletGeometry g = GeometryTable[geometry];
     return asfloat(LoadModel(g).Load4(g.meshletBoundsOffset + 16 * meshlet));
 }
 

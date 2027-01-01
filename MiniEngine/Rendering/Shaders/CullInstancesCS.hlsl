@@ -12,7 +12,6 @@ RWByteAddressBuffer InstanceCounts          : register(u1);
 #ifdef MESHLET_CULL
 #include "MeshletFrustum.hlsli"
 #include "MeshletData.hlsli"
-#include "../MeshDispatchLayout.h"
 
 StructuredBuffer<GroupInfo> MeshGroups : register(t3);
 RWByteAddressBuffer DepthCommands : register(u2);
@@ -21,12 +20,23 @@ RWByteAddressBuffer ColorCommands : register(u3);
 RWByteAddressBuffer ObjectIDs : register(u4);
 #endif
 
-void UpdateCommand(RWByteAddressBuffer commands, uint first, uint segment, uint count)
+uint ReserveTasks(RWByteAddressBuffer commands, uint dispatch, uint count)
 {
-    if (first == 0xffffffff)
-        return;
-    uint offset = (first + segment) * MESH_COMMAND_BYTES;
-    commands.InterlockedMax(offset + MESH_Y_OFFSET, count);
+    // The common case uses DispatchMesh.X itself as the append counter.
+    uint offset = dispatch * MESH_COMMAND_BYTES;
+    uint2 header = commands.Load2(offset);
+    uint base;
+    if (header.y <= MESH_SEGMENT_LIMIT)
+        commands.InterlockedAdd(offset + MESH_X_OFFSET, count, base);
+    else
+    {
+        // A PSO with more than 65535 tasks spans consecutive dispatches.
+        commands.InterlockedAdd(offset + MESH_VALID_OFFSET, count, base);
+        for (uint i = base / MESH_SEGMENT_LIMIT; i * MESH_SEGMENT_LIMIT < base + count; ++i)
+            commands.InterlockedMax(offset + i * MESH_COMMAND_BYTES + MESH_X_OFFSET,
+                min(MESH_SEGMENT_LIMIT, base + count - i * MESH_SEGMENT_LIMIT));
+    }
+    return header.x + MESH_TASK_BYTES * base;
 }
 
 bool IntersectsViewFrustum(GpuObject obj)
@@ -90,15 +100,17 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
     GroupInfo info = MeshGroups[groupID];
     if (!info.meshletCount)
         return;
-    uint row = rank / info.instancesPerSegment;
-    uint count = rank % info.instancesPerSegment + 1;
-    uint columns = 1 + (info.meshletCount - 1) / MESH_SEGMENT_LIMIT;
-    for (uint col = 0; col < columns; ++col)
+    uint tasks = (info.meshletCount - 1) / MESH_AS_THREADS + 1;
+    uint depth = ReserveTasks(DepthCommands, passIndex == 2 ? info.shadowDispatch : info.depthDispatch, tasks);
+    uint color = 0;
+    if (passIndex == 1)
+        color = ReserveTasks(ColorCommands, info.opaqueDispatch, tasks);
+    for (uint j = 0; j < tasks; ++j)
     {
-        uint segment = row * columns + col;
-        UpdateCommand(DepthCommands, passIndex == 2 ? info.shadowFirst : info.depthFirst, segment, count);
+        uint4 task = uint4(info.geometryIndex, slot, j * MESH_AS_THREADS, info.meshletCount);
+        DepthCommands.Store4(depth + MESH_TASK_BYTES * j, task);
         if (passIndex == 1)
-            UpdateCommand(ColorCommands, info.opaqueFirst, segment, count);
+            ColorCommands.Store4(color + MESH_TASK_BYTES * j, task);
     }
 #else
     bool keep = (forceAll != 0u) || IntersectsViewFrustum(obj);

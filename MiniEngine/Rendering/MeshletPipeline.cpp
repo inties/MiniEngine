@@ -3,10 +3,14 @@
 #include "../Core/CommandContext.h"
 
 #include "CompiledShaders/CutoutDepthPS.h"
+#include "CompiledShaders/DefaultNoTangentNoUV1PS.h"
 #include "CompiledShaders/DefaultNoTangentPS.h"
+#include "CompiledShaders/DefaultNoUV1PS.h"
 #include "CompiledShaders/DefaultPS.h"
 #include "CompiledShaders/GpuCutoutDepthPS.h"
+#include "CompiledShaders/GpuDefaultNoTangentNoUV1PS.h"
 #include "CompiledShaders/GpuDefaultNoTangentPS.h"
+#include "CompiledShaders/GpuDefaultNoUV1PS.h"
 #include "CompiledShaders/GpuDefaultPS.h"
 
 #include "CompiledShaders/MeshletAS.h"
@@ -55,17 +59,21 @@ namespace
         return Color[path][layout];
     }
 
-    const D3D12_SHADER_BYTECODE PS[2][4] = {
+    const D3D12_SHADER_BYTECODE PS[2][6] = {
         {
             {},
             {g_pCutoutDepthPS, sizeof(g_pCutoutDepthPS)},
+            {g_pDefaultNoTangentNoUV1PS, sizeof(g_pDefaultNoTangentNoUV1PS)},
             {g_pDefaultNoTangentPS, sizeof(g_pDefaultNoTangentPS)},
+            {g_pDefaultNoUV1PS, sizeof(g_pDefaultNoUV1PS)},
             {g_pDefaultPS, sizeof(g_pDefaultPS)}
         },
         {
             {},
             {g_pGpuCutoutDepthPS, sizeof(g_pGpuCutoutDepthPS)},
+            {g_pGpuDefaultNoTangentNoUV1PS, sizeof(g_pGpuDefaultNoTangentNoUV1PS)},
             {g_pGpuDefaultNoTangentPS, sizeof(g_pGpuDefaultNoTangentPS)},
+            {g_pGpuDefaultNoUV1PS, sizeof(g_pGpuDefaultNoUV1PS)},
             {g_pGpuDefaultPS, sizeof(g_pGpuDefaultPS)}
         }
     };
@@ -96,6 +104,7 @@ void MeshletPipeline::Initialize(bool indirect)
         root[Frustum].InitAsConstantBuffer(2, D3D12_SHADER_VISIBILITY_AMPLIFICATION, 3);
         root[VerifyConstants].InitAsConstants(3, 2, ms, 3);
         root[Records].InitAsBufferUAV(0, ms, 3);
+        root[Tasks].InitAsBufferSRV(1, D3D12_SHADER_VISIBILITY_AMPLIFICATION, 3);
         root[Models].InitAsDescriptorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, UINT_MAX, ms, 4);
         mask |= 1u << Models;
     }
@@ -120,7 +129,7 @@ uint32_t MeshletPipeline::Resolve(MeshPipelineKey key, uint32_t attributes, std:
     if (found != m_Ids.end())
         return found->second;
     const uint32_t variant = key.shader == ShaderFamily::DepthOnly ? 0 :
-        key.shader == ShaderFamily::CutoutDepth ? 1 : 2 + ((key.vertexFlags & kHasTangent) != 0);
+        key.shader == ShaderFamily::CutoutDepth ? 1 : 2 + ColorShaderIndex(key.vertexFlags);
     const uint32_t id = uint32_t(m_Pipelines[0].size());
     const uint32_t count = m_Indirect ? 4 : 1;
     for (uint32_t i = 0; i < count; ++i)
