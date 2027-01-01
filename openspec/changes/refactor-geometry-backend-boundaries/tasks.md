@@ -9,7 +9,7 @@
 - [x] 2.1 按设计第 3 节同时调整 MeshPipeline 的 SelectPipeline、Indexed 两处 ResolvePSO、MeshletPipeline 的 Resolve 和 Find 以及调用者。公共键保留全属性，所有键在各自后端按原规则归并。检查纯深度、镂空、蒙皮、透明和普通颜色键，确保查找与创建一致，未产生额外 PSO 或拆批。
 - [x] 2.2 将三处像素着色器变体选择合到 MeshPipeline。用具名路径取代 Meshlet 着色器的隐式编号，核对 Rendering.vcxproj 生成的 AS/MS 入口、切线与 UV1 组合和核验索引。刚性纯深度选择 RigidDepth，完成时只有一处公共像素着色器表，编译入口、字节码选择和专用 VS/MS 布局保持原样。
 - [x] 2.3 新建 IndexedPipeline.h/.cpp 并同步登记 Rendering.vcxproj 与 .filters。迁入直接和间接图形根签名、顶点布局、顶点视图选择、绑定、PSO 创建和去重。检查两份缓存互相独立，原设备关闭入口在签名释放后清理缓存，两个 Renderer 不再维护 Indexed 图形 PSO 表。
-- [ ] 2.4 给 CpuRenderer 增加两种带类型的初始化入口，更新 SceneRenderer 的直接调用。把 Draw 中的索引绘制主体移至 DrawIndexed，与 DrawMeshlets 并列。检查两者共用 Prepare 和排序，保留各自球测试、等距透明顺序、骨骼和材质绑定，循环内无新增后端判断。Profile 增量构建后用同一 Bistro 机位对照两组 CPU 基线。
+- [x] 2.4 给 CpuRenderer 增加两种带类型的初始化入口，更新 SceneRenderer 的直接调用。把 Draw 中的索引绘制主体移至 DrawIndexed，与 DrawMeshlets 并列。检查两者共用 Prepare 和排序，保留各自球测试、等距透明顺序、骨骼和材质绑定，循环内无新增后端判断。Profile 增量构建后用同一 Bistro 机位对照两组 CPU 基线。
 
 ## 3. 实例数据和间接提交
 

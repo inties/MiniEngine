@@ -8,15 +8,25 @@
 #include <algorithm>
 #include <map>
 
-bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
-    const MeshletGeometryResources* meshlets, std::wstring& error)
+bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResources& geometry, std::wstring& error)
 {
-    m_Indexed = indexed;
-    m_Meshlets = meshlets;
-    if (m_Meshlets)
-        m_MeshletPipeline.Initialize(false);
-    else
-        IndexedPipeline::Direct.Initialize();
+    m_Geometry = GeometryPipeline::Indexed;
+    m_Indexed = &geometry;
+    IndexedPipeline::Direct.Initialize();
+    return PreparePipelines(data, error);
+}
+
+bool CpuRenderer::Initialize(const RenderScene& data, const MeshletGeometryResources& geometry, std::wstring& error)
+{
+    m_Geometry = GeometryPipeline::Meshlet;
+    m_Meshlets = &geometry;
+    m_MeshletPipeline.Initialize(false);
+    return PreparePipelines(data, error);
+}
+
+bool CpuRenderer::PreparePipelines(const RenderScene& data, std::wstring& error)
+{
+    const bool meshlet = m_Geometry == GeometryPipeline::Meshlet;
     // Keep the first-seen Indexed variant order for equal-distance blending.
     std::map<MeshPipelineKey, uint32_t> transparentOrder;
     m_Pipelines.resize(data.items.size());
@@ -31,9 +41,9 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
             MeshPipelineKey key;
             if (!SelectPipeline(pass, separateZ, geometry.attributeFlags, material, key))
                 return true;
-            id = m_Meshlets ? m_MeshletPipeline.Resolve(key, error) : IndexedPipeline::Direct.Resolve(key);
+            id = meshlet ? m_MeshletPipeline.Resolve(key, error) : IndexedPipeline::Direct.Resolve(key);
             if (pass == RenderPass::Transparent)
-                pipelines.transparentOrder = m_Meshlets ?
+                pipelines.transparentOrder = meshlet ?
                     transparentOrder.emplace(key, uint32_t(transparentOrder.size())).first->second : id;
             return id != kInvalidPipeline;
         };
@@ -45,6 +55,7 @@ bool CpuRenderer::Initialize(const RenderScene& data, const IndexedGeometryResou
             !prepare(RenderPass::Transparent, true, pipelines.transparent))
         {
             error += L" Could not create a direct draw pipeline for render item " + std::to_wstring(i) + L".";
+            Shutdown();
             return false;
         }
     }
@@ -62,6 +73,7 @@ void CpuRenderer::Prepare(const Scene& scene, const RenderScene& data, const Ren
     for (size_t p = 0; p < count; ++p)
         m_Draws[size_t(passes[p])].clear();
 
+    const auto intersect = m_Geometry == GeometryPipeline::Meshlet ? IntersectMeshletSphere : IntersectMeshSphere;
     const auto collect = [&](uint32_t i)
     {
         const RenderItem& item = data.items[i];
@@ -79,7 +91,6 @@ void CpuRenderer::Prepare(const Scene& scene, const RenderScene& data, const Ren
         const uint32_t node = item.transformIndex - data.transforms.base[item.instanceIndex];
         const auto& world = scene.GetInstance(item.instanceIndex).GetNodeWorldTransforms()[node];
         float distance;
-        const auto intersect = m_Meshlets ? IntersectMeshletSphere : IntersectMeshSphere;
         if (!intersect(Math::BoundingSphere(geometry.localSphere), world, Math::AffineTransform(view.camera.GetViewMatrix()),
             view.camera.GetViewSpaceFrustum(), &distance))
             return;
@@ -126,12 +137,16 @@ void CpuRenderer::Draw(GraphicsContext& context, const Scene& scene, const Rende
     if (draws.empty())
         return;
 
-    if (m_Meshlets)
-    {
+    if (m_Geometry == GeometryPipeline::Meshlet)
         DrawMeshlets(context, scene, data, view, pass);
-        return;
-    }
+    else
+        DrawIndexed(context, scene, data, view, pass);
+}
 
+void CpuRenderer::DrawIndexed(GraphicsContext& context, const Scene& scene, const RenderScene& data,
+    const RenderView& view, RenderPass pass) const
+{
+    const auto& draws = m_Draws[size_t(pass)];
     using Slot = IndexedPipeline;
     IndexedPipeline::Direct.BindDirect(context, view);
 
@@ -199,7 +214,7 @@ void CpuRenderer::Shutdown()
         draws.clear();
     m_Pipelines.clear();
     m_Indexed = nullptr;
-    m_Meshlets = nullptr;
+    m_Geometry = GeometryPipeline::Indexed;
     m_MeshletPipeline.Shutdown();
 }
 
