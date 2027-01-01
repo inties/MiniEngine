@@ -9,6 +9,7 @@
 #include <vector>
 
 class GraphicsContext;
+class RootSignature;
 struct RenderScene;
 struct IndexedGeometryResources;
 struct SceneTransforms;
@@ -112,6 +113,13 @@ struct PipelineBatch
 class GpuDrivenRenderer
 {
 public:
+    enum GpuCullRootBindings
+    {
+        kCullConstantsCBV, kCullObjectsSRV, kCullGroupsSRV, kCullTransformsSRV,
+        kCullVisibleIDsUAV, kCullInstanceCountsUAV, kNumGpuCullRootBindings
+    };
+    static void InitCullBindings(RootSignature& root);
+
     enum View : uint32_t
     {
         kViewMain = 0,
@@ -134,6 +142,7 @@ public:
         };
 
         MeshletSubmission* mesh = nullptr;
+        BufferEntry meshGroups;
         BufferEntry objects;
         BufferEntry groups;
         uint32_t objectCount = 0;
@@ -142,6 +151,7 @@ public:
         struct ViewBuffers
         {
             BufferEntry visibleIDs;
+            BufferEntry objectIDs;
             BufferEntry instanceCounts;
         } views[kViewCount] = {};
 
@@ -152,6 +162,7 @@ public:
             BufferEntry templates;
             BufferEntry args;
             BufferEntry commandCounts;
+            BufferEntry records;
             uint32_t templateCount = 0;
             const PipelineBatch* batches = nullptr;
             uint32_t batchCount = 0;
@@ -178,6 +189,7 @@ public:
 private:
     struct ViewBuffers
     {
+        CullConstants constants = {};
         ByteAddressBuffer visibleIDs;
         ByteAddressBuffer instanceCounts;
 
@@ -219,7 +231,7 @@ private:
     };
 
     void DispatchCull(GraphicsContext& gfxContext, View view, const Math::BaseCamera& camera,
-        const SceneTransforms& transforms, CullConstants& constants, bool verify);
+        const SceneTransforms& transforms, bool needColor, bool verify);
     void DispatchBuild(GraphicsContext& gfxContext, RenderPass pass, View view);
     void CreateGpuResources(
         const std::vector<GpuObject>& objects,

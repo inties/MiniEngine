@@ -64,6 +64,7 @@ private:
         DiagnosticBuffer binRanges;
         DiagnosticBuffer templates;
         DiagnosticBuffer records;
+        size_t dispatchBytes = 0;
         DiagnosticBuffer args;
         DiagnosticBuffer commandCounts;
         uint32_t templateCount = 0;
