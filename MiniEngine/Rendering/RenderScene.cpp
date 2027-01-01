@@ -104,7 +104,8 @@ bool MeshletGeometryResources::Initialize(const std::vector<const Model*>& model
             geometries.push_back({index, d});
         buffers.push_back(std::move(buffer));
     }
-    table.Create(L"Meshlet geometry table", uint32_t(geometries.size()), sizeof(GpuMeshletGeometry), geometries.data());
+    Renderer::CreateStaticBuffer(table, L"Meshlet geometry table", uint32_t(geometries.size()),
+        sizeof(GpuMeshletGeometry), geometries.data());
     return true;
 }
 
