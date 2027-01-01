@@ -1,0 +1,4 @@
+interface:
+  display_name: "渲染性能分析报告"
+  short_description: "围绕功能改动解释整帧性能变化，用关键数据说明收益、代价和原因"
+  default_prompt: "用 $performance-report 根据现有测试数据撰写性能分析报告，先给出结论，再解释这次功能改动如何影响性能。"

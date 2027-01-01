@@ -1,0 +1,4 @@
+interface:
+  display_name: "引擎性能测试"
+  short_description: "对比引擎改动前后的性能，每组一次启动同步采集引擎 CSV、GPU Trace 和 VS CPU Usage"
+  default_prompt: "用 $profile-test 验证本次引擎改动的性能影响，复用已有基线，每组一次启动完成采集。"
