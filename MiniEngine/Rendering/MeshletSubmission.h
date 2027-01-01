@@ -33,9 +33,9 @@ struct MeshletSubmission
         pipeline.Initialize(true);
     }
 
-    uint32_t ResolvePipeline(MeshPipelineKey key, uint32_t attributes, std::wstring& reason)
+    uint32_t ResolvePipeline(MeshPipelineKey key, std::wstring& reason)
     {
-        return pipeline.Resolve(key, attributes, reason);
+        return pipeline.Resolve(key, reason);
     }
     GpuInitResult Initialize(const std::vector<InstanceGroupKey>& keys, const std::vector<InstanceGroup>& groups,
         std::vector<uint32_t>&& items, std::wstring& reason);
@@ -53,7 +53,7 @@ struct MeshletSubmission
 
     const MeshletGeometryResources& Geometry() const { return geometry; }
     const std::vector<uint32_t>& ItemIndices() const { return itemIndices; }
-    uint32_t FindPipeline(MeshPipelineKey key, uint32_t attributes) const { return pipeline.Find(key, attributes); }
+    uint32_t FindPipeline(MeshPipelineKey key) const { return pipeline.Find(key); }
 
 private:
     struct Pass

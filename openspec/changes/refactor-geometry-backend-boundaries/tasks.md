@@ -1,14 +1,14 @@
 ## 1. 实现前的行为与性能基线
 
 - [x] 1.1 对照 [设计](design.md) 和 `git status --short`、`git rev-parse HEAD` 确认实现起点。若晚于 `6a3ccc7d`，核对期间的渲染与上传改动，标明实际基线，避免重复迁移。确认基线只有 CPU 和 GPU Cull 两档，Meshlet 使用按管线合批的任务表。
-- [ ] 1.2 按 [应用说明](../../../MiniEngine/Application/README.md) 复用已有构建并执行 `.\MiniEngine\Application\Build.ps1 -Configuration Profile` 和 `.\MiniEngine\Application\LaunchBistro.ps1 -Configuration Profile`。在支持两种后端的设备上，通过 Renderer 下的 Geometry Pipeline 和 Drawing Mode 往返切换 Indexed、Meshlet 各自的 CPU、GPU Cull。记录调试输出中四组实际生效值、相机和画面，回退结果不能充当对应组合的基线。
-- [ ] 1.3 修改前按第 7 节同样的条件采集基线，保留基线二进制以便对异常组合复测。保留正常帧和单帧核验的独立证据，记录各路径阶段、命令与资源用量。性能采样和核验帧分开，先用短时 CSV 确认波动。预计十几分钟以上的测试先确认必要性，复用已有有效数据时逐项核对版本及条件。
+- [x] 1.2 按 [应用说明](../../../MiniEngine/Application/README.md) 复用已有构建并执行 `.\MiniEngine\Application\Build.ps1 -Configuration Profile` 和 `.\MiniEngine\Application\LaunchBistro.ps1 -Configuration Profile`。在支持两种后端的设备上，通过 Renderer 下的 Geometry Pipeline 和 Drawing Mode 往返切换 Indexed、Meshlet 各自的 CPU、GPU Cull。记录调试输出中四组实际生效值、相机和画面，回退结果不能充当对应组合的基线。
+- [x] 1.3 修改前按第 7 节同样的条件采集基线，保留基线二进制以便对异常组合复测。保留正常帧和单帧核验的独立证据，记录各路径阶段、命令与资源用量。性能采样和核验帧分开，先用短时 CSV 确认波动。预计十几分钟以上的测试先确认必要性，复用已有有效数据时逐项核对版本及条件。
 
 ## 2. 图形管线和直接绘制（分两次提交）
 
-- [ ] 2.1 按设计第 3 节同时调整 MeshPipeline 的 SelectPipeline、Indexed 两处 ResolvePSO、MeshletPipeline 的 Resolve 和 Find 以及调用者。公共键保留全属性，所有键在各自后端按原规则归并。检查纯深度、镂空、蒙皮、透明和普通颜色键，确保查找与创建一致，未产生额外 PSO 或拆批。
-- [ ] 2.2 将三处像素着色器变体选择合到 MeshPipeline。用具名路径取代 Meshlet 着色器的隐式编号，核对 Rendering.vcxproj 生成的 AS/MS 入口、切线与 UV1 组合和核验索引。刚性纯深度选择 RigidDepth，完成时只有一处公共像素着色器表，编译入口、字节码选择和专用 VS/MS 布局保持原样。
-- [ ] 2.3 新建 IndexedPipeline.h/.cpp 并同步登记 Rendering.vcxproj 与 .filters。迁入直接和间接图形根签名、顶点布局、顶点视图选择、绑定、PSO 创建和去重。检查两份缓存互相独立，原设备关闭入口在签名释放后清理缓存，两个 Renderer 不再维护 Indexed 图形 PSO 表。
+- [x] 2.1 按设计第 3 节同时调整 MeshPipeline 的 SelectPipeline、Indexed 两处 ResolvePSO、MeshletPipeline 的 Resolve 和 Find 以及调用者。公共键保留全属性，所有键在各自后端按原规则归并。检查纯深度、镂空、蒙皮、透明和普通颜色键，确保查找与创建一致，未产生额外 PSO 或拆批。
+- [x] 2.2 将三处像素着色器变体选择合到 MeshPipeline。用具名路径取代 Meshlet 着色器的隐式编号，核对 Rendering.vcxproj 生成的 AS/MS 入口、切线与 UV1 组合和核验索引。刚性纯深度选择 RigidDepth，完成时只有一处公共像素着色器表，编译入口、字节码选择和专用 VS/MS 布局保持原样。
+- [x] 2.3 新建 IndexedPipeline.h/.cpp 并同步登记 Rendering.vcxproj 与 .filters。迁入直接和间接图形根签名、顶点布局、顶点视图选择、绑定、PSO 创建和去重。检查两份缓存互相独立，原设备关闭入口在签名释放后清理缓存，两个 Renderer 不再维护 Indexed 图形 PSO 表。
 - [ ] 2.4 给 CpuRenderer 增加两种带类型的初始化入口，更新 SceneRenderer 的直接调用。把 Draw 中的索引绘制主体移至 DrawIndexed，与 DrawMeshlets 并列。检查两者共用 Prepare 和排序，保留各自球测试、等距透明顺序、骨骼和材质绑定，循环内无新增后端判断。Profile 增量构建后用同一 Bistro 机位对照两组 CPU 基线。
 
 ## 3. 实例数据和间接提交

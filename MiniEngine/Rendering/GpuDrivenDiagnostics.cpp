@@ -1018,7 +1018,7 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
                 if (!SelectPipeline(id, true, data.geometries[item.geometryIndex].attributeFlags,
                     data.materials[item.materialIndex], key))
                     return label + L"unexpected item=" + to_wstring(i);
-                const auto pso = m_Mesh->FindPipeline(key, data.geometries[item.geometryIndex].attributeFlags);
+                const auto pso = m_Mesh->FindPipeline(key);
                 if (buffers.batches[batch].psoID != pso)
                     return label + L"item=" + to_wstring(i) + L" expected PSO=" + to_wstring(pso) +
                         L" actual batch=" + to_wstring(batch);

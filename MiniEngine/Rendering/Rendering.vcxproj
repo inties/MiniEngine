@@ -63,6 +63,7 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="IndexedPipeline.h" />
     <ClInclude Include="MeshletSubmission.h" />
     <ClInclude Include="MeshletPipeline.h" />
     <ClInclude Include="IndirectDrawLayout.h" />
@@ -79,6 +80,7 @@
     <ClInclude Include="SceneRenderer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="IndexedPipeline.cpp" />
     <ClCompile Include="MeshletSubmission.cpp" />
     <ClCompile Include="MeshletPipeline.cpp" />
     <ClCompile Include="MeshPipeline.cpp" />

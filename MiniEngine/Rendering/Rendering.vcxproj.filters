@@ -9,6 +9,9 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="IndexedPipeline.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="MeshletSubmission.h">
       <Filter>Rendering</Filter>
     </ClInclude>
@@ -53,6 +56,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="IndexedPipeline.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="MeshletSubmission.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>

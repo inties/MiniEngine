@@ -1,6 +1,6 @@
 #include "GpuDrivenRenderer.h"
 
-#include "MeshPipeline.h"
+#include "IndexedPipeline.h"
 #include "MeshletSubmission.h"
 #include "Renderer.h"
 #include "../Core/Camera.h"
@@ -16,17 +16,6 @@
 #include <map>
 #include <unordered_map>
 
-#include "CompiledShaders/GpuDepthOnlyVS.h"
-#include "CompiledShaders/GpuCutoutDepthVS.h"
-#include "CompiledShaders/GpuCutoutDepthPS.h"
-#include "CompiledShaders/GpuDefaultVS.h"
-#include "CompiledShaders/GpuDefaultNoUV1VS.h"
-#include "CompiledShaders/GpuDefaultNoTangentVS.h"
-#include "CompiledShaders/GpuDefaultNoTangentNoUV1VS.h"
-#include "CompiledShaders/GpuDefaultPS.h"
-#include "CompiledShaders/GpuDefaultNoUV1PS.h"
-#include "CompiledShaders/GpuDefaultNoTangentPS.h"
-#include "CompiledShaders/GpuDefaultNoTangentNoUV1PS.h"
 #include "CompiledShaders/CullInstancesCS.h"
 #include "CompiledShaders/BuildDrawCommandsCS.h"
 
@@ -53,21 +42,6 @@ namespace
     static_assert(offsetof(CullConstants, frustumPlanes) == 80, "CullConstants::frustumPlanes offset mismatch");
     static_assert(sizeof(BuildConstants) == 16, "BuildConstants must be 16 bytes");
 
-    enum GpuGraphicsRootBindings
-    {
-        kGpuVisibleBase = 0,
-        kGpuGlobalCBV = 1,
-        kGpuObjectsSRV = 2,
-        kGpuTransformsSRV = 3,
-        kGpuVisibleIDsSRV = 4,
-        kGpuMaterialsSRV = 5,
-        kGpuTexturesTable = 6,
-        kGpuSamplersTable = 7,
-        kGpuCommonSRVsTable = 8,
-
-        kNumGpuGraphicsRootBindings
-    };
-
     enum GpuBuildRootBindings
     {
         kBuildConstantsCBV = 0,
@@ -81,15 +55,11 @@ namespace
         kNumGpuBuildRootBindings
     };
 
-    std::unique_ptr<RootSignature> s_GpuGraphicsRootSig;
     std::unique_ptr<RootSignature> s_CullRootSig;
     std::unique_ptr<RootSignature> s_BuildRootSig;
     std::unique_ptr<ComputePSO> s_CullPSO;
     std::unique_ptr<ComputePSO> s_BuildPSO;
     std::unique_ptr<CommandSignature> s_CommandSignature;
-    std::map<MeshPipelineKey, uint32_t> s_PipelineIds;
-    std::vector<GraphicsPSO> s_Pipelines;
-
     static_assert(INDIRECT_DRAW_VISIBLE_BASE_WORD * 4u == 0, "Invalid indirect constant offset");
     static_assert(INDIRECT_DRAW_VERTEX_VIEW_WORD * 4u == 4, "Invalid indirect VBV offset");
     static_assert(INDIRECT_DRAW_INDEX_VIEW_WORD * 4u == 20, "Invalid indirect IBV offset");
@@ -117,27 +87,7 @@ namespace
         s_CullPSO->SetComputeShader(g_pCullInstancesCS, sizeof(g_pCullInstancesCS));
         s_CullPSO->Finalize();
 
-        s_GpuGraphicsRootSig = std::make_unique<RootSignature>(kNumGpuGraphicsRootBindings, 3);
-        Renderer::InitModelSamplers(*s_GpuGraphicsRootSig);
-        (*s_GpuGraphicsRootSig)[kGpuVisibleBase].InitAsConstants(0, 1, D3D12_SHADER_VISIBILITY_VERTEX, 0);
-        (*s_GpuGraphicsRootSig)[kGpuGlobalCBV].InitAsConstantBuffer(1, D3D12_SHADER_VISIBILITY_ALL, 0);
-        (*s_GpuGraphicsRootSig)[kGpuObjectsSRV].InitAsBufferSRV(0, D3D12_SHADER_VISIBILITY_VERTEX, 2);
-        (*s_GpuGraphicsRootSig)[kGpuTransformsSRV].InitAsBufferSRV(1, D3D12_SHADER_VISIBILITY_VERTEX, 2);
-        (*s_GpuGraphicsRootSig)[kGpuVisibleIDsSRV].InitAsBufferSRV(2, D3D12_SHADER_VISIBILITY_VERTEX, 2);
-        (*s_GpuGraphicsRootSig)[kGpuMaterialsSRV].InitAsBufferSRV(3, D3D12_SHADER_VISIBILITY_PIXEL, 2);
-        (*s_GpuGraphicsRootSig)[kGpuTexturesTable].InitAsDescriptorRange(
-            D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 0, UINT_MAX, D3D12_SHADER_VISIBILITY_PIXEL, 1);
-        (*s_GpuGraphicsRootSig)[kGpuSamplersTable].InitAsDescriptorRange(
-            D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER, 0, UINT_MAX, D3D12_SHADER_VISIBILITY_PIXEL, 1);
-        (*s_GpuGraphicsRootSig)[kGpuCommonSRVsTable].InitAsDescriptorRange(
-            D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 10, Renderer::kCommonTextureCount, D3D12_SHADER_VISIBILITY_PIXEL, 0);
-
-        constexpr uint32_t kDirectTableMask =
-            (1u << kGpuTexturesTable) | (1u << kGpuSamplersTable) | (1u << kGpuCommonSRVsTable);
-        s_GpuGraphicsRootSig->Finalize(
-            L"GpuDrivenGraphicsRootSig",
-            D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT,
-            kDirectTableMask);
+        IndexedPipeline::Indirect.Initialize();
 
         s_BuildRootSig = std::make_unique<RootSignature>(kNumGpuBuildRootBindings, 0);
         (*s_BuildRootSig)[kBuildConstantsCBV].InitAsConstantBuffer(0);
@@ -155,68 +105,16 @@ namespace
         s_BuildPSO->Finalize();
 
         s_CommandSignature = std::make_unique<CommandSignature>(4);
-        (*s_CommandSignature)[0].Constant(kGpuVisibleBase, 0, 1);
+        (*s_CommandSignature)[0].Constant(IndexedPipeline::kGpuVisibleBase, 0, 1);
         (*s_CommandSignature)[1].VertexBufferView(0);
         (*s_CommandSignature)[2].IndexBufferView();
         (*s_CommandSignature)[3].DrawIndexed();
-        s_CommandSignature->Finalize(s_GpuGraphicsRootSig.get());
+        s_CommandSignature->Finalize(&IndexedPipeline::Indirect.Root());
     }
 
     uint32_t PassIndex(RenderPass pass)
     {
         return static_cast<uint32_t>(std::find(kIndirectPasses.begin(), kIndirectPasses.end(), pass) - kIndirectPasses.begin());
-    }
-
-    uint32_t ResolvePSO(const MeshPipelineKey& key)
-    {
-        const auto found = s_PipelineIds.find(key);
-        if (found != s_PipelineIds.end())
-            return found->second;
-
-        GraphicsPSO pso(L"GPU mesh");
-        pso.SetRootSignature(*s_GpuGraphicsRootSig);
-        ConfigureMeshState(pso, key);
-        ConfigureIndexedLayout(pso, key);
-
-        if (key.shader == ShaderFamily::DepthOnly)
-        {
-            pso.SetVertexShader(g_pGpuDepthOnlyVS, sizeof(g_pGpuDepthOnlyVS));
-        }
-        else if (key.shader == ShaderFamily::CutoutDepth)
-        {
-            pso.SetVertexShader(g_pGpuCutoutDepthVS, sizeof(g_pGpuCutoutDepthVS));
-            pso.SetPixelShader(g_pGpuCutoutDepthPS, sizeof(g_pGpuCutoutDepthPS));
-        }
-        else
-        {
-            const D3D12_SHADER_BYTECODE vertex[4] = {
-                {g_pGpuDefaultNoTangentNoUV1VS, sizeof(g_pGpuDefaultNoTangentNoUV1VS)},
-                {g_pGpuDefaultNoTangentVS, sizeof(g_pGpuDefaultNoTangentVS)},
-                {g_pGpuDefaultNoUV1VS, sizeof(g_pGpuDefaultNoUV1VS)},
-                {g_pGpuDefaultVS, sizeof(g_pGpuDefaultVS)},
-            };
-            const D3D12_SHADER_BYTECODE pixel[4] = {
-                {g_pGpuDefaultNoTangentNoUV1PS, sizeof(g_pGpuDefaultNoTangentNoUV1PS)},
-                {g_pGpuDefaultNoTangentPS, sizeof(g_pGpuDefaultNoTangentPS)},
-                {g_pGpuDefaultNoUV1PS, sizeof(g_pGpuDefaultNoUV1PS)},
-                {g_pGpuDefaultPS, sizeof(g_pGpuDefaultPS)},
-            };
-            const uint32_t variant = ColorShaderIndex(key.vertexFlags);
-            pso.SetVertexShader(vertex[variant]);
-            pso.SetPixelShader(pixel[variant]);
-        }
-        pso.Finalize();
-        if (pso.GetPipelineStateObject() == nullptr)
-            return kInvalidPipeline;
-        const auto existing = std::find_if(s_Pipelines.begin(), s_Pipelines.end(), [&](const GraphicsPSO& entry)
-        {
-            return entry.GetPipelineStateObject() == pso.GetPipelineStateObject();
-        });
-        const uint32_t id = static_cast<uint32_t>(existing - s_Pipelines.begin());
-        if (existing == s_Pipelines.end())
-            s_Pipelines.push_back(std::move(pso));
-        s_PipelineIds.emplace(key, id);
-        return id;
     }
 
     struct GroupKeyHash
@@ -467,7 +365,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
             MeshPipelineKey pipeline;
             if (!SelectPipeline(kIndirectPasses[p], true, geometry.attributeFlags, material, pipeline))
                 continue;
-            key.passPSO[p] = mesh ? mesh->ResolvePipeline(pipeline, geometry.attributeFlags, reason) : ResolvePSO(pipeline);
+            key.passPSO[p] = mesh ? mesh->ResolvePipeline(pipeline, reason) : IndexedPipeline::Indirect.Resolve(pipeline);
             if (key.passPSO[p] == kInvalidPipeline)
             {
                 if (reason.empty())
@@ -596,15 +494,13 @@ void GpuDrivenRenderer::Shutdown()
 
 void GpuDrivenRenderer::ShutdownDeviceResources()
 {
-    s_Pipelines.clear();
-    s_PipelineIds.clear();
     s_CommandSignature.reset();
     s_BuildPSO.reset();
     s_CullPSO.reset();
     MeshletSubmission::ShutdownDeviceResources();
     s_BuildRootSig.reset();
     s_CullRootSig.reset();
-    s_GpuGraphicsRootSig.reset();
+    IndexedPipeline::Indirect.Shutdown();
 }
 
 void GpuDrivenRenderer::DispatchCull(
@@ -773,23 +669,12 @@ void GpuDrivenRenderer::Draw(GraphicsContext& context, const RenderScene& data,
         return;
 
     const ViewBuffers& buffers = m_Views[GetViewForPass(passId)];
-    context.SetRootSignature(*s_GpuGraphicsRootSig);
-    Renderer::BindSceneHeaps(context);
-    context.SetDescriptorTable(kGpuTexturesTable, Renderer::TextureHandle(Renderer::kCommonTextureCount));
-    context.SetDescriptorTable(kGpuSamplersTable, Renderer::SamplerHandle(0));
-    context.SetDescriptorTable(kGpuCommonSRVsTable, Renderer::TextureHandle(0));
-    context.SetDynamicConstantBufferView(kGpuGlobalCBV, sizeof(view.globals), &view.globals);
-    context.SetBufferSRV(kGpuObjectsSRV, m_ObjectsBuffer);
-    context.SetBufferSRV(kGpuTransformsSRV, data.transforms.buffer);
-    context.SetBufferSRV(kGpuVisibleIDsSRV, buffers.visibleIDs);
-    context.SetBufferSRV(kGpuMaterialsSRV, data.materialBuffer);
-    context.SetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    context.SetVertexBuffer(1, D3D12_VERTEX_BUFFER_VIEW{});
+    IndexedPipeline::Indirect.BindIndirect(context, data, view, m_ObjectsBuffer, buffers.visibleIDs);
 
     for (uint32_t i = 0; i < pass.batches.size(); ++i)
     {
         const PipelineBatch& batch = pass.batches[i];
-        context.SetPipelineState(s_Pipelines[batch.psoID]);
+        context.SetPipelineState(IndexedPipeline::Indirect.Get(batch.psoID));
         context.ExecuteIndirect(*s_CommandSignature, pass.argsBuffer,
             uint64_t(batch.firstCommand) * INDIRECT_DRAW_BYTE_STRIDE, batch.capacity,
             &pass.commandCountsBuffer, uint64_t(i) * sizeof(uint32_t));
