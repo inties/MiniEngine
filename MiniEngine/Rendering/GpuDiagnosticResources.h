@@ -5,7 +5,8 @@
 
 #include <vector>
 
-struct MeshletSubmission;
+struct MeshletGeometryResources;
+class MeshletPipeline;
 struct RenderScene;
 
 // Only verification may skip allocation. Regular rendering retains Core's creation contract.
@@ -24,7 +25,9 @@ struct DiagnosticResources
         bool requiresTransition = false;
     };
 
-    MeshletSubmission* mesh = nullptr;
+    GeometryPipeline geometry = GeometryPipeline::Indexed;
+    const MeshletGeometryResources* meshlets = nullptr;
+    const MeshletPipeline* pipeline = nullptr;
     const std::vector<uint32_t>* itemIndices = nullptr;
     BufferEntry meshGroups;
     BufferEntry objects;

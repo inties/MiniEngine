@@ -34,9 +34,6 @@ struct MeshletSubmission
     void GetDiagnosticResources(DiagnosticResources& resources);
     void EndVerification();
 
-    const MeshletGeometryResources& Geometry() const { return geometry; }
-    uint32_t FindPipeline(MeshPipelineKey key) const { return pipeline.Find(key); }
-
 private:
     struct Pass
     {

@@ -34,8 +34,7 @@ public:
         const DiagnosticResources& resources,
         bool includeShadowAndColor);
 
-    bool WaitAndVerify(
-        uint64_t fenceValue,
+    bool Verify(
         const Scene& scene,
         const RenderScene& data,
         const Math::BaseCamera& mainCamera,
@@ -69,7 +68,9 @@ private:
         const std::vector<Math::AffineTransform>& worlds, const Math::BaseCamera& camera, uint32_t view, const InstanceGroup* ranges, const uint32_t* ids, const uint32_t* counts);
 
     const std::vector<uint32_t>* m_ItemIndices = nullptr;
-    MeshletSubmission* m_Mesh = nullptr;
+    const MeshletGeometryResources* m_Meshlets = nullptr;
+    const MeshletPipeline* m_Pipeline = nullptr;
+    GeometryPipeline m_Geometry = GeometryPipeline::Indexed;
     DiagnosticBuffer m_GroupInfo, m_Descriptors, m_Bounds;
     std::vector<uint32_t> m_Offsets;
     bool m_Recorded = false;

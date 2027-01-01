@@ -171,7 +171,8 @@ void MeshletSubmission::EndCull(ComputeContext& context, uint32_t view, bool col
 
 void MeshletSubmission::GetDiagnosticResources(DiagnosticResources& resources)
 {
-    resources.mesh = this;
+    resources.meshlets = &geometry;
+    resources.pipeline = &pipeline;
     resources.meshGroups = { &groupTable, D3D12_RESOURCE_STATE_GENERIC_READ, false };
     for (uint32_t v = 0; v < kViewCount; ++v)
         resources.views[v].objectIDs = { &objectIDs[v], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true };

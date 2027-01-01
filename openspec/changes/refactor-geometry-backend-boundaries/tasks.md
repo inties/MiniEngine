@@ -22,9 +22,9 @@
 
 ## 4. 单帧核验依赖与生命周期
 
-- [ ] 4.1 新建并登记 GpuDiagnosticResources.h，迁出 DiagnosticBuffer 和借用数据声明。两个提交模块提供缓冲及恢复状态、数量和批次，Meshlet 额外提供只读几何、映射和管线查询。核查核验器不持有提交器指针，提交器头不包含 GpuDrivenRenderer.h 或 GpuDrivenDiagnostics.h，所有借用在比较结束前有效。
-- [ ] 4.2 在 SceneRenderer 的核验分支按原顺序安排 RecordCopies、Finish(true) 等待、提交方释放和 CPU 比较。替换 WaitAndVerify 后搜索所有等待和 EndVerification 调用点，核对成功、部分分配失败、回读失败均不会漏释放、提前释放或重复等待。普通帧无核验资源分配与新增等待。
-- [ ] 4.3 将 VerifyMeshlets 按设计第 5 节拆成文件内核验函数。保留独立 CPU 参考计算、首个差异和原统计，核对回读映射寿命覆盖所有访问。用两条 GPU 路径分别触发 Renderer/Verify GPU Frame，在标准错误或调试输出看到对应后端的 `[GPU Verify] PASS`，随后普通帧恢复原路径。
+- [x] 4.1 新建并登记 GpuDiagnosticResources.h，迁出 DiagnosticBuffer 和借用数据声明。两个提交模块提供缓冲及恢复状态、数量和批次，Meshlet 额外提供只读几何、映射和管线查询。核查核验器不持有提交器指针，提交器头不包含 GpuDrivenRenderer.h 或 GpuDrivenDiagnostics.h，所有借用在比较结束前有效。
+- [x] 4.2 在 SceneRenderer 的核验分支按原顺序安排 RecordCopies、Finish(true) 等待、提交方释放和 CPU 比较。替换 WaitAndVerify 后搜索所有等待和 EndVerification 调用点，核对成功、部分分配失败、回读失败均不会漏释放、提前释放或重复等待。普通帧无核验资源分配与新增等待。
+- [x] 4.3 将 VerifyMeshlets 按设计第 5 节拆成文件内核验函数。保留独立 CPU 参考计算、首个差异和原统计，核对回读映射寿命覆盖所有访问。用两条 GPU 路径分别触发 Renderer/Verify GPU Frame，在标准错误或调试输出看到对应后端的 `[GPU Verify] PASS`，随后普通帧恢复原路径。
 
 ## 5. Meshlet 几何表越界修正
 

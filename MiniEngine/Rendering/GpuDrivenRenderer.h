@@ -38,6 +38,7 @@ public:
 
     bool BeginVerification(const FrameOptions& options);
     DiagnosticResources GetDiagnosticResources();
+    void EndVerification();
 
 private:
     struct ViewBuffers

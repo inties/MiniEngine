@@ -437,8 +437,9 @@ void SceneRenderer::Render(const Scene& scene)
     {
         GpuDrivenFrameVerifier verifier;
         verifier.RecordCopies(gfxContext, backend.gpu.GetDiagnosticResources(), options.needColor);
-        const uint64_t fence = gfxContext.Finish();
-        verifier.WaitAndVerify(fence, scene, m_Data, camera, m_SunShadowCamera);
+        gfxContext.Finish(true);
+        backend.gpu.EndVerification();
+        verifier.Verify(scene, m_Data, camera, m_SunShadowCamera);
     }
     else
     {

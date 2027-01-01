@@ -342,6 +342,7 @@ DiagnosticResources GpuDrivenRenderer::GetDiagnosticResources()
     if (!m_Available)
         return res;
 
+    res.geometry = m_Geometry;
     res.objects = { &m_ObjectsBuffer, D3D12_RESOURCE_STATE_GENERIC_READ, false };
     res.groups = { &m_GroupsBuffer, D3D12_RESOURCE_STATE_GENERIC_READ, false };
     res.objectCount = m_ObjectCount;
@@ -361,4 +362,10 @@ DiagnosticResources GpuDrivenRenderer::GetDiagnosticResources()
     else
         m_Indexed->GetDiagnosticResources(res);
     return res;
+}
+
+void GpuDrivenRenderer::EndVerification()
+{
+    if (m_Geometry == GeometryPipeline::Meshlet)
+        m_Mesh->EndVerification();
 }
