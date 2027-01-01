@@ -31,15 +31,20 @@ struct Vertex
 [outputtopology("triangle")]
 [numthreads(64, 1, 1)]
 void main(uint3 group : SV_GroupID, uint lane : SV_GroupIndex,
-#ifdef AMPLIFIED
+#ifdef GPU_DRIVEN
     in payload MeshletPayload inputPayload,
 #endif
     out vertices Vertex verticesOut[64], out indices uint3 trianglesOut[126])
 {
-#ifdef AMPLIFIED
-    MeshletWork work = LoadWork(group, lane, inputPayload.geometry, uint2(inputPayload.visibleSlot, inputPayload.meshlets[group.x]));
+#ifdef GPU_DRIVEN
+    uint2 pair = uint2(inputPayload.visibleSlot, inputPayload.meshlets[group.x]);
+#ifdef VERIFY_MESHLETS
+    if (lane == 0)
+        RecordWork(inputPayload.geometry, pair, false);
+#endif
+    MeshletWork work = LoadWork(inputPayload.geometry, pair);
 #else
-    MeshletWork work = LoadWork(group, lane);
+    MeshletWork work = LoadWork(geometryIndex, uint2(transformIndex, firstMeshlet + group.x));
 #endif
     uint4 d = LoadMeshlet(work);
     SetMeshOutputCounts(d.y, d.w);

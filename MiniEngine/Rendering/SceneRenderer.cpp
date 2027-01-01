@@ -30,8 +30,8 @@ namespace
     const char* s_GeometryLabels[] = { "Indexed", "Meshlet" };
     EnumVar s_Geometry("Renderer/Geometry Pipeline", int32_t(GeometryPipeline::Indexed), 2, s_GeometryLabels);
 
-    const char* s_DrawingModeLabels[] = { "CPU", "Indirect All", "GPU Cull" };
-    EnumVar s_DrawingMode("Renderer/Drawing Mode", static_cast<int32_t>(DrawingMode::CPU), 3, s_DrawingModeLabels);
+    const char* s_DrawingModeLabels[] = { "CPU", "GPU Cull" };
+    EnumVar s_DrawingMode("Renderer/Drawing Mode", static_cast<int32_t>(DrawingMode::CPU), 2, s_DrawingModeLabels);
 
     const char* s_LightingModeLabels[] = { "Forward", "Forward+" };
     EnumVar s_LightingMode("Renderer/Lighting Mode", 1, 2, s_LightingModeLabels);
@@ -363,7 +363,7 @@ void SceneRenderer::Render(const Scene& scene)
         if (useGpuPath)
         {
             ScopedTimer _prof(gpuTimer, gfxContext);
-            backend.gpu.Draw(gfxContext, m_Data, view, pass, options.mode, verifyGpuFrame);
+            backend.gpu.Draw(gfxContext, m_Data, view, pass, verifyGpuFrame);
         }
         backend.cpu.Draw(gfxContext, scene, m_Data, view, pass);
     };
@@ -436,9 +436,9 @@ void SceneRenderer::Render(const Scene& scene)
     if (verifyGpuFrame && useGpuPath)
     {
         GpuDrivenFrameVerifier verifier;
-        verifier.RecordCopies(gfxContext, backend.gpu.GetDiagnosticResources(), options.needColor, options.mode);
+        verifier.RecordCopies(gfxContext, backend.gpu.GetDiagnosticResources(), options.needColor);
         const uint64_t fence = gfxContext.Finish();
-        verifier.WaitAndVerify(fence, scene, m_Data, camera, m_SunShadowCamera, options.mode);
+        verifier.WaitAndVerify(fence, scene, m_Data, camera, m_SunShadowCamera);
     }
     else
     {

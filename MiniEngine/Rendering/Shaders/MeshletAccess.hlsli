@@ -7,11 +7,7 @@ StructuredBuffer<GpuMeshletGeometry> GeometryTable : register(t0, space3);
 #ifdef GPU_DRIVEN
 cbuffer DispatchConstants : register(b0, space3)
 {
-#ifdef AMPLIFIED
     uint taskOffset;
-#else
-    uint geometryIndex, visibleBase, firstMeshlet, meshletCount, validInstances;
-#endif
 }
 ByteAddressBuffer Models[] : register(t0, space4);
 #else
@@ -42,31 +38,14 @@ void RecordWork(uint geometry, uint2 pair, bool candidate)
         Records.Store(8, 1);
         return;
     }
-#ifdef AMPLIFIED
     if (!candidate)
         index += capacity;
-#endif
     Records.Store4(16 + index * 16, uint4(batchID, geometry, pair));
 }
 #endif
 
-MeshletWork LoadWork(uint3 group, uint lane
-#ifdef AMPLIFIED
-    , uint geometry, uint2 pair
-#endif
-)
+MeshletWork LoadWork(uint geometry, uint2 pair)
 {
-#if !defined(AMPLIFIED) && defined(GPU_DRIVEN)
-    uint geometry = geometryIndex;
-    uint2 pair = uint2(visibleBase + group.y, firstMeshlet + group.x);
-#elif !defined(AMPLIFIED)
-    uint geometry = geometryIndex;
-    uint2 pair = uint2(transformIndex, firstMeshlet + group.x);
-#endif
-#ifdef VERIFY_MESHLETS
-    if (lane == 0)
-        RecordWork(geometry, pair, false);
-#endif
     MeshletWork work;
     work.geometry = GeometryTable[geometry];
     work.meshlet = pair.y;

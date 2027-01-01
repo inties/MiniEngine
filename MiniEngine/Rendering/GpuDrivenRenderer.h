@@ -19,9 +19,8 @@ struct alignas(16) CullConstants
 {
     uint32_t objectCount;
     uint32_t dispatchBase;
-    uint32_t forceAll;
     uint32_t passIndex;
-    float viewCols[4][4];
+    alignas(16) float viewCols[4][4];
     float frustumPlanes[6][4];
 };
 
@@ -30,6 +29,17 @@ constexpr std::array<RenderPass, 3> kIndirectPasses = {
 };
 
 enum class GpuInitResult { Ready, Unavailable, Error };
+
+struct InstanceGroupKey
+{
+    uint32_t geometryIndex;
+    std::array<uint32_t, kIndirectPasses.size()> passPSO;
+
+    bool operator==(const InstanceGroupKey& rhs) const
+    {
+        return geometryIndex == rhs.geometryIndex && passPSO == rhs.passPSO;
+    }
+};
 
 // Shared GPU scene records (matching Rendering/Shaders/GpuScene.hlsli).
 struct GpuObject
@@ -158,7 +168,7 @@ public:
     GpuInitResult Initialize(const RenderScene& data, const IndexedGeometryResources* indexed,
         const MeshletGeometryResources* meshlets, const std::vector<uint32_t>& candidates, std::wstring& reason);
     void Prepare(GraphicsContext& context, const RenderScene& data, const RenderView& view, const FrameOptions& options, bool verify);
-    void Draw(GraphicsContext& context, const RenderScene& data, const RenderView& view, RenderPass pass, DrawingMode mode, bool verify);
+    void Draw(GraphicsContext& context, const RenderScene& data, const RenderView& view, RenderPass pass, bool verify);
     void Shutdown();
     static void ShutdownDeviceResources();
 
@@ -209,7 +219,7 @@ private:
     };
 
     void DispatchCull(GraphicsContext& gfxContext, View view, const Math::BaseCamera& camera,
-        const SceneTransforms& transforms, bool forceAll, CullConstants& constants, bool verify);
+        const SceneTransforms& transforms, CullConstants& constants, bool verify);
     void DispatchBuild(GraphicsContext& gfxContext, RenderPass pass, View view);
     void CreateGpuResources(
         const std::vector<GpuObject>& objects,

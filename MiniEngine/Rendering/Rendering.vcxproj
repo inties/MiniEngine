@@ -251,18 +251,12 @@
     <MeshletEntry Include="@(DirectDepth->'DirectDepth%(Identity)')" Defines="#define DEPTH_PASS%0A" />
     <MeshletEntry Include="@(Layouts->'DirectCutout%(Identity)')" Defines="#define CUTOUT%0A" />
     <MeshletEntry Include="@(Layouts->'DirectColor%(Identity)')" Defines="" />
-    <MeshletEntry Include="@(PositionOnly->'AllDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define DEPTH_PASS%0A" />
-    <MeshletEntry Include="@(Rigid->'AllCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define CUTOUT%0A" />
-    <MeshletEntry Include="@(Rigid->'AllColor%(Identity)')" Defines="#define GPU_DRIVEN%0A" />
-    <MeshletEntry Include="@(PositionOnly->'CullDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define AMPLIFIED%0A#define DEPTH_PASS%0A" />
-    <MeshletEntry Include="@(Rigid->'CullCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define AMPLIFIED%0A#define CUTOUT%0A" />
-    <MeshletEntry Include="@(Rigid->'CullColor%(Identity)')" Defines="#define GPU_DRIVEN%0A#define AMPLIFIED%0A" />
-    <MeshletEntry Include="@(PositionOnly->'VerifyAllDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A#define DEPTH_PASS%0A" />
-    <MeshletEntry Include="@(Rigid->'VerifyAllCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A#define CUTOUT%0A" />
-    <MeshletEntry Include="@(Rigid->'VerifyAllColor%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A" />
-    <MeshletEntry Include="@(PositionOnly->'VerifyCullDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define AMPLIFIED%0A#define VERIFY_MESHLETS%0A#define DEPTH_PASS%0A" />
-    <MeshletEntry Include="@(Rigid->'VerifyCullCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define AMPLIFIED%0A#define VERIFY_MESHLETS%0A#define CUTOUT%0A" />
-    <MeshletEntry Include="@(Rigid->'VerifyCullColor%(Identity)')" Defines="#define GPU_DRIVEN%0A#define AMPLIFIED%0A#define VERIFY_MESHLETS%0A" />
+    <MeshletEntry Include="@(PositionOnly->'CullDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define DEPTH_PASS%0A" />
+    <MeshletEntry Include="@(Rigid->'CullCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define CUTOUT%0A" />
+    <MeshletEntry Include="@(Rigid->'CullColor%(Identity)')" Defines="#define GPU_DRIVEN%0A" />
+    <MeshletEntry Include="@(PositionOnly->'VerifyCullDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A#define DEPTH_PASS%0A" />
+    <MeshletEntry Include="@(Rigid->'VerifyCullCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A#define CUTOUT%0A" />
+    <MeshletEntry Include="@(Rigid->'VerifyCullColor%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A" />
     <FxCompile Include="@(MeshletEntry->'$(IntDir)%(Identity).hlsl')">
       <ShaderType>Mesh</ShaderType>
       <ShaderModel>6.5</ShaderModel>

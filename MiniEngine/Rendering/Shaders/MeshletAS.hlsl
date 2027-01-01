@@ -1,5 +1,4 @@
 #define MESHLET_AS
-#define AMPLIFIED
 #define GPU_DRIVEN
 #include "MeshletAccess.hlsli"
 #include "CullConstants.hlsli"

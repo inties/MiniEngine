@@ -12,8 +12,7 @@ struct GpuMeshletGeometry
 
 struct GroupInfo
 {
-    uint geometryIndex, meshletCount, instancesPerSegment;
-    uint depthFirst, opaqueFirst, shadowFirst;
+    uint geometryIndex, meshletCount;
     uint depthDispatch, opaqueDispatch, shadowDispatch;
 };
 

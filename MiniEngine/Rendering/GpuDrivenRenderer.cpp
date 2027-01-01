@@ -268,20 +268,9 @@ namespace
         return id;
     }
 
-    struct GroupKey
-    {
-        uint32_t geometryIndex;
-        std::array<uint32_t, kIndirectPasses.size()> passPSO;
-
-        bool operator==(const GroupKey& rhs) const
-        {
-            return geometryIndex == rhs.geometryIndex && passPSO == rhs.passPSO;
-        }
-    };
-
     struct GroupKeyHash
     {
-        size_t operator()(const GroupKey& key) const
+        size_t operator()(const InstanceGroupKey& key) const
         {
             size_t seed = key.geometryIndex;
             for (uint32_t pso : key.passPSO)
@@ -292,7 +281,7 @@ namespace
 
     struct GroupBuilder
     {
-        GroupKey key;
+        InstanceGroupKey key;
         std::vector<GpuObject> members;
         std::vector<uint32_t> itemIndices;
     };
@@ -504,14 +493,14 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
         }
     }
 
-    std::unordered_map<GroupKey, uint32_t, GroupKeyHash> groupTable;
+    std::unordered_map<InstanceGroupKey, uint32_t, GroupKeyHash> groupTable;
     std::vector<GroupBuilder> builders;
     for (uint32_t itemIndex : candidates)
     {
         const RenderItem& item = data.items[itemIndex];
         const auto& geometry = data.geometries[item.geometryIndex];
         const RenderMaterial& material = data.materials[item.materialIndex];
-        GroupKey key{item.geometryIndex, {}};
+        InstanceGroupKey key{item.geometryIndex, {}};
         key.passPSO.fill(kInvalidPipeline);
         for (uint32_t p = 0; p < kPassCount; ++p)
         {
@@ -543,7 +532,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
 
     std::vector<GpuObject> objects;
     std::vector<InstanceGroup> groups;
-    std::vector<MeshletSubmission::GroupInfo> infos;
+    std::vector<InstanceGroupKey> meshKeys;
     objects.reserve(candidates.size());
     groups.reserve(builders.size());
     for (const GroupBuilder& builder : builders)
@@ -552,7 +541,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
         objects.insert(objects.end(), builder.members.begin(), builder.members.end());
         if (mesh)
         {
-            infos.push_back({builder.key.geometryIndex, 0, 0, builder.key.passPSO});
+            meshKeys.push_back(builder.key);
             mesh->itemIndices.insert(mesh->itemIndices.end(), builder.itemIndices.begin(), builder.itemIndices.end());
         }
     }
@@ -560,7 +549,7 @@ GpuInitResult GpuDrivenRenderer::Initialize(const RenderScene& data,
     PassBuildData passData[kPassCount];
     if (mesh)
     {
-        const auto result = mesh->Initialize(infos, groups, objects, reason);
+        const auto result = mesh->Initialize(meshKeys, groups, reason);
         if (result != GpuInitResult::Ready)
             return result;
         m_Mesh = std::move(mesh);
@@ -664,7 +653,7 @@ void GpuDrivenRenderer::DispatchCull(
     View viewIndex,
     const BaseCamera& camera,
     const SceneTransforms& transforms,
-    bool forceAll, CullConstants& constants, bool verify)
+    CullConstants& constants, bool verify)
 {
     if (!m_Available || m_ObjectCount == 0 || m_GroupCount == 0)
         return;
@@ -713,7 +702,6 @@ void GpuDrivenRenderer::DispatchCull(
     }
 
     constants.objectCount = m_ObjectCount;
-    constants.forceAll = forceAll ? 1u : 0u;
 
     const Matrix4& viewMatrix = camera.GetViewMatrix();
     StoreVector4(constants.viewCols[0], viewMatrix.GetX());
@@ -814,14 +802,12 @@ void GpuDrivenRenderer::Prepare(GraphicsContext& context, const RenderScene& dat
 {
     const bool shadow = view.id == ViewId::Shadow;
     const View viewIndex = shadow ? kViewShadow : kViewMain;
-    if (m_Mesh && options.mode == DrawingMode::IndirectAll)
-        return;
     {
         ScopedTimer _prof(shadow ? L"GPU Cull Shadow" : L"GPU Cull Main", context);
         CullConstants indexed = {};
         auto& constants = m_Mesh ? m_Mesh->constants[viewIndex] : indexed;
         constants.passIndex = shadow ? 2u : uint32_t(options.needColor);
-        DispatchCull(context, viewIndex, view.camera, data.transforms, options.mode == DrawingMode::IndirectAll, constants, verify);
+        DispatchCull(context, viewIndex, view.camera, data.transforms, constants, verify);
     }
     if (m_Mesh)
         return;
@@ -839,11 +825,11 @@ void GpuDrivenRenderer::Prepare(GraphicsContext& context, const RenderScene& dat
 }
 
 void GpuDrivenRenderer::Draw(GraphicsContext& context, const RenderScene& data,
-    const RenderView& view, RenderPass passId, DrawingMode mode, bool verify)
+    const RenderView& view, RenderPass passId, bool verify)
 {
     if (m_Mesh)
     {
-        m_Mesh->Draw(context, m_Views[GetViewForPass(passId)].visibleIDs, data, view, passId, mode, verify);
+        m_Mesh->Draw(context, m_Views[GetViewForPass(passId)].visibleIDs, data, view, passId, verify);
         return;
     }
 
@@ -877,7 +863,7 @@ void GpuDrivenRenderer::Draw(GraphicsContext& context, const RenderScene& data,
 
 bool GpuDrivenRenderer::BeginVerification(const FrameOptions& options)
 {
-    return !m_Mesh || m_Mesh->BeginVerification(options.needColor, options.mode == DrawingMode::GpuCull);
+    return !m_Mesh || m_Mesh->BeginVerification(options.needColor);
 }
 
 GpuDrivenRenderer::DiagnosticResources GpuDrivenRenderer::GetDiagnosticResources()

@@ -31,7 +31,7 @@ uint ReserveTasks(RWByteAddressBuffer commands, uint dispatch, uint count)
     else
     {
         // A PSO with more than 65535 tasks spans consecutive dispatches.
-        commands.InterlockedAdd(offset + MESH_VALID_OFFSET, count, base);
+        commands.InterlockedAdd(offset + MESH_RESERVED_OFFSET, count, base);
         for (uint i = base / MESH_SEGMENT_LIMIT; i * MESH_SEGMENT_LIMIT < base + count; ++i)
             commands.InterlockedMax(offset + i * MESH_COMMAND_BYTES + MESH_X_OFFSET,
                 min(MESH_SEGMENT_LIMIT, base + count - i * MESH_SEGMENT_LIMIT));
@@ -113,7 +113,7 @@ void main(uint3 dispatchThreadID : SV_DispatchThreadID)
             ColorCommands.Store4(color + MESH_TASK_BYTES * j, task);
     }
 #else
-    bool keep = (forceAll != 0u) || IntersectsViewFrustum(obj);
+    bool keep = IntersectsViewFrustum(obj);
     if (group.objectCount == 1u)
     {
         InstanceCounts.Store(4u * groupID, keep ? 1u : 0u);

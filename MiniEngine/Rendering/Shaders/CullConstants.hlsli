@@ -1,4 +1,4 @@
-#ifdef AMPLIFIED
+#ifdef MESHLET_AS
 cbuffer CullConstants : register(b2, space3)
 #else
 cbuffer CullConstants : register(b0)
@@ -6,7 +6,6 @@ cbuffer CullConstants : register(b0)
 {
     uint objectCount;
     uint dispatchBase;
-    uint forceAll;
     uint passIndex;
     float4 viewCol0;
     float4 viewCol1;

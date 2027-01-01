@@ -40,15 +40,14 @@ public:
     void RecordCopies(
         GraphicsContext& gfxContext,
         const GpuDrivenRenderer::DiagnosticResources& resources,
-        bool includeShadowAndColor, DrawingMode mode);
+        bool includeShadowAndColor);
 
     bool WaitAndVerify(
         uint64_t fenceValue,
         const Scene& scene,
         const RenderScene& data,
         const Math::BaseCamera& mainCamera,
-        const Math::BaseCamera& shadowCamera,
-        DrawingMode effectiveMode);
+        const Math::BaseCamera& shadowCamera);
 
 private:
     struct ViewReadback
@@ -72,9 +71,9 @@ private:
         bool active = false;
     };
 
-    void RecordMeshlets(GraphicsContext& context, bool all);
+    void RecordMeshlets(GraphicsContext& context);
     std::wstring VerifyMeshlets(const Scene& scene, const RenderScene& data, const GpuObject* objects,
-        const std::vector<Math::AffineTransform>& worlds, const Math::BaseCamera& camera, uint32_t view, DrawingMode mode, const InstanceGroup* ranges, const uint32_t* ids, const uint32_t* counts);
+        const std::vector<Math::AffineTransform>& worlds, const Math::BaseCamera& camera, uint32_t view, const InstanceGroup* ranges, const uint32_t* ids, const uint32_t* counts);
 
     MeshletSubmission* m_Mesh = nullptr;
     DiagnosticBuffer m_GroupInfo, m_Descriptors, m_Bounds;
