@@ -9,6 +9,15 @@
     </Filter>
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="IndexedSubmission.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="GpuDiagnosticResources.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
+    <ClInclude Include="GpuSubmissionTypes.h">
+      <Filter>Rendering</Filter>
+    </ClInclude>
     <ClInclude Include="IndexedPipeline.h">
       <Filter>Rendering</Filter>
     </ClInclude>
@@ -56,6 +65,9 @@
     </ClInclude>
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="IndexedSubmission.cpp">
+      <Filter>Rendering</Filter>
+    </ClCompile>
     <ClCompile Include="IndexedPipeline.cpp">
       <Filter>Rendering</Filter>
     </ClCompile>

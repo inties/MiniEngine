@@ -13,12 +13,12 @@
 
 ## 3. 实例数据和间接提交
 
-- [ ] 3.1 提取 GpuSubmissionTypes.h，迁移公共记录、阶段和视图映射、根绑定声明。将后端命令记录和偏移断言分别放入 IndirectDrawLayout.h 与 MeshDispatchLayout.h 的 C++ 区域。检查两个布局头仍可由 HLSL 使用，公共记录无 Indexed 命令字段，所有大小与偏移断言通过。
-- [ ] 3.2 将 InitCullBindings 移为公共自由函数，将公共绑定和 CreateStaticBuffer 的精确字节上传实现移到 Renderer 模块。替换公共表和 Meshlet 初始化的私有静态调用，保留失败处理。检查无 `friend struct MeshletSubmission`，公共槽位编号、复制规模与缓冲状态未变。
-- [ ] 3.3 在 GpuDrivenRenderer 初始化中按首次出现顺序产生唯一一份组键数组与对应范围，两种提交均只读消费。核对公共对象、组号、各阶段 PSO 和首对象偏移与原结果一致。仅 Meshlet 的分组方持有核验项映射，不经过提交模块，不为 Indexed 新增逐对象副本。
-- [ ] 3.4 新建并登记 IndexedSubmission.h/.cpp，迁入 Indexed 的模板打包、批次排序、每阶段资源、计算管线、命令签名、BuildCommands、Draw 和诊断条目填充。检查 GpuDrivenRenderer 不再依赖 Indexed 命令布局或拥有其阶段缓冲。剔除之后仍按原条件执行 Build，保留 56 字节命令、实例数偏移和计数缓冲。
-- [ ] 3.5 按设计第 2、4 节联调 SceneRenderer、GpuDrivenRenderer 和两个 Submission。移除 GPU 初始化的互斥指针和地址比较，保留两个直接后端先初始化、随后初始化间接能力的顺序。检查候选为空、能力不足、初始化错误及关闭路径，不得将 Unavailable 和 Error 混用。
-- [ ] 3.6 统一可见记录和命令容量的单位命名，保持 Indexed、Meshlet 记录分别为 4、8 字节。检查 Meshlet 组表、派发头、任务分别为 20、24、16 字节，阴影剔除不重置主颜色参数，分段和专属屏障位置不动。Profile 增量构建后核对 GPU Cull 的两条路径，Meshlet 没有独立 Build，Indexed 没有任务表。
+- [x] 3.1 提取 GpuSubmissionTypes.h，迁移公共记录、阶段和视图映射、根绑定声明。将后端命令记录和偏移断言分别放入 IndirectDrawLayout.h 与 MeshDispatchLayout.h 的 C++ 区域。检查两个布局头仍可由 HLSL 使用，公共记录无 Indexed 命令字段，所有大小与偏移断言通过。
+- [x] 3.2 将 InitCullBindings 移为公共自由函数，将公共绑定和 CreateStaticBuffer 的精确字节上传实现移到 Renderer 模块。替换公共表和 Meshlet 初始化的私有静态调用，保留失败处理。检查无 `friend struct MeshletSubmission`，公共槽位编号、复制规模与缓冲状态未变。
+- [x] 3.3 在 GpuDrivenRenderer 初始化中按首次出现顺序产生唯一一份组键数组与对应范围，两种提交均只读消费。核对公共对象、组号、各阶段 PSO 和首对象偏移与原结果一致。仅 Meshlet 的分组方持有核验项映射，不经过提交模块，不为 Indexed 新增逐对象副本。
+- [x] 3.4 新建并登记 IndexedSubmission.h/.cpp，迁入 Indexed 的模板打包、批次排序、每阶段资源、计算管线、命令签名、BuildCommands、Draw 和诊断条目填充。检查 GpuDrivenRenderer 不再依赖 Indexed 命令布局或拥有其阶段缓冲。剔除之后仍按原条件执行 Build，保留 56 字节命令、实例数偏移和计数缓冲。
+- [x] 3.5 按设计第 2、4 节联调 SceneRenderer、GpuDrivenRenderer 和两个 Submission。移除 GPU 初始化的互斥指针和地址比较，保留两个直接后端先初始化、随后初始化间接能力的顺序。检查候选为空、能力不足、初始化错误及关闭路径，不得将 Unavailable 和 Error 混用。
+- [x] 3.6 统一可见记录和命令容量的单位命名，保持 Indexed、Meshlet 记录分别为 4、8 字节。检查 Meshlet 组表、派发头、任务分别为 20、24、16 字节，阴影剔除不重置主颜色参数，分段和专属屏障位置不动。Profile 增量构建后核对 GPU Cull 的两条路径，Meshlet 没有独立 Build，Indexed 没有任务表。
 
 ## 4. 单帧核验依赖与生命周期
 

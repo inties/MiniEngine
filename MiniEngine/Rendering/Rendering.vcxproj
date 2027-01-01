@@ -63,6 +63,9 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="IndexedSubmission.h" />
+    <ClInclude Include="GpuDiagnosticResources.h" />
+    <ClInclude Include="GpuSubmissionTypes.h" />
     <ClInclude Include="IndexedPipeline.h" />
     <ClInclude Include="MeshletSubmission.h" />
     <ClInclude Include="MeshletPipeline.h" />
@@ -80,6 +83,7 @@
     <ClInclude Include="SceneRenderer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="IndexedSubmission.cpp" />
     <ClCompile Include="IndexedPipeline.cpp" />
     <ClCompile Include="MeshletSubmission.cpp" />
     <ClCompile Include="MeshletPipeline.cpp" />

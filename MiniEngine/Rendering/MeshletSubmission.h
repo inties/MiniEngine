@@ -1,7 +1,6 @@
 #pragma once
 
-#include "GpuDrivenRenderer.h"
-#include "GpuDrivenDiagnostics.h"
+#include "GpuDiagnosticResources.h"
 #include "MeshletPipeline.h"
 #include "MeshDispatchLayout.h"
 #include "../Core/CommandSignature.h"
@@ -10,23 +9,7 @@ class ComputeContext;
 
 struct MeshletSubmission
 {
-    struct Instance { uint32_t transformIndex, materialIndex; };
-    struct GroupInfo
-    {
-        uint32_t geometryIndex, meshletCount;
-        std::array<uint32_t, kIndirectPasses.size()> dispatch;
-    };
-    struct Dispatch
-    {
-        uint32_t taskOffset, taskCapacity, reservedTasks;
-        uint32_t x, y, z;
-    };
-    static_assert(sizeof(Dispatch) == MESH_COMMAND_BYTES && offsetof(Dispatch, taskOffset) == 0 &&
-        offsetof(Dispatch, taskCapacity) == 4 && offsetof(Dispatch, reservedTasks) == MESH_RESERVED_OFFSET &&
-        offsetof(Dispatch, x) == MESH_X_OFFSET && offsetof(Dispatch, y) == MESH_Y_OFFSET && offsetof(Dispatch, z) == 20);
-    static_assert(sizeof(Instance) == 8 && offsetof(Instance, transformIndex) == 0 && offsetof(Instance, materialIndex) == 4);
-    static_assert(sizeof(GroupInfo) == 20 && offsetof(GroupInfo, geometryIndex) == 0 &&
-        offsetof(GroupInfo, meshletCount) == 4 && offsetof(GroupInfo, dispatch) == 8);
+    static constexpr uint32_t kVisibleStride = sizeof(MeshletInstance);
 
     explicit MeshletSubmission(const MeshletGeometryResources& resources) : geometry(resources)
     {
@@ -38,38 +21,36 @@ struct MeshletSubmission
         return pipeline.Resolve(key, reason);
     }
     GpuInitResult Initialize(const std::vector<InstanceGroupKey>& keys, const std::vector<InstanceGroup>& groups,
-        std::vector<uint32_t>&& items, std::wstring& reason);
+        std::wstring& reason);
     static void ShutdownDeviceResources();
 
-    void BeginCull(ComputeContext& context, GpuDrivenRenderer::View view, bool color, bool verify);
-    void InsertCullBarriers(ComputeContext& context, GpuDrivenRenderer::View view, bool color, bool verify);
-    void EndCull(ComputeContext& context, GpuDrivenRenderer::View view, bool color);
+    void BeginCull(ComputeContext& context, uint32_t view, bool color, bool verify);
+    void InsertCullBarriers(ComputeContext& context, uint32_t view, bool color, bool verify);
+    void EndCull(ComputeContext& context, uint32_t view, bool color);
     void Draw(GraphicsContext& context, const GpuBuffer& visible, const CullConstants& constants,
         const RenderScene& data, const RenderView& view, RenderPass pass, bool verify);
 
-    bool BeginVerification(bool needColor);
-    void GetDiagnosticResources(GpuDrivenRenderer::DiagnosticResources& resources);
+    bool BeginVerification(uint32_t objectCount, bool needColor);
+    void GetDiagnosticResources(DiagnosticResources& resources);
     void EndVerification();
 
     const MeshletGeometryResources& Geometry() const { return geometry; }
-    const std::vector<uint32_t>& ItemIndices() const { return itemIndices; }
     uint32_t FindPipeline(MeshPipelineKey key) const { return pipeline.Find(key); }
 
 private:
     struct Pass
     {
         std::vector<PipelineBatch> batches;
-        ByteAddressBuffer zero;
+        ByteAddressBuffer dispatchTemplate;
         IndirectArgsBuffer args;
-        uint64_t capacity = 0;
+        uint64_t verificationMeshletCapacity = 0;
         DiagnosticBuffer records;
     };
 
     const MeshletGeometryResources& geometry;
     MeshletPipeline pipeline;
-    std::vector<uint32_t> itemIndices;
     ByteAddressBuffer groupTable;
-    DiagnosticBuffer objectIDs[GpuDrivenRenderer::kViewCount];
+    DiagnosticBuffer objectIDs[kViewCount];
     Pass passes[kIndirectPasses.size()];
     CommandSignature signature{2};
 };

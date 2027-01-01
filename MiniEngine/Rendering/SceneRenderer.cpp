@@ -171,12 +171,11 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
         return false;
     }
 
-    for (auto& backend : m_Backends)
+    const auto initializeGpu = [&](Backend& backend, const auto& geometry)
     {
         if (!backend.directReady || !GpuDrivenRenderer::QuerySupport(backend.indirectReason))
-            continue;
-        const auto result = backend.gpu.Initialize(m_Data, &backend == &indexed ? &m_Indexed : nullptr,
-            &backend == &meshlet ? &m_Meshlets : nullptr, candidates, backend.indirectReason);
+            return true;
+        const auto result = backend.gpu.Initialize(m_Data, geometry, candidates, backend.indirectReason);
         if (result == GpuInitResult::Error)
         {
             errorOut = backend.indirectReason;
@@ -184,8 +183,9 @@ bool SceneRenderer::Initialize(const Scene& scene, GeometryUploads uploads, std:
             return false;
         }
         backend.indirectReady = result == GpuInitResult::Ready;
-    }
-    return true;
+        return true;
+    };
+    return initializeGpu(indexed, m_Indexed) && initializeGpu(meshlet, m_Meshlets);
 }
 
 void SceneRenderer::Shutdown()

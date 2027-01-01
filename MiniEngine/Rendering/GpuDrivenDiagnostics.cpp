@@ -1,6 +1,7 @@
 #include "GpuDrivenDiagnostics.h"
 #include "RenderScene.h"
 #include "MeshletSubmission.h"
+#include "IndirectDrawLayout.h"
 
 #include "../Core/Camera.h"
 #include "../Core/CommandContext.h"
@@ -41,7 +42,6 @@ HRESULT DiagnosticBuffer::TryCreate(const wchar_t* name, uint32_t count, uint32_
 
 namespace
 {
-    constexpr uint32_t kPassCount = static_cast<uint32_t>(kIndirectPasses.size());
 
     void EmitDiagnosticLine(const std::wstring& line)
     {
@@ -52,7 +52,7 @@ namespace
 
     const wchar_t* ViewName(uint32_t view)
     {
-        return (view == GpuDrivenRenderer::kViewShadow) ? L"Shadow" : L"Main";
+        return (view == kViewShadow) ? L"Shadow" : L"Main";
     }
 
     const wchar_t* PassName(RenderPass pass)
@@ -66,7 +66,7 @@ namespace
         }
     }
 
-    bool HasValidDiagnosticBuffer(const GpuDrivenRenderer::DiagnosticResources::BufferEntry& src)
+    bool HasValidDiagnosticBuffer(const DiagnosticResources::BufferEntry& src)
     {
         return src.buffer != nullptr && src.buffer->GetResource() != nullptr;
     }
@@ -76,7 +76,7 @@ namespace
         GraphicsContext& gfxContext,
         DiagnosticBuffer& dst,
         const wchar_t* name,
-        const GpuDrivenRenderer::DiagnosticResources::BufferEntry& src,
+        const DiagnosticResources::BufferEntry& src,
         uint32_t elementCount,
         uint32_t elementSize)
     {
@@ -557,16 +557,17 @@ void GpuDrivenFrameVerifier::LogCapacityFailure()
 
 void GpuDrivenFrameVerifier::RecordCopies(
     GraphicsContext& gfxContext,
-    const GpuDrivenRenderer::DiagnosticResources& resources,
+    const DiagnosticResources& resources,
     bool includeShadowAndColor)
 {
     m_Mesh = resources.mesh;
+    m_ItemIndices = resources.itemIndices;
     m_Recorded = false;
     m_IncludeShadowAndColor = includeShadowAndColor;
     if (resources.objectCount == 0 || resources.groupCount == 0)
         return;
 
-    const bool viewActive[GpuDrivenRenderer::kViewCount] = { true, includeShadowAndColor };
+    const bool viewActive[kViewCount] = { true, includeShadowAndColor };
     bool passActive[kPassCount] = {};
     for (uint32_t p = 0; p < kPassCount; ++p)
         passActive[p] = (kIndirectPasses[p] == RenderPass::Depth || includeShadowAndColor) &&
@@ -578,11 +579,11 @@ void GpuDrivenFrameVerifier::RecordCopies(
         (m_Mesh && !HasValidDiagnosticBuffer(resources.meshGroups)))
         return;
 
-    for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
+    for (uint32_t v = 0; v < kViewCount; ++v)
     {
         if (!viewActive[v])
             continue;
-        if (!HasValidDiagnosticBuffer(resources.views[v].visibleIDs) ||
+        if (!HasValidDiagnosticBuffer(resources.views[v].visibleInstances) ||
             !HasValidDiagnosticBuffer(resources.views[v].instanceCounts) ||
             (m_Mesh && !HasValidDiagnosticBuffer(resources.views[v].objectIDs)))
         {
@@ -616,7 +617,7 @@ void GpuDrivenFrameVerifier::RecordCopies(
     CopyDiagnosticBuffer(m_Recorded, gfxContext, m_GroupsReadback, L"Diag Groups RB",
         resources.groups, m_GroupCount, sizeof(InstanceGroup));
 
-    for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
+    for (uint32_t v = 0; v < kViewCount; ++v)
     {
         m_ViewReadbacks[v].active = viewActive[v];
         if (!viewActive[v])
@@ -625,16 +626,16 @@ void GpuDrivenFrameVerifier::RecordCopies(
         if (resources.mesh)
         {
             CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].instances, L"Diag instances",
-                resources.views[v].visibleIDs, m_ObjectCount, sizeof(MeshletSubmission::Instance));
+                resources.views[v].visibleInstances, m_ObjectCount, sizeof(MeshletInstance));
             CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].visibleIDs, L"Diag object IDs",
                 resources.views[v].objectIDs, m_ObjectCount, sizeof(uint32_t));
         }
         else
             CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].visibleIDs,
-            v == GpuDrivenRenderer::kViewShadow ? L"Diag VisibleIDs Shadow RB" : L"Diag VisibleIDs Main RB",
-            resources.views[v].visibleIDs, m_ObjectCount, sizeof(uint32_t));
+            v == kViewShadow ? L"Diag VisibleIDs Shadow RB" : L"Diag VisibleIDs Main RB",
+            resources.views[v].visibleInstances, m_ObjectCount, sizeof(uint32_t));
         CopyDiagnosticBuffer(m_Recorded, gfxContext, m_ViewReadbacks[v].instanceCounts,
-            v == GpuDrivenRenderer::kViewShadow ? L"Diag InstanceCounts Shadow RB" : L"Diag InstanceCounts Main RB",
+            v == kViewShadow ? L"Diag InstanceCounts Shadow RB" : L"Diag InstanceCounts Main RB",
             resources.views[v].instanceCounts, m_GroupCount, sizeof(uint32_t));
     }
 
@@ -654,7 +655,7 @@ void GpuDrivenFrameVerifier::RecordCopies(
         {
             dstPass.dispatchBytes = srcPass.args.buffer->GetBufferSize();
             CopyDiagnosticBuffer(m_Recorded, gfxContext, dstPass.args, L"Diag Meshlet dispatch headers",
-                srcPass.args, srcPass.templateCount, sizeof(MeshletSubmission::Dispatch));
+                srcPass.args, srcPass.templateCount, sizeof(DispatchHeader));
             CopyDiagnosticBuffer(m_Recorded, gfxContext, dstPass.records, L"Diag Meshlet records",
                 srcPass.records, srcPass.records.buffer->GetElementCount(), srcPass.records.buffer->GetElementSize());
             continue;
@@ -675,7 +676,7 @@ void GpuDrivenFrameVerifier::RecordCopies(
     if (m_Mesh)
     {
         CopyDiagnosticBuffer(m_Recorded, gfxContext, m_GroupInfo, L"Diag Meshlet groups",
-            resources.meshGroups, m_GroupCount, sizeof(MeshletSubmission::GroupInfo));
+            resources.meshGroups, m_GroupCount, sizeof(MeshletGroupInfo));
         RecordMeshlets(gfxContext);
     }
 }
@@ -714,22 +715,22 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
     FailureRecorder failure;
     VerifyStaticGroups(groups, m_GroupCount, m_ObjectCount, failure);
 
-    std::vector<std::vector<uint32_t>> expectedVisible[GpuDrivenRenderer::kViewCount];
-    uint32_t viewVisibleInstances[GpuDrivenRenderer::kViewCount] = {};
-    uint32_t viewNonEmptyGroups[GpuDrivenRenderer::kViewCount] = {};
+    std::vector<std::vector<uint32_t>> expectedVisible[kViewCount];
+    uint32_t viewVisibleInstances[kViewCount] = {};
+    uint32_t viewNonEmptyGroups[kViewCount] = {};
 
     // Keep VisibleIDs mapped across view & pass verification so pass commands can verify
     // the real VS indirection VisibleIDs[visibleBase + instCount - 1].
-    ScopedReadbackMap mainVisibleIDsMap(m_ViewReadbacks[GpuDrivenRenderer::kViewMain].visibleIDs);
-    ScopedReadbackMap shadowVisibleIDsMap(m_ViewReadbacks[GpuDrivenRenderer::kViewShadow].visibleIDs);
-    const uint32_t* viewVisibleIDPtrs[GpuDrivenRenderer::kViewCount] =
+    ScopedReadbackMap mainVisibleIDsMap(m_ViewReadbacks[kViewMain].visibleIDs);
+    ScopedReadbackMap shadowVisibleIDsMap(m_ViewReadbacks[kViewShadow].visibleIDs);
+    const uint32_t* viewVisibleIDPtrs[kViewCount] =
     {
         mainVisibleIDsMap.As<uint32_t>(),
         shadowVisibleIDsMap.As<uint32_t>()
     };
 
-    const BaseCamera* cameras[GpuDrivenRenderer::kViewCount] = { &mainCamera, &shadowCamera };
-    for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
+    const BaseCamera* cameras[kViewCount] = { &mainCamera, &shadowCamera };
+    for (uint32_t v = 0; v < kViewCount; ++v)
     {
         if (!m_ViewReadbacks[v].active)
             continue;
@@ -770,7 +771,7 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
         if (m_Mesh || !passRB.active)
             continue;
 
-        const uint32_t viewIdx = static_cast<uint32_t>(GpuDrivenRenderer::GetViewForPass(passId));
+        const uint32_t viewIdx = static_cast<uint32_t>(GetViewForPass(passId));
         ScopedReadbackMap drawItemsMap(passRB.drawItems);
         ScopedReadbackMap binRangesMap(passRB.binRanges);
         ScopedReadbackMap templatesMap(passRB.templates);
@@ -809,7 +810,7 @@ bool GpuDrivenFrameVerifier::WaitAndVerify(
                << L" | groups=" << m_GroupCount;
         EmitDiagnosticLine(header.str());
 
-        for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
+        for (uint32_t v = 0; v < kViewCount; ++v)
         {
             if (!m_ViewReadbacks[v].active)
                 continue;
@@ -878,11 +879,11 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
     auto& rb = m_ViewReadbacks[view];
     ScopedReadbackMap infos(m_GroupInfo), descs(m_Descriptors), bounds(m_Bounds);
     ScopedReadbackMap instances(rb.instances);
-    const auto* groups = infos.As<MeshletSubmission::GroupInfo>();
+    const auto* groups = infos.As<MeshletGroupInfo>();
     if (!groups || !descs.data || !bounds.data || !instances.data)
         return L"cannot map Meshlet group, geometry or instance readback";
     const auto& geometries = m_Mesh->Geometry().geometries;
-    const auto& itemIndices = m_Mesh->ItemIndices();
+    const auto& itemIndices = *m_ItemIndices;
     const AffineTransform viewMatrix(camera.GetViewMatrix());
     const auto& frustum = camera.GetViewSpaceFrustum();
 
@@ -954,7 +955,7 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
             const uint32_t slot = ranges[g].firstObject + r;
             const uint32_t i = itemIndices[ids[slot]];
             const auto& item = data.items[i];
-            const auto& instance = instances.As<MeshletSubmission::Instance>()[slot];
+            const auto& instance = instances.As<MeshletInstance>()[slot];
             if (item.transformIndex != instance.transformIndex || item.materialIndex != instance.materialIndex)
                 return L"slot=" + to_wstring(slot) + L" item=" + to_wstring(i) + L" transform/material expected=" +
                     to_wstring(item.transformIndex) + L"/" + to_wstring(item.materialIndex) + L" actual=" +
@@ -966,7 +967,7 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
     for (uint32_t p = 0; p < kPassCount; ++p)
     {
         const RenderPass id = kIndirectPasses[p];
-        if (!m_PassReadbacks[p].active || GpuDrivenRenderer::GetViewForPass(id) != view)
+        if (!m_PassReadbacks[p].active || GetViewForPass(id) != view)
             continue;
         const std::wstring label = std::wstring(PassName(id)) + L" ";
         auto& buffers = m_PassReadbacks[p];
@@ -1026,7 +1027,7 @@ std::wstring GpuDrivenFrameVerifier::VerifyMeshlets(const Scene& scene, const Re
             }
         }
 
-        using Dispatch = MeshletSubmission::Dispatch;
+        using Dispatch = DispatchHeader;
         uint32_t offset = uint32_t(buffers.args.GetBufferSize());
         for (uint32_t b = 0; b < buffers.batches.size(); ++b)
         {

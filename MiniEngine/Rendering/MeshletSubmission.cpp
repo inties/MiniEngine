@@ -1,4 +1,5 @@
 #include "MeshletSubmission.h"
+#include "Renderer.h"
 #include "../Core/CommandContext.h"
 
 #include "CompiledShaders/CullMeshletInstancesCS.h"
@@ -11,26 +12,26 @@ namespace
 {
     enum MeshCullBindings
     {
-        kMeshGroups = GpuDrivenRenderer::kNumGpuCullRootBindings, kMeshDepth, kMeshColor, kMeshObjectIDs, kMeshCullBindings
+        kMeshGroups = kNumGpuCullRootBindings, kMeshDepth, kMeshColor, kMeshObjectIDs, kMeshCullBindings
     };
 
     std::unique_ptr<RootSignature> s_CullRoot;
     std::unique_ptr<ComputePSO> s_CullPSO, s_VerifyCullPSO;
     const auto kDispatchReadState = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
-    size_t DepthPass(GpuDrivenRenderer::View view)
+    size_t DepthPass(uint32_t view)
     {
-        return size_t(view == GpuDrivenRenderer::kViewShadow ? RenderPass::Shadow : RenderPass::Depth);
+        return size_t(view == kViewShadow ? RenderPass::Shadow : RenderPass::Depth);
     }
 }
 
 GpuInitResult MeshletSubmission::Initialize(const std::vector<InstanceGroupKey>& keys,
-    const std::vector<InstanceGroup>& groups, std::vector<uint32_t>&& items, std::wstring& reason)
+    const std::vector<InstanceGroup>& groups, std::wstring& reason)
 {
     if (!s_CullRoot)
     {
         s_CullRoot = std::make_unique<RootSignature>(kMeshCullBindings, 0);
-        GpuDrivenRenderer::InitCullBindings(*s_CullRoot);
+        Renderer::InitCullBindings(*s_CullRoot);
         (*s_CullRoot)[kMeshGroups].InitAsBufferSRV(3);
         (*s_CullRoot)[kMeshDepth].InitAsBufferUAV(2);
         (*s_CullRoot)[kMeshColor].InitAsBufferUAV(3);
@@ -52,9 +53,8 @@ GpuInitResult MeshletSubmission::Initialize(const std::vector<InstanceGroupKey>&
         return GpuInitResult::Error;
     }
 
-    itemIndices = std::move(items);
     constexpr uint32_t limit = MESH_SEGMENT_LIMIT;
-    std::vector<GroupInfo> infos(keys.size());
+    std::vector<MeshletGroupInfo> infos(keys.size());
     for (size_t i = 0; i < keys.size(); ++i)
     {
         infos[i].geometryIndex = keys[i].geometryIndex;
@@ -78,7 +78,7 @@ GpuInitResult MeshletSubmission::Initialize(const std::vector<InstanceGroupKey>&
             if (keys[i].passPSO[p] != kInvalidPipeline && infos[i].meshletCount)
                 byPipeline[keys[i].passPSO[p]].push_back(i);
 
-        std::vector<Dispatch> dispatches;
+        std::vector<DispatchHeader> dispatches;
         uint64_t tasks = 0;
         for (const auto& batch : byPipeline)
         {
@@ -88,7 +88,7 @@ GpuInitResult MeshletSubmission::Initialize(const std::vector<InstanceGroupKey>&
             {
                 auto& info = infos[i];
                 const auto& group = groups[i];
-                pass.capacity += uint64_t(group.objectCount) * info.meshletCount;
+                pass.verificationMeshletCapacity += uint64_t(group.objectCount) * info.meshletCount;
                 info.dispatch[p] = start;
                 tasks += uint64_t(group.objectCount) * ((info.meshletCount - 1) / MESH_AS_THREADS + 1);
                 if (tasks > UINT32_MAX / MESH_TASK_BYTES)
@@ -105,7 +105,7 @@ GpuInitResult MeshletSubmission::Initialize(const std::vector<InstanceGroupKey>&
         if (dispatches.empty())
             continue;
         const uint32_t heads = uint32_t(dispatches.size());
-        const uint64_t bytes = tasks * MESH_TASK_BYTES + uint64_t(heads) * sizeof(Dispatch);
+        const uint64_t bytes = tasks * MESH_TASK_BYTES + uint64_t(heads) * sizeof(DispatchHeader);
         if (bytes > UINT32_MAX)
         {
             reason = L"Meshlet dispatch buffer exceeds 32-bit byte addressing.";
@@ -114,11 +114,11 @@ GpuInitResult MeshletSubmission::Initialize(const std::vector<InstanceGroupKey>&
         // Dispatch headers and their compact AS task lists share one UAV.
         for (auto& cmd : dispatches)
             cmd.taskOffset = heads * MESH_COMMAND_BYTES + MESH_TASK_BYTES * cmd.taskOffset;
-        GpuDrivenRenderer::CreateStaticBuffer(pass.zero, L"Meshlet dispatch headers", heads, sizeof(Dispatch), dispatches.data());
+        Renderer::CreateStaticBuffer(pass.dispatchTemplate, L"Meshlet dispatch headers", heads, sizeof(DispatchHeader), dispatches.data());
         pass.args.Create(L"Meshlet dispatches and tasks", uint32_t(bytes / sizeof(uint32_t)), sizeof(uint32_t));
     }
 
-    GpuDrivenRenderer::CreateStaticBuffer(groupTable, L"Meshlet groups", uint32_t(infos.size()), sizeof(GroupInfo), infos.data());
+    Renderer::CreateStaticBuffer(groupTable, L"Meshlet groups", uint32_t(infos.size()), sizeof(MeshletGroupInfo), infos.data());
     return GpuInitResult::Ready;
 }
 
@@ -129,11 +129,11 @@ void MeshletSubmission::ShutdownDeviceResources()
     s_CullRoot.reset();
 }
 
-void MeshletSubmission::BeginCull(ComputeContext& context, GpuDrivenRenderer::View view, bool color, bool verify)
+void MeshletSubmission::BeginCull(ComputeContext& context, uint32_t view, bool color, bool verify)
 {
     const auto reset = [&](Pass& pass)
     {
-        context.CopyBufferRegion(pass.args, 0, pass.zero, 0, pass.zero.GetBufferSize());
+        context.CopyBufferRegion(pass.args, 0, pass.dispatchTemplate, 0, pass.dispatchTemplate.GetBufferSize());
         context.TransitionResource(pass.args, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     };
     auto& depth = passes[DepthPass(view)];
@@ -153,7 +153,7 @@ void MeshletSubmission::BeginCull(ComputeContext& context, GpuDrivenRenderer::Vi
     }
 }
 
-void MeshletSubmission::InsertCullBarriers(ComputeContext& context, GpuDrivenRenderer::View view, bool color, bool verify)
+void MeshletSubmission::InsertCullBarriers(ComputeContext& context, uint32_t view, bool color, bool verify)
 {
     context.InsertUAVBarrier(passes[DepthPass(view)].args);
     if (color)
@@ -162,18 +162,18 @@ void MeshletSubmission::InsertCullBarriers(ComputeContext& context, GpuDrivenRen
         context.InsertUAVBarrier(objectIDs[view]);
 }
 
-void MeshletSubmission::EndCull(ComputeContext& context, GpuDrivenRenderer::View view, bool color)
+void MeshletSubmission::EndCull(ComputeContext& context, uint32_t view, bool color)
 {
     context.TransitionResource(passes[DepthPass(view)].args, kDispatchReadState);
     if (color)
         context.TransitionResource(passes[size_t(RenderPass::Opaque)].args, kDispatchReadState);
 }
 
-void MeshletSubmission::GetDiagnosticResources(GpuDrivenRenderer::DiagnosticResources& resources)
+void MeshletSubmission::GetDiagnosticResources(DiagnosticResources& resources)
 {
     resources.mesh = this;
     resources.meshGroups = { &groupTable, D3D12_RESOURCE_STATE_GENERIC_READ, false };
-    for (uint32_t v = 0; v < GpuDrivenRenderer::kViewCount; ++v)
+    for (uint32_t v = 0; v < kViewCount; ++v)
         resources.views[v].objectIDs = { &objectIDs[v], D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true };
 
     for (size_t p = 0; p < kIndirectPasses.size(); ++p)
@@ -184,13 +184,13 @@ void MeshletSubmission::GetDiagnosticResources(GpuDrivenRenderer::DiagnosticReso
         auto& dst = resources.passes[p];
         dst.args = { &src.args, kDispatchReadState, true };
         dst.records = { &src.records, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, true };
-        dst.templateCount = src.zero.GetElementCount();
+        dst.templateCount = src.dispatchTemplate.GetElementCount();
         dst.batches = src.batches.data();
         dst.batchCount = uint32_t(src.batches.size());
     }
 }
 
-bool MeshletSubmission::BeginVerification(bool needColor)
+bool MeshletSubmission::BeginVerification(uint32_t objectCount, bool needColor)
 {
     uint64_t descriptors = 0;
     for (const auto& g : geometry.geometries)
@@ -201,19 +201,19 @@ bool MeshletSubmission::BeginVerification(bool needColor)
     const size_t count = needColor ? kIndirectPasses.size() : 1;
     constexpr uint32_t regions = 2;
     for (size_t p = 0; p < count; ++p)
-        if (passes[p].capacity > (UINT32_MAX - 16) / (16 * regions))
+        if (passes[p].verificationMeshletCapacity > (UINT32_MAX - 16) / (16 * regions))
             return false;
     for (size_t p = 0; p < count; ++p)
     {
         auto& pass = passes[p];
-        if (FAILED(pass.records.TryCreate(L"Meshlet verification", 1 + regions * uint32_t(pass.capacity), 16, D3D12_HEAP_TYPE_DEFAULT)))
+        if (FAILED(pass.records.TryCreate(L"Meshlet verification", 1 + regions * uint32_t(pass.verificationMeshletCapacity), 16, D3D12_HEAP_TYPE_DEFAULT)))
         {
             EndVerification();
             return false;
         }
     }
-    if (FAILED(objectIDs[0].TryCreate(L"Main object IDs", uint32_t(itemIndices.size()), 4, D3D12_HEAP_TYPE_DEFAULT)) ||
-        (needColor && FAILED(objectIDs[1].TryCreate(L"Shadow object IDs", uint32_t(itemIndices.size()), 4, D3D12_HEAP_TYPE_DEFAULT))))
+    if (FAILED(objectIDs[0].TryCreate(L"Main object IDs", objectCount, 4, D3D12_HEAP_TYPE_DEFAULT)) ||
+        (needColor && FAILED(objectIDs[1].TryCreate(L"Shadow object IDs", objectCount, 4, D3D12_HEAP_TYPE_DEFAULT))))
     {
         EndVerification();
         return false;
@@ -250,7 +250,7 @@ void MeshletSubmission::Draw(GraphicsContext& context, const GpuBuffer& visible,
         const auto& batch = pass.batches[i];
         context.SetPipelineState(pipeline.Get(batch.psoID, verify));
         if (verify)
-            context.SetConstants(MeshletPipeline::VerifyConstants, i, uint32_t(pass.capacity));
-        context.ExecuteIndirect(signature, pass.args, uint64_t(batch.firstCommand) * sizeof(Dispatch), batch.capacity);
+            context.SetConstants(MeshletPipeline::VerifyConstants, i, uint32_t(pass.verificationMeshletCapacity));
+        context.ExecuteIndirect(signature, pass.args, uint64_t(batch.firstCommand) * sizeof(DispatchHeader), batch.capacity);
     }
 }
