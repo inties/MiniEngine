@@ -24,10 +24,10 @@ struct MeshPipelineKey
     }
 };
 
-bool SelectPipeline(RenderPass pass, bool separateZ, const Geometry& geometry,
+bool SelectPipeline(RenderPass pass, bool separateZ, uint32_t attributeFlags,
     const RenderMaterial& material, MeshPipelineKey& key);
 void ConfigureMeshState(GraphicsPSO& pso, const MeshPipelineKey& key);
-const D3D12_VERTEX_BUFFER_VIEW& SelectVertexView(const Geometry& geometry, RenderPass pass);
+D3D12_SHADER_BYTECODE SelectPixelShader(const MeshPipelineKey& key, bool indirect);
 
 inline uint32_t ColorShaderIndex(uint8_t flags)
 {

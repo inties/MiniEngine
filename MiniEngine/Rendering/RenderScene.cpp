@@ -2,68 +2,128 @@
 
 #include "Renderer.h"
 #include "../Core/CommandContext.h"
+#include "../Core/GraphicsCore.h"
 #include "../Core/Math/Frustum.h"
+#include "../Core/UploadBuffer.h"
 #include "../Scene/Scene.h"
 
 #include <cstring>
-#include <map>
+#include <utility>
 #include <unordered_map>
 
 using namespace Math;
 
-namespace
+bool IndexedGeometryResources::Initialize(const std::vector<const Model*>& models, GeometryUploads& uploads,
+    std::wstring& error)
 {
-    struct ModelMapping
+    for (const Model* model : models)
     {
-        uint32_t resourceIndex;
-        std::vector<uint32_t> meshToGeometry;
-    };
-
-    using GeometryKey = std::array<uint32_t, 10>;
-
-    bool RegisterGeometry(RenderScene& scene, const ByteAddressBuffer& buffer, const Mesh& mesh,
-        std::map<GeometryKey, std::vector<uint32_t>>& geometryMap, uint32_t& geometryIndex)
-    {
-        const GeometryKey key = { mesh.vbOffset, mesh.vbSize, mesh.vbDepthOffset, mesh.vbDepthSize,
-            mesh.ibOffset, mesh.ibSize, mesh.vbStride, mesh.depthStride, mesh.ibFormat, mesh.vertexFlags };
-        auto& indices = geometryMap[key];
-        const XMFLOAT4 bounds(mesh.bounds);
-        for (uint32_t index : indices)
+        if (model->geometries.empty())
+            continue;
+        auto it = uploads.find(model);
+        if (it == uploads.end() || !it->second.indexed)
         {
-            const Geometry& geometry = scene.geometries[index];
-            if (geometry.drawCount != mesh.numDraws ||
-                std::memcmp(geometry.draws, mesh.draw, mesh.numDraws * sizeof(Mesh::Draw)) != 0)
-                continue;
-
-            XMFLOAT4 previous;
-            DirectX::XMStoreFloat4(&previous, static_cast<Vector4>(geometry.localBounds));
-            if (std::memcmp(&previous, &bounds, sizeof(bounds)) != 0)
-                return false;
-
-            geometryIndex = index;
-            return true;
-        }
-
-        if (scene.geometries.size() >= UINT32_MAX)
+            error = L"Missing Indexed geometry upload.";
             return false;
-        geometryIndex = static_cast<uint32_t>(scene.geometries.size());
-        indices.push_back(geometryIndex);
-        scene.geometries.push_back({
-            buffer.VertexBufferView(mesh.vbOffset, mesh.vbSize, mesh.vbStride),
-            buffer.VertexBufferView(mesh.vbDepthOffset, mesh.vbDepthSize, mesh.depthStride),
-            buffer.IndexBufferView(mesh.ibOffset, mesh.ibSize, mesh.ibFormat == DXGI_FORMAT_R32_UINT),
-            mesh.vertexFlags, BoundingSphere(bounds), mesh.draw, mesh.numDraws,
-        });
-        return true;
+        }
+        auto upload = std::move(it->second.indexed);
+        if (!upload->buffer || !upload->buffer->GetResource() || upload->buffer->GetBufferSize() != upload->bytes ||
+            upload->descriptors.size() != model->geometries.size())
+        {
+            error = L"Mismatched Indexed geometry upload.";
+            return false;
+        }
+        auto buffer = std::make_unique<ByteAddressBuffer>();
+        buffer->Create(L"Indexed geometry", upload->bytes, 1, *upload->buffer);
+        for (auto& d : upload->descriptors)
+        {
+            geometries.push_back({
+                buffer->VertexBufferView(d.vbOffset, d.vbSize, d.vbStride),
+                buffer->VertexBufferView(d.vbDepthOffset, d.vbDepthSize, d.depthStride),
+                buffer->IndexBufferView(d.ibOffset, d.ibSize, d.ibFormat == DXGI_FORMAT_R32_UINT),
+                std::move(d.draws)});
+        }
+        buffers.push_back(std::move(buffer));
     }
+    return true;
 }
 
-bool RenderScene::Initialize(const Scene& scene, GeometryUploads& uploads, std::wstring& error)
+bool MeshletGeometryResources::Initialize(const std::vector<const Model*>& models, GeometryUploads& uploads,
+    std::wstring& error)
 {
+    uint32_t count = 0;
+    uint64_t total = 0;
+    for (const Model* model : models)
+    {
+        if (model->geometries.empty())
+            continue;
+        const auto it = uploads.find(model);
+        if (it == uploads.end() || !it->second.meshlet)
+        {
+            error = L"Missing Meshlet geometry upload.";
+            return false;
+        }
+        const auto& upload = *it->second.meshlet;
+        total += model->geometries.size();
+        if (upload.bytes.empty() || upload.bytes.size() > UINT32_MAX ||
+            upload.descriptors.size() != model->geometries.size() || total > UINT32_MAX / sizeof(GpuMeshletGeometry))
+        {
+            error = L"Mismatched or oversized Meshlet geometry upload.";
+            return false;
+        }
+        ++count;
+    }
+    if (!count)
+        return true;
+
+    Renderer::AllocateGeometryTable(count, firstSRV);
+    geometries.reserve(total);
+    for (const Model* model : models)
+    {
+        if (model->geometries.empty())
+            continue;
+        auto upload = std::move(uploads.at(model).meshlet);
+        const uint32_t size = uint32_t(upload->bytes.size());
+        UploadBuffer staging;
+        staging.Create(L"Meshlet geometry upload", size);
+        void* dest = staging.GetResource() ? staging.Map() : nullptr;
+        if (!dest)
+        {
+            error = L"Could not create Meshlet geometry upload.";
+            return false;
+        }
+        std::memcpy(dest, upload->bytes.data(), size);
+        staging.Unmap();
+        auto buffer = std::make_unique<ByteAddressBuffer>();
+        buffer->Create(L"Meshlet geometry", size, 1, staging);
+        const auto index = uint32_t(buffers.size());
+        if (firstSRV != UINT32_MAX)
+            Graphics::g_Device->CopyDescriptorsSimple(1, Renderer::TextureHandle(firstSRV + index),
+                buffer->GetSRV(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+        for (const auto& d : upload->descriptors)
+            geometries.push_back({index, d});
+        buffers.push_back(std::move(buffer));
+    }
+    Renderer::CreateStaticBuffer(table, L"Meshlet geometry table", uint32_t(geometries.size()),
+        sizeof(GpuMeshletGeometry), geometries.data());
+    return true;
+}
+
+void MeshletGeometryResources::Shutdown()
+{
+    table.Destroy();
+    geometries.clear();
+    buffers.clear();
+    firstSRV = UINT32_MAX;
+}
+
+bool RenderScene::Initialize(const Scene& scene, std::wstring& error)
+{
+    struct ModelMapping { uint32_t geometryBase, materialBase; };
     const uint32_t instanceCount = scene.GetInstanceCount();
     transforms.base.resize(instanceCount);
     std::unordered_map<const Model*, ModelMapping> mappings;
-    std::vector<const Model*> uniqueModels;
+    uint32_t materialCount = 0;
     uint64_t nodeCount = 0;
     uint64_t itemCount = 0;
     for (uint32_t i = 0; i < instanceCount; ++i)
@@ -71,85 +131,45 @@ bool RenderScene::Initialize(const Scene& scene, GeometryUploads& uploads, std::
         const Model* model = scene.GetInstance(i).GetModel();
         transforms.base[i] = static_cast<uint32_t>(nodeCount);
         nodeCount += model->m_NumNodes;
-        itemCount += model->m_NumMeshes;
+        itemCount += model->meshes.size();
         if (nodeCount > UINT32_MAX / sizeof(TransformData) || itemCount > UINT32_MAX)
         {
             error = L"Scene nodes or render items exceed the supported range.";
             return false;
         }
-        const uint32_t resourceIndex = static_cast<uint32_t>(uniqueModels.size());
-        if (mappings.emplace(model, ModelMapping{resourceIndex, {}}).second)
-            uniqueModels.push_back(model);
-    }
-
-    if (!Renderer::PreflightMaterialTables(uniqueModels, error))
-        return false;
-
-    uint32_t materialCount = 0;
-    items.reserve(static_cast<size_t>(itemCount));
-    models.reserve(uniqueModels.size());
-    for (uint32_t i = 0; i < instanceCount; ++i)
-    {
-        const Model& model = *scene.GetInstance(i).GetModel();
-        auto& mapping = mappings.at(&model);
-        if (mapping.resourceIndex == models.size())
+        if (mappings.emplace(model, ModelMapping{static_cast<uint32_t>(geometries.size()), materialCount}).second)
         {
-            auto resources = std::make_unique<ModelRenderResources>();
-            resources->materialBase = materialCount;
-            materialCount += static_cast<uint32_t>(model.materialConstants.size());
-            if (model.geometryBytes != 0)
+            if (geometries.size() + model->geometries.size() > UINT32_MAX ||
+                materialCount + model->materialConstants.size() > UINT32_MAX / sizeof(GpuMaterial))
             {
-                const auto upload = uploads.find(&model);
-                if (upload == uploads.end() || !upload->second ||
-                    upload->second->GetResource() == nullptr || upload->second->GetBufferSize() != model.geometryBytes)
-                {
-                    error = L"Missing or mismatched geometry upload for scene instance " + std::to_wstring(i) + L".";
-                    return false;
-                }
-                resources->geometryBuffer.Create(L"Model geometry", model.geometryBytes, 1, *upload->second);
-                uploads.erase(upload);
-            }
-
-            std::map<GeometryKey, std::vector<uint32_t>> geometryMap;
-            mapping.meshToGeometry.reserve(model.m_NumMeshes);
-            bool valid = true;
-            model.ForEachMesh([&](const Mesh& mesh)
-            {
-                if (!valid)
-                    return;
-                uint32_t geometryIndex;
-                valid = RegisterGeometry(*this, resources->geometryBuffer, mesh, geometryMap, geometryIndex);
-                if (valid)
-                    mapping.meshToGeometry.push_back(geometryIndex);
-            });
-            if (!valid)
-            {
-                error = L"Conflicting or unrepresentable geometry at mesh " + std::to_wstring(mapping.meshToGeometry.size()) +
-                    L" of scene instance " + std::to_wstring(i) + L".";
+                error = L"Scene geometry or material count exceeds the supported range.";
                 return false;
             }
-            models.push_back(std::move(resources));
+            models.push_back(model);
+            geometries.insert(geometries.end(), model->geometries.begin(), model->geometries.end());
+            materialCount += static_cast<uint32_t>(model->materialConstants.size());
         }
-
-        const uint32_t materialBase = models[mapping.resourceIndex]->materialBase;
-        size_t meshIndex = 0;
-        model.ForEachMesh([&](const Mesh& mesh)
-        {
-            items.push_back({mapping.meshToGeometry[meshIndex++], materialBase + mesh.materialIndex,
-                transforms.base[i] + mesh.transformIndex, i, mesh.startJoint, mesh.numJoints});
-        });
     }
 
-    if (!uploads.empty())
-    {
-        error = L"Geometry upload table contains models outside the loaded scene.";
+    if (!Renderer::PreflightMaterialTables(models, error))
         return false;
+
+    items.reserve(static_cast<size_t>(itemCount));
+    for (uint32_t i = 0; i < instanceCount; ++i)
+    {
+        const Model* model = scene.GetInstance(i).GetModel();
+        const auto& mapping = mappings.at(model);
+        for (const MeshInstance& mesh : model->meshes)
+        {
+            items.push_back({mapping.geometryBase + mesh.geometryID, mapping.materialBase + mesh.materialIndex,
+                transforms.base[i] + mesh.nodeIndex, i, mesh.startJoint, mesh.numJoints});
+        }
     }
 
     std::vector<GpuMaterial> packedMaterials;
     packedMaterials.reserve(materialCount);
     materials.reserve(materialCount);
-    for (const Model* model : uniqueModels)
+    for (const Model* model : models)
     {
         for (size_t i = 0; i < model->materialConstants.size(); ++i)
         {
@@ -157,7 +177,7 @@ bool RenderScene::Initialize(const Scene& scene, GeometryUploads& uploads, std::
             const auto tables = Renderer::AllocateMaterialTables(model->materialTextures[i], model->textures);
             const AlphaMode alpha = (values.flags & kMaterialAlphaBlend) ? AlphaMode::Blend :
                 (values.flags & kMaterialAlphaTest) ? AlphaMode::Mask : AlphaMode::Opaque;
-            materials.push_back({alpha, (values.flags & kMaterialTwoSided) != 0, tables.texture, tables.sampler});
+            materials.push_back({alpha, (values.flags & kMaterialTwoSided) != 0, values.flags & 1u, tables.texture, tables.sampler});
             packedMaterials.push_back({values, tables.texture - Renderer::kCommonTextureCount, tables.sampler, {}});
         }
     }
@@ -207,7 +227,7 @@ void RenderScene::Shutdown()
 {
     items.clear();
     geometries.clear();
-    if (!materials.empty())
+    if (!models.empty())
         Renderer::ReleaseMaterialTables();
     materials.clear();
     models.clear();
@@ -215,6 +235,33 @@ void RenderScene::Shutdown()
     transforms.buffer.Destroy();
     transforms.base.clear();
     transforms.nodeCount = 0;
+}
+
+bool IntersectMeshletSphere(const BoundingSphere& localBounds, const AffineTransform& nodeWorld,
+    const AffineTransform& view, const Frustum& viewFrustum, float* distance)
+{
+    const auto a = view.GetBasis() * nodeWorld.GetBasis();
+    const Vector3 center = view * (nodeWorld * localBounds.GetCenter());
+    const float scale = Sqrt(Max(LengthSquare(a.GetX()), Max(LengthSquare(a.GetY()), LengthSquare(a.GetZ()))));
+    const float r = localBounds.GetRadius();
+    for (uint32_t i = 0; i < 6; ++i)
+    {
+        const auto plane = viewFrustum.GetFrustumPlane(static_cast<Frustum::PlaneID>(i));
+        const Vector3 n = plane.GetNormal();
+        const float projected = Dot(n, center);
+        const float d = Vector4(plane).GetW();
+        const float radius = r * Max(scale, float(Length(Transpose(a) * n)));
+        const float epsilon = 1e-5f * Max(1.0f, Max(fabsf(projected), Max(fabsf(d), radius)));
+        if (projected + d + radius < -epsilon)
+            return false;
+    }
+    if (distance)
+    {
+        const float sortScale = Sqrt(Max(LengthSquare(nodeWorld.GetX()),
+            Max(LengthSquare(nodeWorld.GetY()), LengthSquare(nodeWorld.GetZ()))));
+        *distance = Max(0.0f, -float(center.GetZ()) - r * sortScale);
+    }
+    return true;
 }
 
 bool IntersectMeshSphere(const BoundingSphere& localBounds, const AffineTransform& nodeWorld,

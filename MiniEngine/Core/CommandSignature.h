@@ -38,6 +38,11 @@ public:
         m_IndirectParam.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
     }
 
+    void DispatchMesh(void)
+    {
+        m_IndirectParam.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH_MESH;
+    }
+
     void Dispatch(void)
     {
         m_IndirectParam.Type = D3D12_INDIRECT_ARGUMENT_TYPE_DISPATCH;

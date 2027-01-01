@@ -48,6 +48,7 @@ namespace Graphics
 
     bool g_bTypedUAVLoadSupport_R11G11B10_FLOAT = false;
     bool g_bTypedUAVLoadSupport_R16G16B16A16_FLOAT = false;
+    const wchar_t* g_MeshShaderUnavailableReason = nullptr;
 
     ID3D12Device* g_Device = nullptr;
     CommandListManager g_CommandManager;
@@ -400,6 +401,29 @@ void Graphics::Initialize(bool RequireDXRSupport)
                 g_bTypedUAVLoadSupport_R16G16B16A16_FLOAT = true;
             }
         }
+    }
+
+    {
+        D3D12_FEATURE_DATA_D3D12_OPTIONS7 options = {};
+        D3D12_FEATURE_DATA_SHADER_MODEL shader = {D3D_SHADER_MODEL_6_5};
+        ComPtr<ID3D12Device2> device;
+        ComPtr<ID3D12CommandAllocator> allocator;
+        ComPtr<ID3D12GraphicsCommandList6> list;
+        if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &options, sizeof(options))) ||
+            options.MeshShaderTier < D3D12_MESH_SHADER_TIER_1)
+            g_MeshShaderUnavailableReason = L"Mesh Shader Tier 1 is required.";
+        else if (FAILED(g_Device->CheckFeatureSupport(D3D12_FEATURE_SHADER_MODEL, &shader, sizeof(shader))) ||
+            shader.HighestShaderModel < D3D_SHADER_MODEL_6_5)
+            g_MeshShaderUnavailableReason = L"Mesh Shader requires Shader Model 6.5.";
+        else if (FAILED(g_Device->QueryInterface(IID_PPV_ARGS(&device))))
+            g_MeshShaderUnavailableReason = L"ID3D12Device2 is unavailable.";
+        else if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))))
+            g_MeshShaderUnavailableReason = L"Could not create a command allocator for the Mesh Shader check.";
+        else if (FAILED(device->CreateCommandList(1, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator.Get(), nullptr,
+            IID_PPV_ARGS(&list))))
+            g_MeshShaderUnavailableReason = L"ID3D12GraphicsCommandList6 is unavailable.";
+        else
+            g_MeshShaderUnavailableReason = nullptr;
     }
 
     g_CommandManager.Create(g_Device);

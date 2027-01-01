@@ -220,7 +220,7 @@ bool ModelH3D::BuildModel(ModelData& model, const std::wstring& basePath) const
 
         BoundingSphere sphereOS;
         AxisAlignedBox boxOS;
-        if (!CompileMesh(model.m_Meshes, model.m_GeometryData, gltfMesh, 0, -1, Matrix4(kIdentity), sphereOS, boxOS))
+        if (!CompileMesh(model, gltfMesh, 0, -1, Matrix4(kIdentity), sphereOS, boxOS))
             return false;
         model.m_BoundingSphere = model.m_BoundingSphere.Union(sphereOS);
         model.m_BoundingBox.AddBoundingBox(boxOS);

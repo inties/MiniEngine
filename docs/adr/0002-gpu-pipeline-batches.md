@@ -8,4 +8,4 @@
 
 **影响**　CPU 仍需逐批切换管线。修改材质布局时，须保持 CPU 写入与着色器读取一致。
 
-关联：[取代 0001](0001-gpu-driven-indirect-batches.md) · [分批与提交](../../MiniEngine/Rendering/GpuDrivenRenderer.cpp) · [材质读取](../../MiniEngine/Rendering/Shaders/DefaultPS.hlsl)
+关联：[取代 0001](0001-gpu-driven-indirect-batches.md) · [0005 双后端适用范围](0005-geometry-backends.md) · [分批与提交](../../MiniEngine/Rendering/GpuDrivenRenderer.cpp) · [材质读取](../../MiniEngine/Rendering/Shaders/DefaultPS.hlsl)

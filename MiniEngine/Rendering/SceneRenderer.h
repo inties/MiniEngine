@@ -32,17 +32,27 @@ private:
     void LoadDefaultIBLTextures();
     void UpdateViewport();
     Lighting::ClusterGrid PrepareLighting(const Math::Camera& camera, bool needColor, GlobalConstants& globals);
-    void LogModeStateIfChanged(DrawingMode requested, DrawingMode effective, const std::wstring& reason);
+    void LogModeStateIfChanged(GeometryPipeline geometry, DrawingMode mode, const FrameOptions& options,
+        const std::wstring& reason);
 
     D3D12_VIEWPORT m_MainViewport = {};
     D3D12_RECT m_MainScissor = {};
     ShadowCamera m_SunShadowCamera;
     RenderScene m_Data;
-    CpuRenderer m_CpuRenderer;
+    IndexedGeometryResources m_Indexed;
+    MeshletGeometryResources m_Meshlets;
+    struct Backend
+    {
+        CpuRenderer cpu;
+        GpuDrivenRenderer gpu;
+        bool directReady = false, indirectReady = false;
+        std::wstring directReason, indirectReason;
+    };
+    Backend m_Backends[2];
     std::vector<uint32_t> m_DirectOnly;
-    bool m_GpuReady = false;
-    std::wstring m_GpuUnavailableReason;
-    GpuDrivenRenderer m_GpuDrivenRenderer;
+    GeometryPipeline m_LastRequestedGeometry = GeometryPipeline::Indexed;
+    GeometryPipeline m_LastEffectiveGeometry = GeometryPipeline::Indexed;
+    bool m_LastNeedColor = false, m_LastSeparateZ = false;
 
     Lighting::ClusterGrid m_LastGrid = {};
     bool m_LastLightingRequest = false;

@@ -9,14 +9,14 @@
 
 enum class RenderPass { Depth, Opaque, Shadow, Transparent, Count };
 enum class ViewId { Main, Shadow };
-enum class DrawingMode { CPU, IndirectAll, GpuCull };
+enum class GeometryPipeline { Indexed, Meshlet };
+enum class DrawingMode { CPU, GpuCull };
 
 inline const wchar_t* DrawingModeName(DrawingMode mode)
 {
     switch (mode)
     {
     case DrawingMode::CPU: return L"CPU";
-    case DrawingMode::IndirectAll: return L"Indirect All";
     case DrawingMode::GpuCull: return L"GPU Cull";
     default: return L"Unknown";
     }
@@ -66,6 +66,7 @@ struct RenderView
 
 struct FrameOptions
 {
+    GeometryPipeline geometry;
     DrawingMode mode;
     bool separateZ, needColor;
 };

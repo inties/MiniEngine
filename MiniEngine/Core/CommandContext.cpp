@@ -198,6 +198,8 @@ CommandContext::~CommandContext( void )
 void CommandContext::Initialize(void)
 {
     g_CommandManager.CreateNewCommandList(m_Type, &m_CommandList, &m_CurrentAllocator);
+    if (m_Type == D3D12_COMMAND_LIST_TYPE_DIRECT)
+        m_CommandList->QueryInterface(IID_PPV_ARGS(&m_MeshList));
 }
 
 void CommandContext::Reset( void )

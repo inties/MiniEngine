@@ -1,7 +1,7 @@
 #ifndef MINIENGINE_VERTEX_TRANSFORM_HLSLI
 #define MINIENGINE_VERTEX_TRANSFORM_HLSLI
 
-#include "ObjectAccess.hlsli"
+#include "SceneData.hlsli"
 
 #include "ModelShaderInterface.hlsli"
 

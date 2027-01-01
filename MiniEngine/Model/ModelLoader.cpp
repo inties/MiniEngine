@@ -14,18 +14,15 @@
 // This code depends on DirectXTex
 //
 
-#include "ModelLoader.h"
+#include "ModelCache.h"
 #include "Model.h"
 #include "glTF.h"
 #include "ModelH3D.h"
-#include "TextureConvert.h"
 #include "../Core/Utility.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstring>
 #include <exception>
-#include <fstream>
 #include <sys/stat.h>
 #include <utility>
 
@@ -84,419 +81,202 @@ std::wstring ModelLoader::NormalizeCacheKey(const std::wstring& filePath)
     return Utility::ToLower(normalized);
 }
 
+bool ModelConversion::ConvertModel(const std::wstring& filePath, ModelData& model, std::wstring& error)
+{
+    const auto ext = Utility::ToLower(Utility::GetFileExtension(filePath));
+    error = L"Failed to convert model " + filePath;
+    if (ext == L"gltf" || ext == L"glb")
+    {
+        try
+        {
+            glTF::Asset asset(filePath);
+            if (!BuildModel(model, asset))
+                return false;
+        }
+        catch (const std::exception& ex)
+        {
+            error += L": " + Utility::UTF8ToWideString(ex.what());
+            return false;
+        }
+    }
+    else if (ext == L"h3d")
+    {
+        ModelH3D source;
+        if (!source.Load(filePath) || !source.BuildModel(model, Utility::GetBasePath(filePath)))
+            return false;
+    }
+    else
+    {
+        error = L"Unsupported model file extension: " + filePath;
+        return false;
+    }
+    if (!FinalizeSourceKey(model))
+    {
+        error = L"Could not compute source key for " + filePath;
+        return false;
+    }
+    error.clear();
+    return true;
+}
+
+namespace
+{
+    struct CacheFile
+    {
+        std::wstring path;
+        std::unique_ptr<Cache> data;
+        std::wstring issue;
+
+        void Read(int64_t sourceTime)
+        {
+            struct _stat64 info = {};
+            data.reset();
+            if (_wstat64(path.c_str(), &info) != 0)
+                return;
+            if (sourceTime > info.st_mtime)
+            {
+                issue = path + L": out of date";
+                return;
+            }
+            auto candidate = std::make_unique<Cache>();
+            if (!ReadCache(path, *candidate, issue))
+            {
+                issue = path + L": " + issue;
+                Utility::Printf(L"[Model] %ls\n", issue.c_str());
+                return;
+            }
+            data = std::move(candidate);
+        }
+    };
+
+    bool PrepareIndexedUpload(std::unique_ptr<IndexedUpload>& output, Cache& cache)
+    {
+        output = std::make_unique<IndexedUpload>();
+        output->descriptors = std::move(cache.indexed);
+        output->bytes = uint32_t(cache.bytes.size());
+        output->buffer = std::make_unique<UploadBuffer>();
+        output->buffer->Create(L"Model Data Upload", output->bytes);
+        if (!output->buffer->GetResource())
+            return false;
+        void* dest = output->buffer->Map();
+        if (!dest)
+            return false;
+        std::memcpy(dest, cache.bytes.data(), output->bytes);
+        output->buffer->Unmap();
+        return true;
+    }
+}
+
 std::shared_ptr<const Model> ModelLoader::Load(const std::wstring& filePath, std::wstring* errorOut)
 {
-    if (filePath.empty())
+    const auto fail = [&](const std::wstring& message) -> std::shared_ptr<const Model>
     {
-        SetLoadError(errorOut, L"Model path is empty.");
+        SetLoadError(errorOut, message);
         return nullptr;
-    }
-
+    };
+    if (filePath.empty())
+        return fail(L"Model path is empty.");
     const std::wstring cacheKey = NormalizeCacheKey(filePath);
     auto cached = m_Cache.find(cacheKey);
     if (cached != m_Cache.end())
         return cached->second;
 
-    const std::wstring miniFileName = Utility::RemoveExtension(filePath) + L".mini";
-    const std::wstring fileName = Utility::RemoveBasePath(filePath);
+    auto stem = Utility::RemoveExtension(filePath);
+    const bool mini = Utility::ToLower(Utility::GetFileExtension(filePath)) == L"mini";
+    const auto suffix = Utility::ToLower(Utility::GetFileExtension(stem));
+    if (mini && (suffix == L"indexed" || suffix == L"meshlet"))
+        stem = Utility::RemoveExtension(stem);
 
-    struct _stat64 sourceFileStat = {};
-    struct _stat64 miniFileStat = {};
-    std::ifstream inFile;
-    FileHeader header = {};
-
-    const bool sourceFileMissing = _wstat64(filePath.c_str(), &sourceFileStat) == -1;
-    const bool miniFileMissing = _wstat64(miniFileName.c_str(), &miniFileStat) == -1;
-
-    bool forceRebuild = m_ForceRebuild;
-    if (sourceFileMissing)
-        forceRebuild = false;
-
-    if (sourceFileMissing && miniFileMissing)
+    struct _stat64 source = {};
+    const bool hasSource = !mini && _wstat64(filePath.c_str(), &source) == 0;
+    const int64_t stamp = hasSource ? source.st_mtime : 0;
+    CacheFile indexed{stem + L".indexed.mini"}, meshlet{stem + L".meshlet.mini"}, plain{stem + L".mini"};
+    if (!hasSource || !m_ForceRebuild)
     {
-        SetLoadError(errorOut, L"Could not find model file: " + filePath);
-        return nullptr;
-    }
-
-    bool needBuild = forceRebuild;
-
-    // Check if .mini file exists and is newer than source file.
-    if (miniFileMissing || (!sourceFileMissing && sourceFileStat.st_mtime > miniFileStat.st_mtime))
-        needBuild = true;
-
-    // Check if it's an older version of .mini.
-    if (!needBuild)
-    {
-        inFile = std::ifstream(miniFileName, std::ios::in | std::ios::binary);
-        inFile.read(reinterpret_cast<char*>(&header), sizeof(FileHeader));
-        if (!inFile || std::strncmp(header.id, "MINI", 4) != 0 || header.version != kMiniFileVersion)
+        indexed.Read(stamp);
+        meshlet.Read(stamp);
+        if (!indexed.data || !meshlet.data)
         {
-            Utility::Printf("Model version deprecated.  Rebuilding %ws...\n", fileName.c_str());
-            needBuild = true;
-            inFile.close();
+            plain.Read(stamp);
+            if (plain.data && plain.data->header.common.version == kMiniFileVersion)
+            {
+                auto& slot = plain.data->header.kind == GeometryKind::Indexed ? indexed : meshlet;
+                if (!slot.data)
+                    slot.data = std::move(plain.data);
+            }
         }
     }
 
-    if (needBuild)
+    const bool mismatch = indexed.data && meshlet.data && !Matches(*indexed.data, *meshlet.data);
+    if (hasSource && (!indexed.data || !meshlet.data || mismatch))
     {
-        if (sourceFileMissing)
+        ModelData model;
+        model.buildIndexed = !indexed.data || mismatch;
+        model.buildMeshlets = !meshlet.data || mismatch;
+        std::wstring error;
+        if (!ConvertModel(filePath, model, error))
+            return fail(error);
+        const auto update = [&](CacheFile& file, GeometryKind kind)
         {
-            SetLoadError(errorOut, L"Could not find model source file to rebuild: " + filePath);
-            return nullptr;
-        }
-
-        ModelData modelData;
-        struct ScopedMeshListGuard
-        {
-            std::vector<Mesh*>& meshes;
-            ~ScopedMeshListGuard()
+            if (file.data && MatchesSource(*file.data, model))
+                return true;
+            if (!SaveModel(file.path, model, kind))
             {
-                for (Mesh* mesh : meshes)
-                    std::free(mesh);
-                meshes.clear();
+                file.issue = L"Failed to write " + file.path;
+                return false;
             }
-        } meshGuard{ modelData.m_Meshes };
-
-        const std::wstring fileExt = Utility::ToLower(Utility::GetFileExtension(filePath));
-
-        if (fileExt == L"gltf" || fileExt == L"glb")
+            file.Read(0);
+            return file.data != nullptr;
+        };
+        if ((model.buildIndexed && !update(indexed, GeometryKind::Indexed)) ||
+            (model.buildMeshlets && !update(meshlet, GeometryKind::Meshlet)))
+            return fail(L"Failed to publish geometry caches for " + filePath + L" " + indexed.issue + L" " + meshlet.issue);
+        if (!Matches(*indexed.data, *meshlet.data))
         {
-            try
-            {
-                glTF::Asset asset(filePath);
-                if (!BuildModel(modelData, asset))
-                {
-                    SetLoadError(errorOut, L"Failed to build model from glTF: " + filePath);
-                    return nullptr;
-                }
-            }
-            catch (const std::exception& ex)
-            {
-                SetLoadError(errorOut, L"Failed to parse glTF '" + filePath + L"': " +
-                    Utility::UTF8ToWideString(ex.what()));
-                return nullptr;
-            }
-            catch (...)
-            {
-                SetLoadError(errorOut, L"Failed to parse glTF '" + filePath + L"': unknown exception.");
-                return nullptr;
-            }
+            // A single missing encoding can expose stale input in the surviving file.
+            ModelData other;
+            other.buildIndexed = !model.buildIndexed;
+            other.buildMeshlets = !model.buildMeshlets;
+            if ((!other.buildIndexed && !other.buildMeshlets) || !ConvertModel(filePath, other, error))
+                return fail(L"Geometry source mismatch for " + filePath + L" " + error);
+            auto& file = other.buildIndexed ? indexed : meshlet;
+            if (!SaveModel(file.path, other, other.buildIndexed ? GeometryKind::Indexed : GeometryKind::Meshlet))
+                return fail(L"Failed to publish " + file.path);
+            file.Read(0);
+            if (!file.data || !Matches(*indexed.data, *meshlet.data))
+                return fail(L"Geometry source mismatch after rebuilding " + file.path);
         }
-        else if (fileExt == L"h3d")
+    }
+    else if (!hasSource)
+    {
+        if (mismatch)
         {
-            ModelH3D modelh3d;
-            const std::wstring basePath = Utility::GetBasePath(filePath);
-            if (!modelh3d.Load(filePath) || !modelh3d.BuildModel(modelData, basePath))
-            {
-                SetLoadError(errorOut, L"Failed to build model from H3D: " + filePath);
-                return nullptr;
-            }
+            Utility::Printf(L"[Model] %ls: source mismatch with %ls, disabling Meshlet.\n",
+                meshlet.path.c_str(), indexed.path.c_str());
+            meshlet.data.reset();
         }
-        else
-        {
-            SetLoadError(errorOut, L"Unsupported model file extension (" + fileExt + L"): " + filePath);
-            return nullptr;
-        }
-
-        const bool saved = SaveModel(miniFileName, modelData);
-
-        if (!saved)
-        {
-            SetLoadError(errorOut, L"Failed to save .mini cache for: " + filePath);
-            return nullptr;
-        }
-
-        inFile = std::ifstream(miniFileName, std::ios::in | std::ios::binary);
-        inFile.read(reinterpret_cast<char*>(&header), sizeof(FileHeader));
+        if (!indexed.data && !meshlet.data && plain.data && plain.data->header.common.version == 14)
+            indexed.data = std::move(plain.data);
     }
 
-    if (!inFile || std::strncmp(header.id, "MINI", 4) != 0 || header.version != kMiniFileVersion)
-    {
-        SetLoadError(errorOut, L"Invalid .mini file header for: " + filePath);
-        return nullptr;
-    }
-
-    // Use the encoded section sizes as bounds before allocating memory for them.
-    const std::streampos payload = inFile.tellg();
-    inFile.seekg(0, std::ios::end);
-    const std::streamoff available = inFile.tellg() - payload;
-    inFile.seekg(payload);
-    const uint64_t required = uint64_t(header.geometrySize) + uint64_t(header.numNodes) * sizeof(GraphNode) +
-        header.meshDataSize + uint64_t(header.numMaterials) * (sizeof(MaterialConstantData) + sizeof(MaterialTextureData)) +
-        header.stringTableSize + header.numTextures + header.keyFrameDataSize +
-        uint64_t(header.numAnimationCurves) * sizeof(AnimationCurve) + uint64_t(header.numAnimations) * sizeof(AnimationSet) +
-        uint64_t(header.numJoints) * (sizeof(uint16_t) + sizeof(Matrix4));
-    if (!inFile || available < 0 || uint64_t(available) < required)
-    {
-        const uint64_t meshEnd = uint64_t(header.geometrySize) +
-            uint64_t(header.numNodes) * sizeof(GraphNode) + header.meshDataSize;
-        SetLoadError(errorOut, (available >= 0 && uint64_t(available) < meshEnd ?
-            L"Truncated geometry, node, or mesh records in .mini file for: " :
-            L"Truncated .mini file for: ") + filePath);
-        return nullptr;
-    }
-
+    if (!indexed.data && !meshlet.data)
+        return fail(L"No valid model cache for " + filePath + L" " + indexed.issue + L" " + meshlet.issue + L" " + plain.issue);
+    const Cache& common = indexed.data ? *indexed.data : *meshlet.data;
     auto model = std::make_shared<Model>();
-    model->geometryBytes = header.geometrySize;
-    model->m_NumNodes = header.numNodes;
-    model->m_NumMeshes = header.numMeshes;
-    model->m_NumAnimations = header.numAnimations;
-    model->m_NumJoints = header.numJoints;
-    model->hasSkin = header.numJoints != 0;
-
-    std::unique_ptr<UploadBuffer> geometryUpload;
-    if (header.geometrySize > 0)
+    RestoreModel(common, Utility::GetBasePath(filePath), *model);
+    if (!model->geometries.empty())
     {
-        geometryUpload = std::make_unique<UploadBuffer>();
-        geometryUpload->Create(L"Model Data Upload", header.geometrySize);
-        inFile.read(reinterpret_cast<char*>(geometryUpload->Map()), header.geometrySize);
-        geometryUpload->Unmap();
+        GeometryUpload upload;
+        if (indexed.data && !PrepareIndexedUpload(upload.indexed, *indexed.data))
+            return fail(L"Could not create geometry upload for " + filePath);
+        if (meshlet.data)
+        {
+            upload.meshlet = std::make_unique<MeshletUpload>();
+            upload.meshlet->descriptors = std::move(meshlet.data->meshlets);
+            upload.meshlet->bytes = std::move(meshlet.data->bytes);
+        }
+        m_Pending.emplace(model.get(), std::move(upload));
     }
-
-    if (header.numNodes > 0)
-    {
-        model->m_SceneGraph = std::make_unique<GraphNode[]>(header.numNodes);
-        inFile.read(reinterpret_cast<char*>(model->m_SceneGraph.get()), uint64_t(header.numNodes) * sizeof(GraphNode));
-        uint32_t savedParents = 0;
-        for (uint32_t i = 0; i < header.numNodes; ++i)
-        {
-            const GraphNode& node = model->m_SceneGraph[i];
-            const bool last = i + 1 == header.numNodes;
-            const bool endOfTree = !node.hasChildren && !node.hasSibling && savedParents == 0;
-            if (node.matrixIdx >= header.numNodes || last != endOfTree ||
-                (node.hasChildren && node.hasSibling && savedParents == kMaxModelGraphStackDepth))
-            {
-                SetLoadError(errorOut, L"Node " + std::to_wstring(i) + L" has an invalid transform index or hierarchy in: " + filePath);
-                return nullptr;
-            }
-            if (node.hasChildren && node.hasSibling)
-                ++savedParents;
-            else if (!node.hasChildren && !node.hasSibling && savedParents != 0)
-                --savedParents;
-        }
-    }
-
-    if (header.meshDataSize > 0)
-    {
-        model->m_MeshData = std::make_unique<uint8_t[]>(header.meshDataSize);
-        inFile.read(reinterpret_cast<char*>(model->m_MeshData.get()), header.meshDataSize);
-    }
-
-    model->materialConstants.resize(header.numMaterials);
-    model->materialTextures.resize(header.numMaterials);
-    if (header.numMaterials > 0)
-    {
-        inFile.read(reinterpret_cast<char*>(model->materialConstants.data()), uint64_t(header.numMaterials) * sizeof(MaterialConstantData));
-        inFile.read(reinterpret_cast<char*>(model->materialTextures.data()), uint64_t(header.numMaterials) * sizeof(MaterialTextureData));
-    }
-
-    uint32_t meshOffset = 0;
-    for (uint32_t i = 0; i < header.numMeshes; ++i)
-    {
-        auto meshError = [&](const wchar_t* reason)
-        {
-            SetLoadError(errorOut, L"Mesh " + std::to_wstring(i) + L" in " + filePath + L": " + reason);
-        };
-        const size_t remaining = header.meshDataSize - meshOffset;
-        if (remaining < Mesh::RecordSize(0))
-        {
-            meshError(L"truncated record");
-            return nullptr;
-        }
-        const auto& mesh = *reinterpret_cast<const Mesh*>(model->m_MeshData.get() + meshOffset);
-        const size_t recordBytes = Mesh::RecordSize(mesh.numDraws);
-        if (mesh.numDraws == 0 || recordBytes > remaining)
-        {
-            meshError(L"invalid draw count or truncated draw ranges");
-            return nullptr;
-        }
-
-        const bool skinned = (mesh.vertexFlags & kHasSkin) != 0;
-        if (mesh.transformIndex >= header.numNodes || mesh.materialIndex >= header.numMaterials ||
-            skinned != (mesh.numJoints != 0) || (mesh.numJoints != 0 &&
-                uint32_t(mesh.startJoint) + mesh.numJoints > header.numJoints))
-        {
-            meshError(L"invalid node, material, or joint reference");
-            return nullptr;
-        }
-
-        constexpr uint8_t knownFlags = kHasPosition | kHasNormal | kHasTangent | kHasUV0 | kHasUV1 | kHasSkin;
-        constexpr uint8_t requiredFlags = kHasPosition | kHasNormal;
-        const auto flags = mesh.vertexFlags;
-        const uint32_t materialFlags = model->materialConstants[mesh.materialIndex].flags;
-        const bool cutout = (materialFlags & (kMaterialAlphaTest | kMaterialAlphaBlend)) == kMaterialAlphaTest;
-        const uint32_t colorStride = 16u + (flags & kHasTangent ? 4u : 0u) +
-            (flags & kHasUV0 ? 4u : 0u) + (flags & kHasUV1 ? 4u : 0u) + (skinned ? 16u : 0u);
-        const uint32_t depthStride = 12u + (cutout ? 4u : 0u) + (skinned ? 16u : 0u);
-        if ((flags & ~knownFlags) != 0 || (flags & requiredFlags) != requiredFlags ||
-            mesh.vbStride != colorStride || mesh.depthStride != depthStride)
-        {
-            meshError(L"invalid vertex format or stride");
-            return nullptr;
-        }
-        const uint32_t indexStride = mesh.ibFormat == DXGI_FORMAT_R16_UINT ? 2u :
-            mesh.ibFormat == DXGI_FORMAT_R32_UINT ? 4u : 0u;
-        const auto validRange = [&](uint32_t offset, uint32_t size, uint32_t stride)
-        {
-            return size != 0 && stride != 0 && size % stride == 0 &&
-                uint64_t(offset) + size <= header.geometrySize;
-        };
-        if (mesh.vbOffset % 4u != 0 || mesh.vbDepthOffset % 4u != 0 ||
-            indexStride == 0 || mesh.ibOffset % indexStride != 0 ||
-            !validRange(mesh.vbOffset, mesh.vbSize, mesh.vbStride) ||
-            !validRange(mesh.vbDepthOffset, mesh.vbDepthSize, mesh.depthStride) ||
-            !validRange(mesh.ibOffset, mesh.ibSize, indexStride) ||
-            mesh.vbSize / mesh.vbStride != mesh.vbDepthSize / mesh.depthStride)
-        {
-            meshError(L"invalid geometry range or vertex stride");
-            return nullptr;
-        }
-        for (uint32_t drawIndex = 0; drawIndex < mesh.numDraws; ++drawIndex)
-        {
-            const auto& draw = mesh.draw[drawIndex];
-            if (draw.primCount == 0 || uint64_t(draw.startIndex) + draw.primCount > mesh.ibSize / indexStride ||
-                draw.baseVertex >= mesh.vbSize / mesh.vbStride || draw.baseVertex > INT32_MAX)
-            {
-                meshError(L"invalid draw range");
-                return nullptr;
-            }
-        }
-        model->hasSkin |= skinned || mesh.numJoints != 0;
-        meshOffset += static_cast<uint32_t>(recordBytes);
-    }
-    if (meshOffset != header.meshDataSize)
-    {
-        SetLoadError(errorOut, L"Unexpected bytes at the end of mesh records in: " + filePath);
-        return nullptr;
-    }
-
-    std::vector<char> strings(header.stringTableSize);
-    if (!strings.empty())
-        inFile.read(strings.data(), strings.size());
-    std::vector<uint8_t> textureOptions(header.numTextures);
-    if (!textureOptions.empty())
-        inFile.read(reinterpret_cast<char*>(textureOptions.data()), textureOptions.size());
-
-    std::vector<bool> referencedTextures(header.numTextures);
-    for (uint32_t i = 0; i < header.numMaterials; ++i)
-    {
-        for (uint16_t index : model->materialTextures[i].stringIdx)
-        {
-            if (index == kMissingTexture)
-                continue;
-            if (index >= header.numTextures)
-            {
-                SetLoadError(errorOut, L"Material " + std::to_wstring(i) + L" has an invalid texture index in: " + filePath);
-                return nullptr;
-            }
-            referencedTextures[index] = true;
-        }
-    }
-
-    if (header.numAnimations > 0)
-    {
-        if (header.keyFrameDataSize == 0 || header.numAnimationCurves == 0)
-        {
-            SetLoadError(errorOut, L"Corrupt animation data in model: " + filePath);
-            return nullptr;
-        }
-        model->m_KeyFrameData = std::make_unique<uint8_t[]>(header.keyFrameDataSize);
-        model->m_CurveData = std::make_unique<AnimationCurve[]>(header.numAnimationCurves);
-        model->m_Animations = std::make_unique<AnimationSet[]>(header.numAnimations);
-        inFile.read(reinterpret_cast<char*>(model->m_KeyFrameData.get()), header.keyFrameDataSize);
-        inFile.read(reinterpret_cast<char*>(model->m_CurveData.get()), uint64_t(header.numAnimationCurves) * sizeof(AnimationCurve));
-        inFile.read(reinterpret_cast<char*>(model->m_Animations.get()), uint64_t(header.numAnimations) * sizeof(AnimationSet));
-        for (uint32_t i = 0; i < header.numAnimations; ++i)
-        {
-            const AnimationSet& animation = model->m_Animations[i];
-            if (!std::isfinite(animation.duration) || animation.duration < 0.0f ||
-                uint64_t(animation.firstCurve) + animation.numCurves > header.numAnimationCurves)
-            {
-                SetLoadError(errorOut, L"Animation " + std::to_wstring(i) + L" has an invalid curve range in: " + filePath);
-                return nullptr;
-            }
-        }
-        for (uint32_t i = 0; i < header.numAnimationCurves; ++i)
-        {
-            const AnimationCurve& curve = model->m_CurveData[i];
-            const uint32_t stride = curve.keyFrameStride * 4u;
-            const uint32_t minStride = curve.targetPath == AnimationCurve::kRotation ?
-                (curve.keyFrameFormat == AnimationCurve::kFloat ? 16u :
-                    curve.keyFrameFormat >= AnimationCurve::kSNorm16 ? 8u : 4u) : 12u;
-            const double lastKey = double(curve.keyFrameOffset) + (double(curve.numSegments) + 1.0) * stride;
-            if (curve.targetNode >= header.numNodes || !std::isfinite(curve.numSegments) ||
-                curve.numSegments < 0.0f || !std::isfinite(curve.startTime) ||
-                !std::isfinite(curve.rangeScale) || stride < minStride || lastKey > header.keyFrameDataSize ||
-                curve.keyFrameFormat > AnimationCurve::kFloat ||
-                (curve.targetPath != AnimationCurve::kRotation && curve.keyFrameFormat != AnimationCurve::kFloat))
-            {
-                SetLoadError(errorOut, L"Animation curve " + std::to_wstring(i) + L" has an invalid reference in: " + filePath);
-                return nullptr;
-            }
-        }
-    }
-
-    if (header.numJoints > 0)
-    {
-        model->m_JointIndices = std::make_unique<uint16_t[]>(header.numJoints);
-        model->m_JointIBMs = std::make_unique<Matrix4[]>(header.numJoints);
-        inFile.read(reinterpret_cast<char*>(model->m_JointIndices.get()), uint64_t(header.numJoints) * sizeof(uint16_t));
-        inFile.read(reinterpret_cast<char*>(model->m_JointIBMs.get()), uint64_t(header.numJoints) * sizeof(Matrix4));
-        for (uint32_t i = 0; i < header.numJoints; ++i)
-        {
-            if (model->m_JointIndices[i] >= header.numNodes)
-            {
-                SetLoadError(errorOut, L"Joint " + std::to_wstring(i) + L" has an invalid node index in: " + filePath);
-                return nullptr;
-            }
-        }
-    }
-
-    if (!inFile)
-    {
-        SetLoadError(errorOut, L"Truncated or unreadable .mini file for: " + filePath);
-        return nullptr;
-    }
-
-    model->m_BoundingSphere = BoundingSphere(XMFLOAT4(header.boundingSphere));
-    model->m_BoundingBox = AxisAlignedBox(Vector3(XMFLOAT3(header.minPos)), Vector3(XMFLOAT3(header.maxPos)));
-
-    const std::wstring basePath = Utility::GetBasePath(filePath);
-    size_t stringOffset = 0;
-    model->textures.reserve(header.numTextures);
-    for (uint32_t i = 0; i < header.numTextures; ++i)
-    {
-        const char* begin = stringOffset < strings.size() ? strings.data() + stringOffset : nullptr;
-        const char* end = begin == nullptr ? nullptr :
-            static_cast<const char*>(std::memchr(begin, 0, strings.size() - stringOffset));
-        if (end == nullptr)
-        {
-            SetLoadError(errorOut, L"Texture " + std::to_wstring(i) + L" has an invalid name in: " + filePath);
-            return nullptr;
-        }
-        stringOffset += end - begin + 1;
-        if (!referencedTextures[i])
-        {
-            model->textures.emplace_back();
-            continue;
-        }
-
-        const std::wstring sourceTexture = basePath + Utility::UTF8ToWideString(std::string(begin, end));
-        CompileTextureOnDemand(sourceTexture, textureOptions[i]);
-        const std::wstring ddsPath = Utility::RemoveExtension(sourceTexture) + L".dds";
-        TextureRef texture = TextureManager::LoadDDSFromFile(ddsPath);
-        model->textures.push_back(texture);
-    }
-
-    if (stringOffset != strings.size())
-    {
-        SetLoadError(errorOut, L"Unexpected bytes at the end of the texture name table for: " + filePath);
-        return nullptr;
-    }
-
-    std::shared_ptr<const Model> readyModel = std::move(model);
-    if (geometryUpload)
-        m_Pending.emplace(readyModel.get(), std::move(geometryUpload));
-    m_Cache.emplace(cacheKey, readyModel);
-    return readyModel;
+    m_Cache.emplace(cacheKey, model);
+    return model;
 }

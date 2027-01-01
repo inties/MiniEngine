@@ -11,7 +11,11 @@ struct ObjectIndices
 
 StructuredBuffer<TransformData> Transforms : register(t1, space2);
 
+#ifdef MESHLET
 #ifdef GPU_DRIVEN
+StructuredBuffer<ObjectIndices> VisibleInstances : register(t2, space2);
+#endif
+#elif defined(GPU_DRIVEN)
 #include "GpuScene.hlsli"
 
 cbuffer DrawConstants : register(b0)
@@ -26,7 +30,12 @@ StructuredBuffer<uint> VisibleIDs : register(t2, space2);
 ObjectIndices LoadObject(uint instanceID)
 {
     ObjectIndices indices;
-#ifdef GPU_DRIVEN
+#if defined(MESHLET) && defined(GPU_DRIVEN)
+    indices = VisibleInstances[instanceID];
+#elif defined(MESHLET)
+    indices.transformIndex = instanceID;
+    indices.materialIndex = 0;
+#elif defined(GPU_DRIVEN)
     GpuObject drawObject = Objects[VisibleIDs[visibleBase + instanceID]];
     indices.transformIndex = drawObject.transformIndex;
     indices.materialIndex = drawObject.materialIndex;

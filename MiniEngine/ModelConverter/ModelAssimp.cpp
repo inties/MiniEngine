@@ -84,8 +84,13 @@ bool AssimpModel::Save(const string& filename) const
         case format_mini:
         {
             ModelConversion::ModelData model;
-            if (BuildModel(model, m_SourceDirectory) && ModelConversion::SaveModel(Utility::UTF8ToWideString(filename), model))
-                return true;
+            const auto path = Utility::UTF8ToWideString(filename);
+            const auto suffix = Utility::ToLower(Utility::GetFileExtension(Utility::RemoveExtension(path)));
+            model.buildMeshlets = suffix == L"meshlet";
+            model.buildIndexed = !model.buildMeshlets;
+            const auto kind = model.buildMeshlets ? GeometryKind::Meshlet : GeometryKind::Indexed;
+            return BuildModel(model, m_SourceDirectory) && ModelConversion::FinalizeSourceKey(model) &&
+                ModelConversion::SaveModel(path, model, kind);
         }
     }
 

@@ -63,7 +63,14 @@
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="IndexedSubmission.h" />
+    <ClInclude Include="GpuDiagnosticResources.h" />
+    <ClInclude Include="GpuSubmissionTypes.h" />
+    <ClInclude Include="IndexedPipeline.h" />
+    <ClInclude Include="MeshletSubmission.h" />
+    <ClInclude Include="MeshletPipeline.h" />
     <ClInclude Include="IndirectDrawLayout.h" />
+    <ClInclude Include="MeshDispatchLayout.h" />
     <ClInclude Include="MeshPipeline.h" />
     <ClInclude Include="CpuRenderer.h" />
     <ClInclude Include="GpuDrivenDiagnostics.h" />
@@ -76,6 +83,10 @@
     <ClInclude Include="SceneRenderer.h" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="IndexedSubmission.cpp" />
+    <ClCompile Include="IndexedPipeline.cpp" />
+    <ClCompile Include="MeshletSubmission.cpp" />
+    <ClCompile Include="MeshletPipeline.cpp" />
     <ClCompile Include="MeshPipeline.cpp" />
     <ClCompile Include="CpuRenderer.cpp" />
     <ClCompile Include="GpuDrivenDiagnostics.cpp" />
@@ -87,6 +98,11 @@
     <ClCompile Include="SceneRenderer.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="Shaders\CullConstants.hlsli" />
+    <None Include="Shaders\MeshletFrustum.hlsli" />
+    <None Include="Shaders\MeshletMS.hlsli" />
+    <None Include="Shaders\MeshletAccess.hlsli" />
+    <None Include="Shaders\MeshletData.hlsli" />
     <None Include="Shaders\VertexTransform.hlsli" />
     <None Include="Shaders\ModelShaderInterface.hlsli" />
     <None Include="Shaders\MaterialEvaluation.hlsli" />
@@ -100,6 +116,21 @@
     <None Include="Shaders\Lighting.hlsli" />
   </ItemGroup>
   <ItemGroup>
+    <FxCompile Include="Shaders\CullMeshletInstancesCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyCullMeshletInstancesCS.hlsl">
+      <ShaderType>Compute</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\MeshletAS.hlsl">
+      <ShaderType>Amplification</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+    <FxCompile Include="Shaders\VerifyMeshletAS.hlsl">
+      <ShaderType>Amplification</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
     <FxCompile Include="Shaders\BuildDrawCommandsCS.hlsl">
       <ShaderType>Compute</ShaderType>
     </FxCompile>
@@ -212,6 +243,38 @@
       <ReferenceOutputAssembly>false</ReferenceOutputAssembly>
     </ProjectReference>
   </ItemGroup>
+  <!-- One entry per compiled layout. Only direct shaders can use skinning. -->
+  <ItemGroup>
+    <Rigid Include="0;1;2;3;4;5;6;7" />
+    <Skin Include="8;9;10;11;12;13;14;15" />
+    <Layouts Include="@(Rigid);@(Skin)" />
+    <DirectDepth Include="0;@(Skin)" />
+    <PositionOnly Include="0" />
+    <Rigid Update="@(Rigid)" Layout="%(Identity)" />
+    <Layouts Update="@(Layouts)" Layout="%(Identity)" />
+    <DirectDepth Update="@(DirectDepth)" Layout="%(Identity)" />
+    <PositionOnly Update="@(PositionOnly)" Layout="0" />
+    <MeshletEntry Include="@(DirectDepth->'DirectDepth%(Identity)')" Defines="#define DEPTH_PASS%0A" />
+    <MeshletEntry Include="@(Layouts->'DirectCutout%(Identity)')" Defines="#define CUTOUT%0A" />
+    <MeshletEntry Include="@(Layouts->'DirectColor%(Identity)')" Defines="" />
+    <MeshletEntry Include="@(PositionOnly->'CullDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define DEPTH_PASS%0A" />
+    <MeshletEntry Include="@(Rigid->'CullCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define CUTOUT%0A" />
+    <MeshletEntry Include="@(Rigid->'CullColor%(Identity)')" Defines="#define GPU_DRIVEN%0A" />
+    <MeshletEntry Include="@(PositionOnly->'VerifyCullDepth%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A#define DEPTH_PASS%0A" />
+    <MeshletEntry Include="@(Rigid->'VerifyCullCutout%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A#define CUTOUT%0A" />
+    <MeshletEntry Include="@(Rigid->'VerifyCullColor%(Identity)')" Defines="#define GPU_DRIVEN%0A#define VERIFY_MESHLETS%0A" />
+    <FxCompile Include="@(MeshletEntry->'$(IntDir)%(Identity).hlsl')">
+      <ShaderType>Mesh</ShaderType>
+      <ShaderModel>6.5</ShaderModel>
+    </FxCompile>
+  </ItemGroup>
+  <Target Name="WriteMeshletEntries" BeforeTargets="PrepareForBuild">
+    <MakeDir Directories="$(IntDir);$(OutDir)CompiledShaders" />
+    <WriteLinesToFile File="$(IntDir)%(MeshletEntry.Identity).hlsl" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="#define MESH_LAYOUT %(MeshletEntry.Layout)%0A%(MeshletEntry.Defines)#include &quot;$(ProjectDir)Shaders\MeshletMS.hlsli&quot;" />
+    <WriteLinesToFile File="$(OutDir)CompiledShaders\MeshletVariants.h" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="@(MeshletEntry->'#include &quot;%(Identity).h&quot;')" />
+  </Target>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <Import Project="$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'vcpkg.json'))\vcpkg\DirectX.vcpkg.targets" />
 </Project>

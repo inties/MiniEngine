@@ -12,6 +12,10 @@
 //
 
 #include "Renderer.h"
+#include "GpuSubmissionTypes.h"
+#include "../Core/GpuBuffer.h"
+#include "../Core/UploadBuffer.h"
+#include <cstring>
 #include "LightManager.h"
 #include "RenderTypes.h"
 #include "../Model/Model.h"
@@ -310,6 +314,15 @@ Renderer::MaterialTables Renderer::AllocateMaterialTables(const MaterialTextureD
     return {textureIndex, sampler->second};
 }
 
+bool Renderer::AllocateGeometryTable(uint32_t count, uint32_t& first)
+{
+    if (count > kTextureHeapCapacity - s_NextTexture)
+        return false;
+    first = s_NextTexture;
+    s_NextTexture += count;
+    return true;
+}
+
 void Renderer::ReleaseMaterialTables()
 {
     s_NextTexture = kCommonTextureCount;
@@ -398,4 +411,30 @@ void Renderer::DrawSkybox( GraphicsContext& gfxContext, const Camera& camera )
     gfxContext.SetDynamicConstantBufferView(kSkyboxPS, sizeof(SkyboxPSCB), &skyPSCB);
     gfxContext.SetDescriptorTable(kSkyboxTextures, m_CommonTextures);
     gfxContext.Draw(3);
+}
+
+void Renderer::InitCullBindings(RootSignature& root)
+{
+    root[kCullConstantsCBV].InitAsConstantBuffer(0);
+    root[kCullObjectsSRV].InitAsBufferSRV(0);
+    root[kCullGroupsSRV].InitAsBufferSRV(1);
+    root[kCullTransformsSRV].InitAsBufferSRV(2);
+    root[kCullVisibleIDsUAV].InitAsBufferUAV(0);
+    root[kCullInstanceCountsUAV].InitAsBufferUAV(1);
+}
+
+void Renderer::CreateStaticBuffer(
+    ByteAddressBuffer& dest,
+    const std::wstring& name,
+    uint32_t elementCount,
+    uint32_t elementSize,
+    const void* initialData)
+{
+    ASSERT(elementCount > 0 && initialData != nullptr);
+    const size_t totalBytes = static_cast<size_t>(elementCount) * elementSize;
+    UploadBuffer upload;
+    upload.Create(name + L" Upload", totalBytes);
+    std::memcpy(upload.Map(), initialData, totalBytes);
+    upload.Unmap();
+    dest.Create(name, elementCount, elementSize, upload);
 }

@@ -4,9 +4,20 @@
 #include "../Core/GraphicsCommon.h"
 #include "../Core/PipelineState.h"
 
+#include "CompiledShaders/CutoutDepthPS.h"
+#include "CompiledShaders/DefaultNoTangentNoUV1PS.h"
+#include "CompiledShaders/DefaultNoTangentPS.h"
+#include "CompiledShaders/DefaultNoUV1PS.h"
+#include "CompiledShaders/DefaultPS.h"
+#include "CompiledShaders/GpuCutoutDepthPS.h"
+#include "CompiledShaders/GpuDefaultNoTangentNoUV1PS.h"
+#include "CompiledShaders/GpuDefaultNoTangentPS.h"
+#include "CompiledShaders/GpuDefaultNoUV1PS.h"
+#include "CompiledShaders/GpuDefaultPS.h"
+
 using namespace Graphics;
 
-bool SelectPipeline(RenderPass pass, bool separateZ, const Geometry& geometry,
+bool SelectPipeline(RenderPass pass, bool separateZ, uint32_t attributeFlags,
     const RenderMaterial& material, MeshPipelineKey& key)
 {
     const bool blend = material.alpha == AlphaMode::Blend;
@@ -16,10 +27,9 @@ bool SelectPipeline(RenderPass pass, bool separateZ, const Geometry& geometry,
         (pass == RenderPass::Depth && !separateZ && !cutout))
         return false;
 
-    key = {pass, geometry.vertexFlags, ShaderFamily::Default, DepthMode::Write, material.twoSided};
+    key = {pass, static_cast<uint8_t>(attributeFlags), ShaderFamily::Default, DepthMode::Write, material.twoSided};
     if (depthOnly)
     {
-        key.vertexFlags &= kHasPosition | kHasSkin;
         key.shader = cutout ? ShaderFamily::CutoutDepth : ShaderFamily::DepthOnly;
         key.twoSided = cutout;
     }
@@ -50,37 +60,29 @@ void ConfigureMeshState(GraphicsPSO& pso, const MeshPipelineKey& key)
         pso.SetRenderTargetFormat(g_SceneColorBuffer.GetFormat(), depthFormat);
     else
         pso.SetDepthTargetFormat(depthFormat);
-
-    D3D12_INPUT_ELEMENT_DESC layout[7];
-    uint32_t count = 0;
-    const auto add = [&](const char* semantic, DXGI_FORMAT format, uint32_t slot = 0, uint32_t index = 0)
-    {
-        layout[count++] = {semantic, index, format, slot, D3D12_APPEND_ALIGNED_ELEMENT,
-            D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0};
-    };
-    add("POSITION", DXGI_FORMAT_R32G32B32_FLOAT);
-    if (color)
-    {
-        add("NORMAL", DXGI_FORMAT_R10G10B10A2_UNORM);
-        if (key.vertexFlags & kHasTangent)
-            add("TANGENT", DXGI_FORMAT_R10G10B10A2_UNORM);
-        add("TEXCOORD", DXGI_FORMAT_R16G16_FLOAT, (key.vertexFlags & kHasUV0) ? 0u : 1u);
-        if (key.vertexFlags & kHasUV1)
-            add("TEXCOORD", DXGI_FORMAT_R16G16_FLOAT, 0, 1);
-    }
-    else if (key.shader == ShaderFamily::CutoutDepth)
-    {
-        add("TEXCOORD", DXGI_FORMAT_R16G16_FLOAT);
-    }
-    if (key.vertexFlags & kHasSkin)
-    {
-        add("BLENDINDICES", DXGI_FORMAT_R16G16B16A16_UINT);
-        add("BLENDWEIGHT", DXGI_FORMAT_R16G16B16A16_UNORM);
-    }
-    pso.SetInputLayout(count, layout);
 }
 
-const D3D12_VERTEX_BUFFER_VIEW& SelectVertexView(const Geometry& geometry, RenderPass pass)
+D3D12_SHADER_BYTECODE SelectPixelShader(const MeshPipelineKey& key, bool indirect)
 {
-    return (pass == RenderPass::Depth || pass == RenderPass::Shadow) ? geometry.depthVB : geometry.colorVB;
+    static const D3D12_SHADER_BYTECODE PS[2][6] = {
+        {
+            {},
+            {g_pCutoutDepthPS, sizeof(g_pCutoutDepthPS)},
+            {g_pDefaultNoTangentNoUV1PS, sizeof(g_pDefaultNoTangentNoUV1PS)},
+            {g_pDefaultNoTangentPS, sizeof(g_pDefaultNoTangentPS)},
+            {g_pDefaultNoUV1PS, sizeof(g_pDefaultNoUV1PS)},
+            {g_pDefaultPS, sizeof(g_pDefaultPS)}
+        },
+        {
+            {},
+            {g_pGpuCutoutDepthPS, sizeof(g_pGpuCutoutDepthPS)},
+            {g_pGpuDefaultNoTangentNoUV1PS, sizeof(g_pGpuDefaultNoTangentNoUV1PS)},
+            {g_pGpuDefaultNoTangentPS, sizeof(g_pGpuDefaultNoTangentPS)},
+            {g_pGpuDefaultNoUV1PS, sizeof(g_pGpuDefaultNoUV1PS)},
+            {g_pGpuDefaultPS, sizeof(g_pGpuDefaultPS)}
+        }
+    };
+    const uint32_t variant = key.shader == ShaderFamily::DepthOnly ? 0 :
+        key.shader == ShaderFamily::CutoutDepth ? 1 : 2 + ColorShaderIndex(key.vertexFlags);
+    return PS[indirect][variant];
 }

@@ -80,6 +80,7 @@
     <ClInclude Include="MeshConvert.h" />
     <ClInclude Include="Model.h" />
     <ClInclude Include="ModelLoader.h" />
+    <ClInclude Include="ModelCache.h" />
     <ClInclude Include="ModelH3D.h" />
     <ClInclude Include="TextureConvert.h" />
   </ItemGroup>
@@ -89,6 +90,8 @@
     <ClCompile Include="glTF.cpp" />
     <ClCompile Include="IndexOptimizePostTransform.cpp" />
     <ClCompile Include="MeshConvert.cpp" />
+    <ClCompile Include="ModelCache.cpp" />
+    <ClCompile Include="MeshletConvert.cpp" />
     <ClCompile Include="Model.cpp" />
     <ClCompile Include="ModelConvert.cpp" />
     <ClCompile Include="ModelH3D.cpp" />

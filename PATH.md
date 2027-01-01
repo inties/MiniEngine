@@ -10,8 +10,8 @@
 | --- | --- |
 | `MiniEngine/Application/` | 正式应用程序入口（`Main.cpp`、`EngineApp`）、构建与启动脚本、GM 命令、性能面板与截图导出。 |
 | `MiniEngine/Scene/` | Scene 静态库，管理场景节点、实例姿态和 `.scene.json` 加载。 |
-| `MiniEngine/Rendering/` | Rendering 静态库，管理共享渲染数据、视图与阶段调度、独立的 CPU 和 GPU 提交以及对应着色器。 |
-| `MiniEngine/Model/` | 模型资产（`Model`、`ModelInstance`）、CPU 动画求值、去重加载与几何上传交接（`ModelLoader`），以及 glTF、GLB 和 H3D 到 v14 缓存的转换。 |
+| `MiniEngine/Rendering/` | Rendering 静态库，管理共享渲染数据、视图与阶段调度、Indexed 与 Meshlet 几何后端、CPU 与间接提交及对应着色器。 |
+| `MiniEngine/Model/` | 模型资产（`Model`、`ModelInstance`）、CPU 动画求值、去重加载与几何上传交接（`ModelLoader`），以及 glTF、GLB 和 H3D 到 v15 双编码缓存的转换及 v14 兼容读取。 |
 | `MiniEngine/Core/` | DirectX 12 基础设施、资源与命令管理、输入、相机、性能统计和基础着色器。 |
 | `MiniEngine/GM/` | 本机命名管道 GM 服务与协议库。 |
 | `Archive/ModelViewer/` | 历史模型查看示例和专用渲染代码，不参与构建。 |

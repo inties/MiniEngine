@@ -89,13 +89,13 @@ public:
 
     // Perform validation and compute a hash value for fast state block comparisons
     void Finalize();
+    HRESULT FinalizeMesh(D3D12_SHADER_BYTECODE shader, D3D12_SHADER_BYTECODE amplification = {});
 
 private:
 
     D3D12_GRAPHICS_PIPELINE_STATE_DESC m_PSODesc;
     std::shared_ptr<const D3D12_INPUT_ELEMENT_DESC> m_InputLayouts;
 };
-
 
 class ComputePSO : public PSO
 {

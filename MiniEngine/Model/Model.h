@@ -34,36 +34,18 @@ enum VertexFlags : uint8_t
     kHasSkin = 1u << 5,
 };
 
-struct Mesh
+struct GeometryMetadata
 {
-    float bounds[4];
-    uint32_t vbOffset, vbSize;
-    uint32_t vbDepthOffset, vbDepthSize;
-    uint32_t ibOffset, ibSize;
-    uint8_t vbStride, ibFormat, depthStride, vertexFlags;
-    uint16_t transformIndex, materialIndex;
-    uint16_t numJoints, startJoint;
-    uint16_t numDraws;
-
-    struct Draw
-    {
-        uint32_t primCount;
-        uint32_t startIndex;
-        uint32_t baseVertex;
-    };
-
-    Draw draw[1];
-
-    static constexpr size_t RecordSize(uint16_t drawCount);
+    Math::XMFLOAT4 localSphere;
+    uint32_t attributeFlags;
 };
 
-constexpr size_t Mesh::RecordSize(uint16_t drawCount)
+struct MeshInstance
 {
-    return offsetof(Mesh, draw) + drawCount * sizeof(Draw);
-}
+    uint32_t geometryID, nodeIndex, materialIndex, startJoint, numJoints;
+};
 
-static_assert(offsetof(Mesh, draw) == 56);
-static_assert(sizeof(Mesh::Draw) == 12);
+static_assert(sizeof(GeometryMetadata) == 20 && sizeof(MeshInstance) == 20);
 
 constexpr uint32_t kMaxModelGraphStackDepth = 32;
 
@@ -90,28 +72,14 @@ class Model
 {
 public:
 
-    // Traverses variable-length Mesh records stored sequentially in m_MeshData.
-    template <typename Func>
-    void ForEachMesh(Func&& fn) const
-    {
-        const uint8_t* pMesh = m_MeshData.get();
-        for (uint32_t i = 0; i < m_NumMeshes; ++i)
-        {
-            const Mesh& mesh = *reinterpret_cast<const Mesh*>(pMesh);
-            fn(mesh);
-            pMesh += Mesh::RecordSize(mesh.numDraws);
-        }
-    }
-
     Math::BoundingSphere m_BoundingSphere; // Object-space bounding sphere
     Math::AxisAlignedBox m_BoundingBox;
-    uint32_t geometryBytes = 0;
     bool hasSkin = false;
     uint32_t m_NumNodes = 0;
-    uint32_t m_NumMeshes = 0;
     uint32_t m_NumAnimations = 0;
     uint32_t m_NumJoints = 0;
-    std::unique_ptr<uint8_t[]> m_MeshData;
+    std::vector<GeometryMetadata> geometries;
+    std::vector<MeshInstance> meshes;
     std::unique_ptr<GraphNode[]> m_SceneGraph;
     std::vector<TextureRef> textures;
     std::vector<MaterialConstantData> materialConstants;
